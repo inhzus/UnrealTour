@@ -91,8 +91,8 @@ int32 MonzaAppendSplineCatchFence(
     Spec.OverhangInCm = OverhangInCm;
     Spec.OverhangUpCm = OverhangUpCm;
     Spec.PostEmbedCm = 18.0;
-    Spec.bIncludeHorizontalCables = false;
-    Spec.bFullFourSidedPosts = false;
+    Spec.bIncludeHorizontalCables = true;
+    Spec.bFullFourSidedPosts = true;
     return AppendSplineCatchFence(WireBatch, SteelBatch, Survey, Spec,
         [&Survey](int32 Row, double LatCm, double ZOffCm)
         {
@@ -338,8 +338,12 @@ void BuildMonzaScenery(
                 const bool bPitWall = (SideIdx == 1) && (StM >= MonzaMeta::PitWallStartM || StM <= MonzaMeta::PitWallEndM);
                 const bool bJersey = bPitWall || bViaductWall;
 
-                const double LatOff = double(SideSign) * (Survey.Wall(Row, SideIdx) + (bJersey ? 24.0 : 12.0));
-                const double LatNext = double(SideSign) * (Survey.Wall(RowNext, SideIdx) + (bJersey ? 24.0 : 12.0));
+                // Track 3.0 Wave 0: seat corrugated W-beam front rail flush proud of the flat backing box wall
+                // (SM_ArchKit_Monza_ArmcoWBeam front rail is at OBJ Y=-8.5 -> UE +8.5 cm toward track, so center
+                // at Wall + 6.5 cm places the corrugated beam 2.0 cm clear in front of SM_MonzaGuardrail_* with
+                // zero box-wall intersection and zero collision change!).
+                const double LatOff = double(SideSign) * (Survey.Wall(Row, SideIdx) + (bJersey ? 22.0 : 6.5));
+                const double LatNext = double(SideSign) * (Survey.Wall(RowNext, SideIdx) + (bJersey ? 22.0 : 6.5));
                 const FVector P0 = MonzaRoadOffsetSurface(Survey, Row, LatOff, 0.0);
                 const FVector P1 = MonzaRoadOffsetSurface(Survey, RowNext, LatNext, 0.0);
                 const FVector Mid = 0.5 * (P0 + P1);
@@ -464,6 +468,58 @@ void BuildMonzaScenery(
             FiaTimingTowers.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
         }
 
+        // Track 3.0 Wave 2: Iconic Cantilevered Monza Main Straight Podium, 3 FIA Pedestrian Footbridges,
+        // Historic Parco di Monza Brick Perimeter Wall & Dusk Stadium Floodlight Masts!
+        {
+            // Cantilevered F1 Podium anchored strictly behind pit wall (+1), hovering at Z=688 cm over pit wall!
+            const int32 PRow = Survey.SampleIndex(WrapStationCm(5770.0));
+            const FVector PPos = MonzaRoadOffsetSurface(Survey, PRow, Survey.Wall(PRow, 1) + 280.0, 0.0);
+            Wave3.MonzaPodiums.Emplace(
+                FRotator(0.0, Survey.Along2D(PRow).Rotation().Yaw + 180.0, 0.0),
+                PPos, FVector::OneVector);
+        }
+        // 3 FIA Pedestrian / Sponsor Footbridges (Main Straight, Curva Grande -> Roggia, Back Straight)
+        for (double BrStM : {320.0, 1420.0, 4380.0})
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(BrStM));
+            const double WallL = Survey.Wall(Row, 0);
+            const double WallR = Survey.Wall(Row, 1);
+            const double MidLat = 0.5 * (WallR - WallL);
+            const double ScaleY = FMath::Max(1.0, (WallL + WallR + 380.0) / 3160.0);
+            const FVector Base = MonzaRoadOffsetSurface(Survey, Row, MidLat, 0.0);
+            Wave3.PedestrianBridges.Emplace(
+                FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0),
+                Base, FVector(1.0, ScaleY, 1.0));
+            ForestExclusions.Add({FVector2D(Base.X, Base.Y), 2200.0});
+        }
+        // Historic Parco di Monza Lombardy Brick Estate Perimeter Wall along outer parkland edges
+        for (const TPair<double, double>& WallSpan : TArray<TPair<double, double>>{{5260.0, 5580.0}, {4700.0, 5020.0}})
+        {
+            for (double StM = WallSpan.Key; StM <= WallSpan.Value; StM += 16.0)
+            {
+                const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+                const FVector Base = MonzaRoadOffsetSurface(Survey, Row, -(Survey.Wall(Row, 0) + 2450.0), 0.0);
+                if (MonzaMask.bBuilt && MonzaMask.SampleFlags(Base.X, Base.Y) != 0u) continue;
+                const double GZ = EvalMonzaTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+                Wave3.MonzaParkWalls.Emplace(
+                    FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0),
+                    FVector(Base.X, Base.Y, GZ - 10.0), FVector::OneVector);
+            }
+        }
+        // Dusk-reactive stadium LED floodlight masts (0 dynamic UE lights; driven by MPC_TrackVenueLighting)
+        for (const TPair<double, int32>& FM : TArray<TPair<double, int32>>{
+            {5620.0, +1}, {5740.0, +1}, {80.0, +1}, {220.0, +1}, {3640.0, +1}, {4880.0, -1}})
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(FM.Key));
+            const double Wall = Survey.Wall(Row, FM.Value > 0 ? 1 : 0);
+            const FVector Base = MonzaRoadOffsetSurface(Survey, Row, double(FM.Value) * (Wall + 960.0), 0.0);
+            const double GZ = EvalMonzaTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+            Wave3.FloodlightMasts.Emplace(
+                FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw + (FM.Value > 0 ? 180.0 : 0.0), 0.0),
+                FVector(Base.X, Base.Y, GZ - 20.0), FVector::OneVector);
+            ForestExclusions.Add({FVector2D(Base.X, Base.Y), 1200.0});
+        }
+
         // Marshal LED Panels & Track 1.0 Wave 3 Upgraded FIA Marshal Posts every ~240 m around the 5.793 km loop
         for (int32 K = 0; K < 24; ++K)
         {
@@ -484,27 +540,20 @@ void BuildMonzaScenery(
             }
         }
 
-        // Armco Reflector Posts & Trackside Sponsor Boards (high-speed straight cull >= 135000 cm!)
-        for (int32 Row = 0; Row < N; Row += 16)
+        // Trackside Sponsor Boards (high-speed straight cull >= 135000 cm!)
+        // Track 3.0 Wave 0: retired duplicate SM_MonzaArmcoPostReflector loop since full-circuit
+        // SM_ArchKit_Monza_ArmcoWBeam already includes 2 galvanized H-posts + FIA reflectors every 4 m.
+        for (int32 Row = 0; Row < N; Row += 48)
         {
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
-            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
-            {
-                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
-                const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, double(SideSign) * (Survey.Wall(Row, SideIdx) + 26.0), 0.0);
-                ArmcoPosts.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
-            }
-            if ((Row % 48) == 0)
-            {
-                const int32 SideIdx = ((Row / 48) % 2);
-                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
-                const FVector SpPos = MonzaRoadOffsetSurface(Survey, Row, double(SideSign) * (Survey.Wall(Row, SideIdx) + 32.0), 0.0);
-                const FTransform SpXf(FRotator(0.0, Yaw + (SideSign > 0 ? 180.0 : 0.0), 0.0), SpPos, FVector::OneVector);
-                const int32 Brand = (Row / 48) % 3;
-                if (Brand == 0) SponsorUnrealTour.Add(SpXf);
-                else if (Brand == 1) SponsorGPSeries.Add(SpXf);
-                else SponsorChrono.Add(SpXf);
-            }
+            const int32 SideIdx = ((Row / 48) % 2);
+            const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+            const FVector SpPos = MonzaRoadOffsetSurface(Survey, Row, double(SideSign) * (Survey.Wall(Row, SideIdx) + 32.0), 0.0);
+            const FTransform SpXf(FRotator(0.0, Yaw + (SideSign > 0 ? 180.0 : 0.0), 0.0), SpPos, FVector::OneVector);
+            const int32 Brand = (Row / 48) % 3;
+            if (Brand == 0) SponsorUnrealTour.Add(SpXf);
+            else if (Brand == 1) SponsorGPSeries.Add(SpXf);
+            else SponsorChrono.Add(SpXf);
         }
 
         // Track 1.0 Wave 3: 3D Recessed Slotted Cast-Iron Drainage Grates strictly in non-driving
@@ -646,8 +695,8 @@ void BuildMonzaScenery(
                     [&Survey](int32 Row, double LatCm, double ZOffCm) { return MonzaRoadOffsetSurface(Survey, Row, LatCm, ZOffCm); });
             }
 
-            // Track 1.1 Wave 1: Continuous Pure-Visual Spline-Extruded Concrete Gravel Retaining Lips
-            // Exposed <= 5.0 cm, buried 4.0 cm, per-vertex elevation conformance, ZERO corner gaps, NoCollision!
+            // Track 1.1 Wave 1 + Track 3.0 Wave 0 SSOT: Continuous Pure-Visual Spline-Extruded Concrete Gravel Retaining Lips
+            // Uses shared EvalMonzaGravelSplitCm matching MonzaCircuitBuilder 1:1 (fixes 5.3..8.3 m asphalt-apron misplacement!).
             for (const MonzaMeta::FMonzaGravelZoneMeta& Z : MonzaMeta::GravelZones)
             {
                 const int32 SideIdx = (Z.Side > 0) ? 1 : 0;
@@ -655,14 +704,15 @@ void BuildMonzaScenery(
                 for (double StM = Z.StartM + 3.0; StM <= Z.EndM - 3.0; StM += 2.0)
                 {
                     const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
-                    const double LipLat = Survey.Width(Row) + 207.0 + Z.MinPavedMarginCm;
-                    if (LipLat >= Survey.Wall(Row, SideIdx) - 160.0)
+                    double InnerEdge = 0.0, GravelEdge = 0.0, WallSpan = 0.0;
+                    if (!EvalMonzaGravelSplitCm(Survey.Width(Row), Survey.Wall(Row, SideIdx), Z.bDeepGravel, Z.MinPavedMarginCm, InnerEdge, GravelEdge, WallSpan)
+                        || GravelEdge >= Survey.Wall(Row, SideIdx) - 160.0)
                     {
                         if (LipPts.Num() >= 2) AppendContinuousGravelRetainingLip(Wave3.ContinuousGravelLips, LipPts);
                         LipPts.Reset();
                         continue;
                     }
-                    LipPts.Add(MonzaRoadOffsetSurface(Survey, Row, double(Z.Side) * LipLat, -1.5));
+                    LipPts.Add(MonzaRoadOffsetSurface(Survey, Row, double(Z.Side) * GravelEdge, -1.5));
                 }
                 if (LipPts.Num() >= 2) AppendContinuousGravelRetainingLip(Wave3.ContinuousGravelLips, LipPts);
             }
@@ -978,10 +1028,27 @@ void BuildMonzaScenery(
                     const double GZ = EvalMonzaTerrainZCm(Survey, TerrainEval, Pt.X, Pt.Y, Pt.Z);
                     const double ScXY = Rng.FRandRange(1.05, 1.32);
                     const double ScZ  = Rng.FRandRange(1.00, 1.32);
-                    Wave3.SkylineFarTreeWalls.Emplace(
+                    // Track 3.0 Wave 3: Route Monza perimeter walls to 100% BROADLEAF wall (fixes conifer contamination!)
+                    Wave3.SkylineBroadleafTreeWalls.Emplace(
                         FRotator(0.0, Fwd.Rotation().Yaw + Rng.FRandRange(-14.0, 14.0), 0.0),
                         FVector(Pt.X, Pt.Y, GZ - 90.0),
                         FVector(ScXY, 1.05, ScZ));
+                }
+            }
+            // Track 3.0 Wave 3: Distant Brianza / Lombardy Prealps foothills silhouette north of Parco di Monza
+            {
+                const FVector2D MCtr(Bounds.GetCenter().X, Bounds.GetCenter().Y);
+                const double HalfX = 0.5 * (Bounds.Max.X - Bounds.Min.X);
+                const double HalfY = 0.5 * (Bounds.Max.Y - Bounds.Min.Y);
+                for (int32 Bi = 0; Bi < 9; ++Bi)
+                {
+                    const double Ang = FMath::DegreesToRadians(20.0 + double(Bi) * 17.5);
+                    const double BX = MCtr.X + FMath::Cos(Ang) * (HalfX + 78000.0);
+                    const double BY = MCtr.Y + FMath::Sin(Ang) * (HalfY + 78000.0);
+                    const double BZ = EvalMonzaTerrainZCm(Survey, TerrainEval, BX, BY, 0.0) - 420.0;
+                    Wave3.SkylineBrianzaRidges.Emplace(
+                        FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
+                        FVector(BX, BY, BZ), FVector(1.25, 1.15, 0.95 + 0.25 * double(Bi % 3)));
                 }
             }
             // Track 2.0-C Wave 1: Calibrated far-distance culling for Monza SkylineFarTreeWalls

@@ -148,6 +148,8 @@ struct FRoadside
         Mark(TEXT("/Game/Track/Props/SM_RecoveryFlatbed.SM_RecoveryFlatbed"), RecoveryFlatbeds, 90.0);
         Mark(TEXT("/Game/Track/Props/SM_MedicalVan.SM_MedicalVan"), MedicalVans, 90.0);
         Mark(TEXT("/Game/Track/Props/SM_TyreRack.SM_TyreRack"), TyreRacks, 35.0);
+        Mark(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_BRDCClubhouse.SM_ArchKit_Silverstone_BRDCClubhouse"), Wave3.SilverstoneBRDCClubhouse, 90.0);
+        Mark(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_MaggottsStand.SM_ArchKit_Silverstone_MaggottsStand"), Wave3.SilverstoneMaggottsStands, 90.0);
     }
 
     void Publish(UProceduralMeshComponent* Parent, const FSceneryCollisionSink* CollisionSink) const
@@ -488,36 +490,6 @@ struct FCountryside
     {
         if (bInside) return 1.;
         return 1. - FMath::SmoothStep(16000., 29000., Dist);
-    }
-
-    // Gentle landscaped spectator mounds placed ONLY in deep open infield grass pockets
-    // well clear of all roads, runoffs, paddock aprons, and heritage runways.
-    double InfieldMound(double X, double Y) const
-    {
-        struct FMound { double CX, CY, RX, RY, H; };
-        static constexpr FMound Mounds[] = {
-            // West-south central infield viewing mound (facing Stowe / Vale / Hangar)
-            {-8500.,  34500.,  9500.,  7200., 560.},
-            // East-south central infield wooded mound (between Farm, Village & Chapel)
-            {26500.,  27500.,  8800.,  7800., 620.},
-            // Mid-north parkland viewing berm (between Abbey, Farm & Wellington)
-            {57500.,  -8500.,  9200.,  8200., 520.},
-            // Upper-right infield landscaped knoll (north of National Paddock toward Woodcote)
-            {97500., -36500.,  7800.,  6500., 480.},
-        };
-        double H = 0.;
-        for (const FMound& M : Mounds)
-        {
-            const double NX = (X - M.CX) / M.RX;
-            const double NY = (Y - M.CY) / M.RY;
-            const double R2 = NX * NX + NY * NY;
-            if (R2 < 1.)
-            {
-                const double T = 1. - R2;
-                H = FMath::Max(H, M.H * T * T);
-            }
-        }
-        return H;
     }
 
     // Height above the flat physics plane (cm).
@@ -893,13 +865,58 @@ void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, con
             const double HZ = GroundZ(HX, HY) - 30.0;
             const double HYaw = FMath::RadiansToDegrees(Ang) + 90.0;
             const double HS = 1.35 + 0.35 * double(Hi % 3);
-            Props.Wave3.SkylineFarTreeWalls.Emplace(FRotator(0.0, HYaw, 0.0), FVector(HX, HY, HZ), FVector(HS, 1.25, 1.15 + 0.15 * double(Hi % 2)));
+            // Track 3.0 Wave 3: 100% broadleaf English oak/beech perimeter tree wall (zero conifer contamination!)
+            Props.Wave3.SkylineBroadleafTreeWalls.Emplace(FRotator(0.0, HYaw, 0.0), FVector(HX, HY, HZ), FVector(HS, 1.25, 1.15 + 0.15 * double(Hi % 2)));
         }
         // Track 2.0-C Wave 1: Calibrated far-distance culling for Silverstone perimeter horizon walls
         // (max slant distance from 05-overview camera is ~2.54 km and all driving sightlines <= 2.15 km,
         // so 2.20-2.65 km preserves zero overview/driving horizon holes while culling far opposite-airfield walls).
         Props.Wave3.SkylineFarTreeWallStartCullCm = 220000;
         Props.Wave3.SkylineFarTreeWallEndCullCm = 265000;
+
+        // Track 3.0 Wave 3: Silverstone Park modern motorsport technology campus skyline clusters outside Abbey/Stowe
+        Place(Props.Wave3.SkylineTechParks, -56000., -26000.,  -32., 1.15);
+        Place(Props.Wave3.SkylineTechParks,  56000., -44000.,  -18., 1.10);
+        Place(Props.Wave3.SkylineTechParks, -52000.,  64000.,  142., 1.15);
+    }
+
+    // Track 3.0 Wave 2: Silverstone Hero Landmarks (BRDC Clubhouse, Maggotts Curved Stands,
+    // FIA Pedestrian Footbridges & Dusk Stadium Floodlight Masts — 0 dynamic lights!)
+    {
+        auto PlaceAlongCourse = [&](double StationM, int32 Side, double BackWallCm, double ExtraYawDeg, TArray<FTransform>& Dest)
+        {
+            const int32 K = Course.Sample(StationM * 100.0);
+            const double Wall = Course.Wall(K, Side > 0 ? 1 : 0);
+            const FVector Pos = Course.Offset(K, double(Side) * (Wall + BackWallCm), 0.0);
+            const double Z = Elev.GroundElevationCm(Pos.X, Pos.Y) + FieldHeight - 10.0;
+            const double Yaw = Course.Along(K).Rotation().Yaw + (Side > 0 ? 180.0 : 0.0) + ExtraYawDeg;
+            Dest.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Pos.X, Pos.Y, Z), FVector::OneVector);
+        };
+        // Iconic BRDC Clubhouse overlooking Luffield / Woodcote complex
+        PlaceAlongCourse(2290.0, +1, 2500.0, 0.0, Props.Wave3.SilverstoneBRDCClubhouse);
+        // Modern curved-canopy British grandstands at Copse & Maggotts/Becketts
+        PlaceAlongCourse(2940.0, -1, 2400.0, 0.0, Props.Wave3.SilverstoneMaggottsStands);
+        PlaceAlongCourse(3520.0, -1, 2250.0, 0.0, Props.Wave3.SilverstoneMaggottsStands);
+        // FIA Pedestrian / Sponsor Footbridges spanning Wellington & Hangar Straights (Z_soffit = 665 cm >= 620 cm!)
+        for (double BrStM : {1320.0, 4320.0})
+        {
+            const int32 K = Course.Sample(BrStM * 100.0);
+            const double WallL = Course.Wall(K, 0);
+            const double WallR = Course.Wall(K, 1);
+            const double MidLat = 0.5 * (WallR - WallL);
+            const double SpanNeed = WallL + WallR + 380.0;
+            const double ScaleY = FMath::Max(1.0, SpanNeed / 3160.0);
+            const FVector Base = Course.OffsetSurface(K, MidLat, 0.0);
+            Props.Wave3.PedestrianBridges.Emplace(
+                FRotator(0.0, Course.Along(K).Rotation().Yaw, 0.0),
+                Base, FVector(1.0, ScaleY, 1.0));
+        }
+        // Dusk-reactive stadium LED floodlight masts (0 dynamic UE lights; driven by MPC_TrackVenueLighting)
+        for (const TPair<double, int32>& FM : TArray<TPair<double, int32>>{
+            {5790.0, -1}, {80.0, -1}, {1840.0, +1}, {2900.0, -1}, {4860.0, -1}, {5580.0, -1}})
+        {
+            PlaceAlongCourse(FM.Key, FM.Value, 920.0, 0.0, Props.Wave3.FloodlightMasts);
+        }
     }
 
     // Modern BRDC / Wing Hospitality Pavilions facing north toward the Wing
@@ -994,27 +1011,9 @@ void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, con
         Place(Props.BigScreens, Pos.X, Pos.Y, Yaw, 1.05);
     }
 
-    // --- 6. Trackside Marshal Observation Posts set strictly behind barrier fences ---
-    struct FMarshalSpec { double StationM; int32 Side; double OffsetM; };
-    static constexpr FMarshalSpec Marshals[] = {
-        { 230., -1, 12.}, // Abbey approach outer barrier (clear of Turn 1 L55 pit exit)
-        { 680., -1, 16.}, // Village outer barrier (clear of Village/Loop infield)
-        {1120., -1, 12.}, // Aintree outer barrier (clear of Aintree L55/L1 tyre wall)
-        {1820., -1, 14.}, // Brooklands behind L67 fence (clear of L55 runoff)
-        {2280., -1, 12.}, // Luffield/Woodcote outer barrier (clear of L32 gravel)
-        {2920.,  1, 16.}, // Copse infield behind L67 fence
-        {4860., -1, 12.}, // Stowe outer barrier
-        {5380.,  1, 12.}, // Vale infield behind L67 fence
-        {5640., -1, 12.}, // Club outer barrier
-    };
-    for (const FMarshalSpec& M : Marshals)
-    {
-        const int32 K = Course.Sample(M.StationM * 100.);
-        const double Wall = Course.Wall(K, M.Side > 0 ? 1 : 0);
-        const FVector Pos = Course.Offset(K, M.Side * (Wall + M.OffsetM * 100.), 0.);
-        const double Yaw = Course.Along(K).Rotation().Yaw + (M.Side > 0 ? -90. : 90.);
-        Place(Props.MarshalPosts, Pos.X, Pos.Y, Yaw, 1.0);
-    }
+    // --- 6. Trackside Marshal Observation Posts ---
+    // Track 3.0 Wave 2: Legacy boxy SM_MarshalPost placements retired here because Wave3.FiaMarshalPosts
+    // already deploys upgraded beveled FIA marshal posts across all 9 corners without overlapping duplicates.
 
     // --- 7. Wave 2B FIA-Authentic Trackside Recovery Bays & Paddock Tyre Racks ---
     // Strictly behind outer/infield barriers (>= 15 m behind Wall, zero racing/runoff hazard!).

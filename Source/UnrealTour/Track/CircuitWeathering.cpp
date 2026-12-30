@@ -119,6 +119,14 @@ void BuildTrackWeathering(const FLayout& Course, const FVenueGroundMask& Mask, F
         {1642.0, 1768.0, +270.0, 345.0, 0.30f}, // Brooklands wide braking transition
         {4675.0, 4808.0, -290.0, 360.0, 0.32f}, // Stowe heaviest braking rubber apron
         {5248.0, 5362.0, +265.0, 335.0, 0.28f}, // Vale wide chicane braking transition
+        // Track 3.0 Wave 1: Corner-exit full-throttle traction rubber bands (Abbey, Village, Loop, Luffield, Copse, Stowe, Club)
+        { 312.0,  392.0, -295.0, 240.0, 0.32f}, // Abbey -> Farm exit traction
+        { 808.0,  890.0, -275.0, 230.0, 0.36f}, // Village exit traction into Loop
+        {1015.0, 1110.0, +285.0, 245.0, 0.38f}, // Loop exit onto Wellington Straight
+        {2295.0, 2420.0, -265.0, 240.0, 0.36f}, // Luffield exit through Woodcote
+        {2985.0, 3095.0, -305.0, 245.0, 0.34f}, // Copse high-load exit rubber
+        {4965.0, 5095.0, -310.0, 250.0, 0.40f}, // Stowe exit traction toward Vale
+        {5610.0, 5745.0, -295.0, 255.0, 0.42f}, // Club exit onto Hamilton Straight
     };
     for (const FBrakingSkid& Z : BrakingZones)
     {
@@ -230,9 +238,13 @@ void BuildTrackWeathering(const FLayout& Course, const FVenueGroundMask& Mask, F
     struct FChevronZone { double StartM, EndM; int32 Side; double InnerOffCm, OuterOffCm; double Repeats; bool bRed; };
     static constexpr FChevronZone Chevrons[] = {
         { 238.0,  338.0, -1, 255.0, 780.0, 14.0, true }, // Abbey outer runoff (FIA red-white anti-slip)
+        { 395.0,  505.0, +1, 255.0, 700.0, 12.0, false}, // Track 3.0 Wave 1: Farm Curve outer runoff
         { 735.0,  825.0, -1, 255.0, 740.0, 12.0, false}, // Village outer runoff (charcoal-white)
+        { 905.0, 1025.0, +1, 255.0, 740.0, 13.0, true }, // Track 3.0 Wave 1: The Loop outer FIA apron
         {1790.0, 1910.0, +1, 255.0, 760.0, 15.0, true }, // Brooklands outer runoff (FIA red-white)
+        {2045.0, 2235.0, -1, 255.0, 760.0, 16.0, false}, // Track 3.0 Wave 1: Luffield sweeping outer apron
         {2875.0, 3030.0, -1, 255.0, 800.0, 18.0, true }, // Copse outer runoff (FIA red-white)
+        {3445.0, 3600.0, +1, 255.0, 740.0, 14.0, true }, // Track 3.0 Wave 1: Maggotts entry outer FIA apron
         {3690.0, 3810.0, +1, 255.0, 720.0, 14.0, false}, // Becketts runoff apron (charcoal-white)
         {4835.0, 5010.0, -1, 255.0, 780.0, 18.0, true }, // Stowe outer runoff (FIA red-white)
         {5510.0, 5675.0, -1, 255.0, 760.0, 16.0, true }, // Club outer runoff (FIA red-white)

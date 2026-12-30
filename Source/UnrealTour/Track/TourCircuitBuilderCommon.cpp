@@ -981,4 +981,101 @@ bool LoadCircuitNaniteAssets(
 		OutResult.NearTerrainTileCount, OutResult.NearTerrainTriCount);
 	return LoadedCount > 0;
 }
+
+bool EvalSpaGravelSplitCm(
+	double HalfWidthCm,
+	double WallDistCm,
+	bool bZoneHasGravel,
+	double& OutInnerEdgeCm,
+	double& OutGravelEdgeCm,
+	double& OutWallSpanCm)
+{
+	OutInnerEdgeCm = HalfWidthCm + 207.0;
+	const double OuterLatCm = WallDistCm + 42.0; // Matches SpaCircuitBuilder 42 cm tuck under Armco wall
+	OutWallSpanCm = FMath::Max(0.0, OuterLatCm - OutInnerEdgeCm);
+	if (!bZoneHasGravel || OutWallSpanCm <= 800.0)
+	{
+		OutGravelEdgeCm = OuterLatCm;
+		return false;
+	}
+	OutGravelEdgeCm = OutInnerEdgeCm + OutWallSpanCm * 0.42;
+	return true;
+}
+
+bool EvalMonzaGravelSplitCm(
+	double HalfWidthCm,
+	double WallDistCm,
+	bool bDeepGravel,
+	double MinPavedMarginCm,
+	double& OutInnerEdgeCm,
+	double& OutGravelEdgeCm,
+	double& OutWallSpanCm)
+{
+	OutInnerEdgeCm = HalfWidthCm + 207.0;
+	const double OuterLatCm = WallDistCm + 40.0; // Matches MonzaCircuitBuilder 40 cm tuck under Armco wall
+	OutWallSpanCm = FMath::Max(0.0, OuterLatCm - OutInnerEdgeCm);
+	if (OutWallSpanCm <= 650.0)
+	{
+		OutGravelEdgeCm = OuterLatCm;
+		return false;
+	}
+	const double TargetFrac = bDeepGravel ? 0.32 : 0.42;
+	const double ApronFrac = FMath::Clamp(FMath::Max(TargetFrac, MinPavedMarginCm / OutWallSpanCm), 0.25, 0.62);
+	OutGravelEdgeCm = OutInnerEdgeCm + OutWallSpanCm * ApronFrac;
+	return true;
+}
+
+void EvalCrossoverSoffitSpanM(
+	double UnderpassCenterM,
+	double CrossingAngleDeg,
+	double OverpassSoffitHalfWidthCm,
+	double UnderpassLateralCm,
+	double EndMarginCm,
+	double& OutMinM,
+	double& OutMaxM)
+{
+	const double AngleRad = FMath::DegreesToRadians(FMath::Clamp(CrossingAngleDeg, 15.0, 165.0));
+	const double SinA = FMath::Max(0.25, FMath::Sin(AngleRad));
+	const double CosA = FMath::Cos(AngleRad);
+	// Skewed bridge soffit projects along underpass centerline as +/- (HalfW / sin(a)),
+	// shifted longitudinally by Lateral / tan(a) at signed offset UnderpassLateralCm.
+	const double CenterShiftM = (UnderpassLateralCm * (CosA / SinA)) * 0.01;
+	const double HalfSpanM = FMath::Max(0.0, ((OverpassSoffitHalfWidthCm / SinA) - EndMarginCm) * 0.01);
+	OutMinM = UnderpassCenterM + CenterShiftM - HalfSpanM;
+	OutMaxM = UnderpassCenterM + CenterShiftM + HalfSpanM;
+}
+
+void AppendCircuitWeatheringQuad(
+	FBatch& Batch,
+	const FVector& P0,
+	const FVector& P1,
+	const FVector& P2,
+	const FVector& P3,
+	double U0,
+	double U1,
+	double V0,
+	double V1,
+	double TypeId,
+	double Param,
+	const FLinearColor& Tint,
+	float Alpha)
+{
+	FLinearColor Col = Tint;
+	Col.A = FMath::Clamp(Alpha, 0.0f, 1.0f);
+	const int32 Base = Batch.Points.Num();
+	Batch.Quad(P0, P1, P2, P3, Col);
+	const uint8 AlphaByte = uint8(FMath::Clamp(FMath::RoundToInt(Col.A * 255.0f), 0, 255));
+	for (int32 K = 0; K < 4; ++K)
+	{
+		Batch.Colors[Base + K].A = AlphaByte;
+	}
+	Batch.UVs.Emplace(U0, V0);
+	Batch.UVs.Emplace(U1, V0);
+	Batch.UVs.Emplace(U1, V1);
+	Batch.UVs.Emplace(U0, V1);
+	for (int32 K = 0; K < 4; ++K)
+	{
+		Batch.UV1.Emplace(TypeId, Param);
+	}
+}
 } // namespace TourCircuit

@@ -387,15 +387,22 @@ def build_width_walls_camber(
     width_m = gaussian_filter1d(width_m, sigma=18.0 / ds, mode="wrap")
     half_w = 0.5 * width_m
 
-    # Base walls: 16.0 m clearance on straights, tighter 11.5 m pit wall on right of F1 straight
+    # Base walls: 16.5 m clearance on straights, tighter 12.5 m pit wall on right of F1 straight
     # (Endurance pits on right of T1->Eau Rouge descent too), wide 26-42 m runoffs on corner outsides.
-    left_wall = np.full(n, 16.5, dtype=np.float64)
-    right_wall = np.full(n, 16.5, dtype=np.float64)
+    # Track 3.0 Wave 0 fix: accumulate outer expansions and inner contractions in separate arrays
+    # (matching BuildMonzaSurvey.py) so np.minimum(wall, 16.5) on one corner never collapses
+    # previously expanded 30-42 m outer runoffs or the 12.5 m F1 pit wall back to 16.5 m.
+    # NOTE: Regenerating SpaSurvey.inl alters barrier collision planes and is gated on cross-team
+    # Wave 4A (Physics + AI sign-off).
+    left_outer = np.full(n, 16.5, dtype=np.float64)
+    left_inner = np.full(n, 16.5, dtype=np.float64)
+    right_outer = np.full(n, 16.5, dtype=np.float64)
+    right_inner = np.full(n, 16.5, dtype=np.float64)
 
     # F1 Pit wall on right side of S/F straight (clean 12.5 m from centerline, >= 5.2 m outside white line)
     pit_f1_env = _envelope_wrap(stations_m, 6820.0, 7004.0, 35.0)
     pit_f1_env = np.maximum(pit_f1_env, _envelope_wrap(stations_m, 0.0, 210.0, 35.0))
-    right_wall = right_wall * (1.0 - pit_f1_env) + 12.5 * pit_f1_env
+    right_inner = np.minimum(right_inner, 16.5 - pit_f1_env * (16.5 - 12.5))
 
     for _, entry, exit_m, sign, _, _, out_w, in_w, _, _ in CORNER_SPECS:
         # Outer runoff expands from braking approach through corner exit
@@ -403,12 +410,15 @@ def build_width_walls_camber(
         inner_env = _envelope_wrap(stations_m, entry, exit_m, 35.0)
         if sign > 0:
             # Right turn: left is outside, right is inside
-            left_wall = np.maximum(left_wall, 16.5 + outer_env * (out_w - 16.5))
-            right_wall = np.minimum(right_wall, 16.5 - inner_env * (16.5 - in_w))
+            left_outer = np.maximum(left_outer, 16.5 + outer_env * (out_w - 16.5))
+            right_inner = np.minimum(right_inner, 16.5 - inner_env * (16.5 - in_w))
         else:
             # Left turn: right is outside, left is inside
-            right_wall = np.maximum(right_wall, 16.5 + outer_env * (out_w - 16.5))
-            left_wall = np.minimum(left_wall, 16.5 - inner_env * (16.5 - in_w))
+            right_outer = np.maximum(right_outer, 16.5 + outer_env * (out_w - 16.5))
+            left_inner = np.minimum(left_inner, 16.5 - inner_env * (16.5 - in_w))
+
+    left_wall = np.where(left_outer > 16.5 + 1e-4, left_outer, left_inner)
+    right_wall = np.where(right_outer > 16.5 + 1e-4, right_outer, right_inner)
 
     left_wall = np.maximum(gaussian_filter1d(left_wall, sigma=20.0 / ds, mode="wrap"), half_w + 4.5)
     right_wall = np.maximum(gaussian_filter1d(right_wall, sigma=20.0 / ds, mode="wrap"), half_w + 4.5)

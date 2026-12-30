@@ -29,12 +29,14 @@ from Materials.TrackMaterialCore import (
     KerbProfile,
     RunoffProfile,
     TerrainProfile,
+    WeatheringProfile,
     build_biplanar_nanite_mat,
     build_gravel_material,
     build_kerb_material,
     build_road_asphalt_material,
     build_runoff_material,
     build_terrain_material,
+    build_weathering_material,
     import_pbr_texture_set,
     load_core_assets,
 )
@@ -286,10 +288,12 @@ build_terrain_material(
 )
 
 # 6. Biplanar Nanite Barrier & Structure Materials
+# Track 3.0 Wave 0: recalibrated M_SpaArmco metallic/roughness/albedo_cap to eliminate pale
+# sky-mirror glare on Sector 2 inner-corner walls under Dusk+Cloudy lighting!
 for spec, norm_tex, orm_tex in (
-    (BiplanarMatSpec("M_SpaArmco", "Armco_Normal", "Armco_ORM", 1.45, 0.42, 0.64, 0.52, 0.95,
-                     scuff_strength=0.82, joint_strength=0.35, rain_strength=0.32, splash_strength=0.40,
-                     moss_strength=0.14, use_uv0_height=True, wet_profile="armco", albedo_cap=0.60),
+    (BiplanarMatSpec("M_SpaArmco", "Armco_Normal", "Armco_ORM", 1.45, 0.58, 0.42, 0.44, 1.02,
+                     scuff_strength=0.86, joint_strength=0.42, rain_strength=0.40, splash_strength=0.46,
+                     moss_strength=0.18, use_uv0_height=True, wet_profile="armco", albedo_cap=0.34),
      tex["Armco_Normal"], tex["Armco_ORM"]),
     (BiplanarMatSpec("M_SpaTyreWall", "RubberTyre_Normal", "RubberTyre_ORM", 1.10, 0.88, 0.0, 0.26, 1.22,
                      scuff_strength=0.65, joint_strength=0.0, rain_strength=0.20, splash_strength=0.36,
@@ -306,4 +310,27 @@ for spec, norm_tex, orm_tex in (
 ):
     build_biplanar_nanite_mat(MAT_FOLDER, spec, norm_tex, orm_tex, core)
 
-u.log("All Spa-Francorchamps Track 1.0 materials built cleanly via TrackMaterialCore.")
+# 7. Track 3.0 Wave 0/1: M_SpaWeathering unified onto TrackMaterialCore (fixes missing rain wetness
+#    and wires the Track 3.0 2K authored weathering decal atlas + Belgian Red-Yellow chevrons!)
+build_weathering_material(
+    MAT_FOLDER,
+    WeatheringProfile(
+        mat_name="M_SpaWeathering",
+        gravel_dust_lo=(0.135, 0.130, 0.122),
+        gravel_dust_hi=(0.185, 0.178, 0.165),
+        chevron_white=(0.66, 0.67, 0.64),
+        chevron_v_angle=1.40,
+        chevron_u_fade_lo=0.005,
+        chevron_u_fade_hi=0.075,
+        skid_rough=0.52,
+        kerb_scuff_rough=0.60,
+        skid_spec=0.44,
+        kerb_scuff_spec=0.42,
+        spa_red_yellow_alt=True,
+    ),
+    core.cc0_asphalt_coarse_orm,
+    tex["Gravel_ORM"],
+    core,
+)
+
+u.log("All Spa-Francorchamps Track 3.0 materials built cleanly via TrackMaterialCore.")

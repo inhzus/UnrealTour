@@ -277,6 +277,30 @@ struct FWave3TrackDetails
     TArray<FTransform> SkylineParkPavilions;
     TArray<FTransform> SkylineAirfieldHangars;
 
+    // Track 3.0 Wave 2: Shared FIA Floodlight Masts (0 dynamic lights, MPC Dusk emissive),
+    // Pedestrian Footbridges (>= 620 cm soffit clearance) & Circuit Hero Landmarks
+    TArray<FTransform> FloodlightMasts;
+    TArray<FTransform> PedestrianBridges;
+    TArray<FTransform> SilverstoneBRDCClubhouse;
+    TArray<FTransform> SilverstoneMaggottsStands;
+    TArray<FTransform> SpaEauRougeChalets;
+    TArray<FTransform> SpaPaddockTowers;
+    TArray<FTransform> SuzukaDunlopArches;
+    TArray<FTransform> SuzukaMotopiaCoasters;
+    TArray<FTransform> SuzukaBambooGroves;
+    TArray<FTransform> MonzaPodiums;
+    TArray<FTransform> MonzaParkWalls;
+
+    // Track 3.0 Wave 3: Biome-Correct Horizon Enclosure (strictly bCastShadow=false, zero RT/DF, zero WPO!)
+    TArray<FTransform> SkylineBroadleafTreeWalls;
+    TArray<FTransform> SkylineArdennesRidges;
+    TArray<FTransform> SkylineBelgianChalets;
+    TArray<FTransform> SkylineSuzukaMountains;
+    TArray<FTransform> SkylineIseBayWaters;
+    TArray<FTransform> SkylineSuzukaCities;
+    TArray<FTransform> SkylineTechParks;
+    TArray<FTransform> SkylineBrianzaRidges;
+
     // Diagnostic telemetry for Tecpro zero-intrusion verification
     double MaxTecproIntrusionCm = 0.0;
 

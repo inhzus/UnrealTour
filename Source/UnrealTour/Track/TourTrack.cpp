@@ -702,6 +702,18 @@ void ATourTrack::EnsureGeometryBuilt()
 void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Survey)
 {
     using namespace TourCircuit;
+    // Track 3.0 Wave 0 parity: apply active 3x3 atmosphere recipe identically to Spa/Suzuka/Monza.
+    UVolumetricCloudComponent* SilvClouds = FindComponentByClass<UVolumetricCloudComponent>();
+    const bool bSilvCloudsVis = !SilvClouds || SilvClouds->IsVisible();
+    FTourLookDev::ApplyTrackAtmosphere(GetWorld(), TourTrackRegistry::ETourCircuitId::SilverstoneGP,
+        FTourLookDev::GetActiveAtmosphere(), bSilvCloudsVis, {
+            SunLight,
+            FindComponentByClass<USkyAtmosphereComponent>(),
+            FindComponentByClass<USkyLightComponent>(),
+            FindComponentByClass<UExponentialHeightFogComponent>(),
+            SilvClouds
+        });
+
     const FLayout Course;
     UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Track.M_Track"));
     if (!Surface)
@@ -914,7 +926,8 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Su
            Verge.Points.Num(),Verge.UV1.Num(),Verge.Indices.Num(),LandscapeMesh->GetNumSections(),
            NaniteResult.NearTerrainMeshCount,*GetNameSafe(LandscapeMesh->GetMaterial(6)));
     Trim.Publish(LandscapeMesh,false,1);
-    LandscapeMesh->SetMaterial(1,Surface);
+    UMaterialInterface* GridPaintMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_TrackGridPaint.M_TrackGridPaint"));
+    LandscapeMesh->SetMaterial(1, GridPaintMat ? GridPaintMat : Surface);
     int32 WindowSection = INDEX_NONE;
     if (VenueGlass)
     {
@@ -1242,7 +1255,8 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     if (!Geo.Trim.Indices.IsEmpty())
     {
         Geo.Trim.Publish(LandscapeMesh, false, 1);
-        LandscapeMesh->SetMaterial(1, Surface);
+        UMaterialInterface* GridPaintMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_TrackGridPaint.M_TrackGridPaint"));
+        LandscapeMesh->SetMaterial(1, GridPaintMat ? GridPaintMat : Surface);
     }
 
     // Spa P1.1: Batched zero-collision weathering & FIA runoff decals in Section 2 (M_SpaWeathering).
@@ -1601,7 +1615,8 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     if (!Geo.Trim.Indices.IsEmpty())
     {
         Geo.Trim.Publish(LandscapeMesh, false, 1);
-        LandscapeMesh->SetMaterial(1, Surface);
+        UMaterialInterface* GridPaintMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_TrackGridPaint.M_TrackGridPaint"));
+        LandscapeMesh->SetMaterial(1, GridPaintMat ? GridPaintMat : Surface);
     }
 
     // Suzuka Wave 2: Batched zero-collision surface weathering & FIA runoff decals in Section 2 (M_SuzukaWeathering)
@@ -1952,7 +1967,8 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     if (!Geo.Trim.Indices.IsEmpty())
     {
         Geo.Trim.Publish(LandscapeMesh, false, 1);
-        LandscapeMesh->SetMaterial(1, Surface);
+        UMaterialInterface* GridPaintMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_TrackGridPaint.M_TrackGridPaint"));
+        LandscapeMesh->SetMaterial(1, GridPaintMat ? GridPaintMat : Surface);
     }
 
     FBatch MonzaWeathering;

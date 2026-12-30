@@ -400,24 +400,32 @@ def build_sopraelevata_bridge() -> None:
     rep = b.save_obj(OUT / "SM_MonzaOvalBridge.obj")
     print(f"  SM_MonzaOvalBridge.obj ({rep.triangle_count} tris, TrackArchKit 1955 Sopraelevata, soffit=680 cm, deck=95 cm)")
 
-    # Historic Parallel Banking Remnant east of Main Straight (dramatic 24-deg curved concrete heritage deck!)
+    # Track 3.0 Wave 2: Historic Parallel Banking Remnant east of Main Straight
+    # True curved ~30 deg parabolic Sopraelevata cross-section (replaces flat single slab!)
     r = ArchMeshBuilder("SM_MonzaOvalBanking")
-    r.add_beveled_box("OvalDeck", 0.0, 0.0, 420.0, 9000.0, 1840.0, 86.0, BEVEL_CONCRETE_CM, pitch_x_deg=24.0)
-    # Longitudinal banked deck stringer beams under the 24-deg slope
-    for sy_b, sz_b in ((-620.0, 140.0), (0.0, 380.0), (+620.0, 625.0)):
-        r.add_beveled_box("HistoricConcrete", 0.0, sy_b, sz_b, 8960.0, 64.0, 72.0, BEVEL_CONCRETE_CM, pitch_x_deg=24.0)
-    # Upper historic concrete barrier wall + double-tier galvanized safety railing!
-    r.add_beveled_box("HistoricConcrete", 0.0, +860.0, 840.0, 9000.0, 78.0, 185.0, BEVEL_CONCRETE_CM)
-    r.add_tube("GalvSteel", (-4480.0, +860.0, 982.0), (+4480.0, +860.0, 982.0), 4.2, segs=8)
-    r.add_tube("GalvSteel", (-4480.0, +860.0, 1034.0), (+4480.0, +860.0, 1034.0), 5.0, segs=8)
+    # Parabolic banked profile across Y = -920..+920 cm (11 deg lower apron curving smoothly to 33 deg upper crest!)
+    bank_pts: list[tuple[float, float]] = []
+    segs_b = 10
+    for i in range(segs_b + 1):
+        t = i / float(segs_b)  # 0 (low -Y) .. 1 (high +Y)
+        by = -920.0 + t * 1840.0
+        bz = 140.0 + 790.0 * (t ** 1.48)
+        bank_pts.append((by, bz))
+    for i in range(segs_b, -1, -1):
+        by, bz = bank_pts[i]
+        bank_pts.append((by, bz - 78.0))
+    r.add_extruded_profile("OvalDeck", bank_pts, -4500.0, +4500.0, closed=True, cap_ends=True, smooth_profile=True)
+    # Upper historic concrete parapet wall + double-tier galvanized safety railing!
+    r.add_beveled_box("HistoricConcrete", 0.0, +900.0, 995.0, 9000.0, 78.0, 185.0, BEVEL_CONCRETE_CM)
+    r.add_tube("GalvSteel", (-4480.0, +900.0, 1138.0), (+4480.0, +900.0, 1138.0), 4.2, segs=8)
+    r.add_tube("GalvSteel", (-4480.0, +900.0, 1190.0), (+4480.0, +900.0, 1190.0), 5.0, segs=8)
     for px in range(-4000, 4001, 500):
-        # Tapered underside transverse concrete arch ribs & supporting 1955 columns
-        r.add_beveled_box("HistoricConcrete", float(px), 0.0, 365.0, 56.0, 1780.0, 82.0, BEVEL_CONCRETE_CM, pitch_x_deg=24.0)
+        # Supporting 1955 reinforced-concrete bents & tie beams beneath the parabolic curve
         if px % 1000 == 0:
-            r.add_beveled_box("HistoricConcrete", float(px), +580.0, 290.0, 118.0, 118.0, 940.0, BEVEL_CONCRETE_CM)
-            r.add_beveled_box("HistoricConcrete", float(px), -140.0, 120.0, 118.0, 118.0, 560.0, BEVEL_CONCRETE_CM)
-            r.add_beveled_box("Concrete", float(px), +220.0, 180.0, 76.0, 760.0, 68.0, BEVEL_CONCRETE_CM)
-            r.add_tube("GalvSteel", (float(px), +860.0, 932.0), (float(px), +860.0, 1038.0), 3.6, segs=6)
+            r.add_beveled_box("HistoricConcrete", float(px), +640.0, 320.0, 118.0, 118.0, 1020.0, BEVEL_CONCRETE_CM)
+            r.add_beveled_box("HistoricConcrete", float(px), +40.0, 150.0, 118.0, 118.0, 620.0, BEVEL_CONCRETE_CM)
+            r.add_beveled_box("Concrete", float(px), +340.0, 210.0, 76.0, 720.0, 68.0, BEVEL_CONCRETE_CM)
+            r.add_tube("GalvSteel", (float(px), +900.0, 1088.0), (float(px), +900.0, 1194.0), 3.6, segs=6)
     r.save_obj(OUT / "SM_MonzaOvalBanking.obj")
 
 
@@ -599,13 +607,37 @@ def build_landmarks() -> None:
     )
 
     # E. Overhead FIA Start/Finish Gantry Bridge (soffit at Z=780 cm -> clear for TourStartGantryLights @ 755 cm!)
+    # Track 3.0 Wave 2: Upgraded to true open-lattice tubular steel truss portal + service catwalk!
     b = ArchMeshBuilder("SM_MonzaStartGantry")
     span_y = 2600.0
-    b.add_beveled_box("DarkSteel", 0.0, 0.0, 880.0, 155.0, span_y, 200.0, BEVEL_STEEL_CM, face_mats={"-x": "GantryBanner", "+x": "GantryBanner"})
-    b.add_beveled_box("MonzaRed", 0.0, 0.0, 992.0, 168.0, span_y + 20.0, 28.0, BEVEL_TRIM_CM)
+    b.add_beveled_box("DarkSteel", 0.0, 0.0, 880.0, 145.0, span_y, 192.0, BEVEL_STEEL_CM)
+    # Exact [0..1] un-tiled banner quads on -X and +X faces (13:1 aspect matching T_Monza_GantryBanner)
+    b.add_quad("GantryBanner", (-73.5, +span_y * 0.49, 786.0), (-73.5, -span_y * 0.49, 786.0),
+               (-73.5, -span_y * 0.49, 974.0), (-73.5, +span_y * 0.49, 974.0),
+               (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0))
+    b.add_quad("GantryBanner", (+73.5, -span_y * 0.49, 786.0), (+73.5, +span_y * 0.49, 786.0),
+               (+73.5, +span_y * 0.49, 974.0), (+73.5, -span_y * 0.49, 974.0),
+               (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0))
+    b.add_beveled_box("MonzaRed", 0.0, 0.0, 988.0, 162.0, span_y + 24.0, 28.0, BEVEL_TRIM_CM)
+    # Upper tubular truss chords & rear service catwalk handrail
+    for sx in (-74.0, +74.0):
+        b.add_tube("WhiteSteel", (sx, -span_y * 0.5, 782.0), (sx, +span_y * 0.5, 782.0), 7.5, segs=8)
+        b.add_tube("WhiteSteel", (sx, -span_y * 0.5, 1038.0), (sx, +span_y * 0.5, 1038.0), 6.5, segs=8)
+    for by in range(-1100, 1101, 220):
+        b.add_tube("GalvSteel", (+86.0, float(by), 988.0), (+86.0, float(by), 1088.0), 2.8, segs=6)
+    b.add_tube("GalvSteel", (+86.0, -span_y * 0.46, 1088.0), (+86.0, +span_y * 0.46, 1088.0), 3.0, segs=6)
+    # Twin open-lattice steel portal legs (4 corner tubes + X-bracing per leg)
     for sy in (-1.0, +1.0):
-        b.add_beveled_box("WhiteSteel", 0.0, sy * (span_y * 0.5), 480.0, 150.0, 140.0, 1120.0, BEVEL_STEEL_CM)
-        b.add_beveled_box("Concrete", 0.0, sy * (span_y * 0.5), -10.0, 220.0, 220.0, 140.0, BEVEL_CONCRETE_CM)
+        ly = sy * (span_y * 0.5)
+        for lx in (-62.0, +62.0):
+            for ldy in (-58.0, +58.0):
+                b.add_tube("WhiteSteel", (lx, ly + ldy, 10.0), (lx, ly + ldy, 1015.0), 10.5, segs=8)
+        for bz in (140.0, 340.0, 540.0, 740.0):
+            b.add_tube("WhiteSteel", (-62.0, ly - 58.0, bz), (+62.0, ly - 58.0, bz + 190.0), 5.0, segs=6)
+            b.add_tube("WhiteSteel", (+62.0, ly + 58.0, bz), (-62.0, ly + 58.0, bz + 190.0), 5.0, segs=6)
+            b.add_tube("WhiteSteel", (-62.0, ly - 58.0, bz), (-62.0, ly + 58.0, bz + 190.0), 5.0, segs=6)
+            b.add_tube("WhiteSteel", (+62.0, ly - 58.0, bz), (+62.0, ly + 58.0, bz + 190.0), 5.0, segs=6)
+        b.add_beveled_box("Concrete", 0.0, ly, -10.0, 220.0, 220.0, 140.0, BEVEL_CONCRETE_CM)
     b.save_obj(OUT / "SM_MonzaStartGantry.obj")
 
 
@@ -613,36 +645,67 @@ def build_landmarks() -> None:
 # 5. Trackside FIA Furniture & Low-Poly Opaque Canopy Reflection Proxy (~180 tris)
 # ---------------------------------------------------------------------------
 def build_furniture_and_proxy() -> None:
-    # BigScreen
-    b = ObjBuilder()
-    b.add_box("DarkSteel", 0.0, 0.0, 660.0, 75.0, 1120.0, 580.0, front_x_mat="MonzaBigScreen", back_x_mat="DarkSteel")
-    b.add_box("GalvSteel", 0.0, -340.0, 200.0, 65.0, 65.0, 520.0)
-    b.add_box("GalvSteel", 0.0, +340.0, 200.0, 65.0, 65.0, 520.0)
-    b.save("SM_MonzaBigScreen.obj")
+    # Track 3.0 Wave 2: Beveled ArchMeshBuilder BigScreen with twin truss pylons & exact [0..1] screen face!
+    b = ArchMeshBuilder("SM_MonzaBigScreen")
+    b.add_beveled_box("DarkSteel", 0.0, 0.0, 660.0, 76.0, 1130.0, 590.0, BEVEL_STEEL_CM)
+    b.add_quad("MonzaBigScreen", (-39.0, +548.0, 380.0), (-39.0, -548.0, 380.0),
+               (-39.0, -548.0, 940.0), (-39.0, +548.0, 940.0),
+               (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0))
+    b.add_beveled_box("MonzaRed", 0.0, 0.0, 965.0, 84.0, 1142.0, 26.0, BEVEL_TRIM_CM)
+    for py in (-360.0, +360.0):
+        b.add_h_beam("GalvSteel", 0.0, py, 195.0, 540.0, 56.0, 48.0, axis="z")
+        b.add_beveled_box("Concrete", 0.0, py, -15.0, 130.0, 130.0, 110.0, BEVEL_CONCRETE_CM)
+    b.add_tube("GalvSteel", (0.0, -340.0, 120.0), (0.0, +340.0, 360.0), 9.0, segs=6)
+    b.add_tube("GalvSteel", (0.0, +340.0, 120.0), (0.0, -340.0, 360.0), 9.0, segs=6)
+    b.save_obj(OUT / "SM_MonzaBigScreen.obj")
 
-    # Marshal LED Panel
-    b = ObjBuilder()
-    b.add_box("DarkSteel", 0.0, 0.0, 255.0, 18.0, 110.0, 110.0, front_x_mat="MarshalLED")
-    b.add_box("GalvSteel", 0.0, 0.0, 115.0, 14.0, 14.0, 240.0)
-    b.save("SM_MonzaMarshalLEDPanel.obj")
+    # Marshal LED Panel (beveled aluminum bezel + sun hood + exact [0..1] LED matrix quad!)
+    b = ArchMeshBuilder("SM_MonzaMarshalLEDPanel")
+    b.add_beveled_box("DarkSteel", 0.0, 0.0, 255.0, 22.0, 112.0, 112.0, 1.5)
+    b.add_quad("MarshalLED", (-12.0, +52.0, 203.0), (-12.0, -52.0, 203.0),
+               (-12.0, -52.0, 307.0), (-12.0, +52.0, 307.0),
+               (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0))
+    b.add_beveled_box("DarkSteel", -14.0, 0.0, 312.0, 24.0, 116.0, 6.0, 0.8)
+    b.add_tube("GalvSteel", (0.0, 0.0, -10.0), (0.0, 0.0, 205.0), 6.5, segs=8)
+    b.save_obj(OUT / "SM_MonzaMarshalLEDPanel.obj")
 
-    # Marshal Hut
-    b = ObjBuilder()
-    b.add_box("Concrete", 0.0, 0.0, 130.0, 260.0, 280.0, 260.0, world_uv=True)
-    b.add_box("MonzaRed", 0.0, 0.0, 272.0, 300.0, 320.0, 32.0)
-    b.save("SM_MonzaMarshalHut.obj")
+    # Marshal Hut (beveled concrete base + open window canopy + corrugated fascia)
+    b = ArchMeshBuilder("SM_MonzaMarshalHut")
+    b.add_beveled_box("Concrete", 0.0, 0.0, 130.0, 260.0, 280.0, 260.0, BEVEL_CONCRETE_CM)
+    b.add_beveled_box("DarkSteel", -132.0, 0.0, 168.0, 12.0, 185.0, 96.0, 1.2)
+    b.add_beveled_box("MonzaRed", 0.0, 0.0, 272.0, 312.0, 330.0, 34.0, BEVEL_STEEL_CM)
+    b.save_obj(OUT / "SM_MonzaMarshalHut.obj")
 
-    # Pit Wall Timing Stand
-    b = ObjBuilder()
-    b.add_box("DarkSteel", 0.0, 0.0, 135.0, 140.0, 420.0, 260.0, front_x_mat="PitMonitor")
-    b.add_box("MonzaRed", 0.0, 0.0, 278.0, 180.0, 450.0, 28.0)
-    b.save("SM_MonzaPitWallStand.obj")
+    # Pit Wall Timing Stand (beveled open-sided carbon FIA pit-wall command shelter + exact [0..1] monitors!)
+    b = ArchMeshBuilder("SM_MonzaPitWallStand")
+    b.add_beveled_box("DarkSteel", 0.0, 0.0, 16.0, 162.0, 460.0, 32.0, BEVEL_STEEL_CM)
+    b.add_beveled_box("DarkSteel", -68.0, 0.0, 68.0, 18.0, 452.0, 94.0, BEVEL_STEEL_CM)
+    b.add_beveled_box("DarkSteel", -34.0, 0.0, 114.0, 64.0, 430.0, 10.0, 1.0)
+    b.add_beveled_box("DarkSteel", -52.0, 0.0, 142.0, 14.0, 390.0, 48.0, 1.0)
+    b.add_quad("PitMonitor", (-60.0, +190.0, 120.0), (-60.0, -190.0, 120.0),
+               (-60.0, -190.0, 164.0), (-60.0, +190.0, 164.0),
+               (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0))
+    b.add_quad("PitMonitor", (-44.0, -190.0, 120.0), (-44.0, +190.0, 120.0),
+               (-44.0, +190.0, 164.0), (-44.0, -190.0, 164.0),
+               (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0))
+    for sy in (-214.0, -72.0, +72.0, +214.0):
+        b.add_tube("DarkSteel", (+64.0, sy, 28.0), (+64.0, sy, 264.0), 4.8, segs=8)
+        b.add_tube("DarkSteel", (-66.0, sy, 114.0), (-66.0, sy, 258.0), 3.6, segs=6)
+    b.add_beveled_box("DarkSteel", -4.0, 0.0, 268.0, 198.0, 486.0, 18.0, BEVEL_STEEL_CM)
+    b.add_beveled_box("MonzaRed", -104.0, 0.0, 268.0, 12.0, 490.0, 26.0, BEVEL_TRIM_CM)
+    b.save_obj(OUT / "SM_MonzaPitWallStand.obj")
 
-    # Pit Speed Sign 80
-    b = ObjBuilder()
-    b.add_box("WhiteSteel", 0.0, 0.0, 220.0, 10.0, 96.0, 96.0, front_x_mat="PitSpeed80", back_x_mat="PitSpeed80")
-    b.add_box("GalvSteel", 0.0, 0.0, 100.0, 12.0, 12.0, 220.0)
-    b.save("SM_MonzaPitSpeedSign_80.obj")
+    # Pit Speed Sign 80 (exact [0..1] sign face quads on both sides!)
+    b = ArchMeshBuilder("SM_MonzaPitSpeedSign_80")
+    b.add_beveled_box("WhiteSteel", 0.0, 0.0, 220.0, 10.0, 96.0, 96.0, 1.2)
+    b.add_quad("PitSpeed80", (-6.0, +46.0, 174.0), (-6.0, -46.0, 174.0),
+               (-6.0, -46.0, 266.0), (-6.0, +46.0, 266.0),
+               (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0))
+    b.add_quad("PitSpeed80", (+6.0, -46.0, 174.0), (+6.0, +46.0, 174.0),
+               (+6.0, +46.0, 266.0), (+6.0, -46.0, 266.0),
+               (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0))
+    b.add_tube("GalvSteel", (0.0, 0.0, -10.0), (0.0, 0.0, 178.0), 5.5, segs=8)
+    b.save_obj(OUT / "SM_MonzaPitSpeedSign_80.obj")
 
     # Armco Post Reflector
     b = ObjBuilder()
@@ -655,10 +718,12 @@ def build_furniture_and_proxy() -> None:
     b.add_box("DrainSump", 0.0, 0.0, -2.0, 120.0, 40.0, 6.0)
     b.save("SM_MonzaDrainageGrate.obj")
 
-    # Tyre Conveyor Belt
-    b = ObjBuilder()
-    b.add_box("RubberBelt", 0.0, 0.0, 58.0, 18.0, 420.0, 112.0)
-    b.save("SM_MonzaTyreConveyorBelt.obj")
+    # Tyre Conveyor Belt (beveled ribbed FIA rubber barrier belt + steel clamping straps!)
+    b = ArchMeshBuilder("SM_MonzaTyreConveyorBelt")
+    b.add_beveled_box("RubberBelt", 0.0, 0.0, 58.0, 18.0, 420.0, 112.0, 2.2)
+    for ry in (-160.0, -54.0, +54.0, +160.0):
+        b.add_beveled_box("GalvSteel", -10.0, ry, 58.0, 4.0, 10.0, 106.0, 0.5)
+    b.save_obj(OUT / "SM_MonzaTyreConveyorBelt.obj")
 
     # Low-Poly Opaque Canopy Reflection Proxy (~192 tris, 28 m x 10 m x 13 m faceted broadleaf canopy mound)
     # Placed <= 60 times inside forest corridor canopy with bVisibleInRayTracing = true to eliminate clearcoat sky-flash popping!

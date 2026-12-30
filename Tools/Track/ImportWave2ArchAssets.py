@@ -28,8 +28,10 @@ def load_mat(name: str):
 
 
 def import_obj(mesh_name: str, mat_map: dict, *, gen_df: bool = True, ray_tracing: bool = False, fallback_err: float = 1.0):
+    fbx_path = SRC / f"{mesh_name}.fbx"
     obj_path = SRC / f"{mesh_name}.obj"
-    assert obj_path.is_file(), f"Missing OBJ: {obj_path}"
+    src_path = fbx_path if fbx_path.is_file() else obj_path
+    assert src_path.is_file(), f"Missing FBX/OBJ: {src_path}"
 
     opts = u.FbxImportUI()
     opts.import_materials = False
@@ -42,9 +44,11 @@ def import_obj(mesh_name: str, mat_map: dict, *, gen_df: bool = True, ray_tracin
     data.build_nanite = True
     data.normal_import_method = u.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS
     data.import_rotation = u.Rotator(0.0, 0.0, 0.0)
+    if src_path.suffix.lower() == ".fbx":
+        data.vertex_color_import_option = u.VertexColorImportOption.REPLACE
 
     task = u.AssetImportTask()
-    task.filename = str(obj_path.resolve())
+    task.filename = str(src_path.resolve())
     task.destination_path = MESH_DIR
     task.destination_name = mesh_name
     task.replace_existing = True

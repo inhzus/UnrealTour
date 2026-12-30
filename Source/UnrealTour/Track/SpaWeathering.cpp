@@ -1,5 +1,6 @@
 #include "SpaWeathering.h"
 #include "SpaCircuitBuilder.h"
+#include "TourCircuitBuilderCommon.h"
 
 namespace TourCircuit
 {
@@ -7,15 +8,7 @@ namespace
 {
 double WrapEnvelope(double D, double LengthCm, double Start, double End, double Blend)
 {
-    double Best = 0.0;
-    for (double Shift : {-LengthCm, 0.0, LengthCm})
-    {
-        const double S = D + Shift;
-        const double E = FMath::SmoothStep(Start - Blend, Start, S) *
-            (1.0 - FMath::SmoothStep(End, End + Blend, S));
-        Best = FMath::Max(Best, E);
-    }
-    return Best;
+    return CircuitEnvelopeWrap(D, LengthCm, Start, End, Blend);
 }
 
 void AppendSpaDecalQuad(FBatch& Batch,
@@ -311,11 +304,10 @@ void BuildSpaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeathering)
 
             auto EvalSpan = [&](int32 Row, double StM, double& OutIn, double& OutOut) -> bool
             {
-                const double InnerEdge = Survey.Width(Row) + 207.0;
+                double InnerEdge = 0.0, GravelEdge = 0.0, WallSpan = 0.0;
                 const double WallDist = Survey.Wall(Row, SideIdx);
-                const double WallSpan = WallDist - InnerEdge;
-                const bool bGrav = HasGravelAt(StM, S.Side) && (WallSpan > 800.0);
-                const double PavedLimit = bGrav ? (InnerEdge + WallSpan * 0.40) : (WallDist - 125.0);
+                const bool bGrav = EvalSpaGravelSplitCm(Survey.Width(Row), WallDist, HasGravelAt(StM, S.Side), InnerEdge, GravelEdge, WallSpan);
+                const double PavedLimit = bGrav ? (GravelEdge - 16.0) : (WallDist - 125.0);
                 OutIn = InnerEdge + 95.0;
                 OutOut = FMath::Min(PavedLimit - 55.0, OutIn + 460.0);
                 return (OutOut - OutIn) >= 160.0;

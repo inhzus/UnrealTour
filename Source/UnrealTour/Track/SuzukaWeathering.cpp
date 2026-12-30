@@ -128,6 +128,13 @@ void BuildSuzukaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeatheri
         {2522.0, 2648.0, +245.0, 355.0, 0.34f}, // T11 Hairpin wide braking rubber apron
         {3412.0, 3544.0, +235.0, 330.0, 0.28f}, // T13 Spoon entry rubber transition
         {4995.0, 5144.0, -245.0, 360.0, 0.36f}, // T16 Casio Triangle heaviest braking transition
+        // Track 3.0 Wave 1: Corner-exit full-throttle traction rubber marks
+        { 670.0,  760.0, -275.0, 235.0, 0.36f}, // T2 exit into Esses
+        {1820.0, 1925.0, +280.0, 240.0, 0.34f}, // Dunlop crest exit toward Degner
+        {2215.0, 2310.0, -265.0, 235.0, 0.38f}, // Degner 2 exit under Crossover
+        {2735.0, 2855.0, +295.0, 250.0, 0.42f}, // Hairpin heavy acceleration exit
+        {3810.0, 3955.0, +300.0, 255.0, 0.40f}, // Spoon exit onto Back Straight
+        {5255.0, 5365.0, +285.0, 250.0, 0.42f}, // Casio Triangle exit onto Main Straight
     };
     for (const FSuzukaBrakingSkid& Z : BrakingZones)
     {
@@ -263,7 +270,11 @@ void BuildSuzukaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeatheri
     struct FSuzukaRunoffStripe { double StartM, EndM; int32 Side; double Repeats; bool bCrimson; };
     static constexpr FSuzukaRunoffStripe Stripes[] = {
         { 405.0,  695.0, -1, 18.0, true }, // T1-T2 First Curve outer paved apron
+        { 835.0, 1025.0, +1, 14.0, false}, // Track 3.0 Wave 1: T3-T4 Esses right outer apron
+        {1125.0, 1345.0, -1, 16.0, true }, // Track 3.0 Wave 1: T5 Esses left outer apron
         {1480.0, 1860.0, +1, 20.0, true }, // T7 Dunlop outer paved apron
+        {1980.0, 2095.0, -1, 11.0, true }, // Track 3.0 Wave 1: T8 Degner 1 outer apron
+        {2145.0, 2235.0, -1, 10.0, false}, // Track 3.0 Wave 1: T9 Degner 2 outer apron
         {2625.0, 2755.0, +1, 12.0, true }, // T11 Hairpin outer paved apron
         {3530.0, 3850.0, +1, 20.0, true }, // T13-T14 Spoon outer paved apron
         {4780.0, 4945.0, +1, 14.0, true }, // T15 130R wide outer runoff apron

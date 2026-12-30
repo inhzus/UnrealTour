@@ -29,9 +29,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def run(cmd: list[str]) -> None:
+def run(cmd: list[str], extra_env: dict[str, str] | None = None) -> None:
     print("+", " ".join(cmd), flush=True)
-    res = subprocess.run(cmd, cwd=ROOT)
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
+    res = subprocess.run(cmd, cwd=ROOT, env=env)
     if res.returncode != 0:
         sys.exit(res.returncode)
 
@@ -51,12 +54,13 @@ def main() -> None:
         run([sys.executable, str(ROOT / "Tools" / "Track" / "Spa" / "BuildSpaSurvey.py")])
 
     if not args.skip_build:
-        run(["cmd.exe", "/c", str(ROOT / "Build.cmd")])
+        run(["cmd.exe", "/c", str(ROOT / "Build.cmd"), "-NoDLSS", "-DisableAdaptiveUnity"], extra_env={"TOUR_NO_DLSS": "1"})
 
     log_path = ROOT / "Saved" / "Logs" / "CookSpaNanite.log"
     run([
         str(ue_cmd),
         str(ROOT / "UnrealTour.uproject"),
+        "-RenderOffScreen",
         "-nullrhi",
         "-nosound",
         "-unattended",
@@ -65,7 +69,7 @@ def main() -> None:
         "-stdout",
         "-run=CookSpaNanite",
         f"-abslog={log_path}",
-    ])
+    ], extra_env={"TOUR_NO_DLSS": "1"})
 
     manifest = ROOT / "Content" / "Spa" / "VenueNanite.manifest"
     nanite_dir = ROOT / "Content" / "Track" / "Spa" / "Nanite"

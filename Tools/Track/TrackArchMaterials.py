@@ -258,8 +258,9 @@ float fresnel = pow(1.0 - NdotV, 3.4);
 float camDistCm = length(Pos - CamPos);
 float parallaxVis = 1.0 - smoothstep(8000.0, 12500.0, camDistCm);
 float dusk = saturate(DuskW);
-float duskGain = lerp(1.0, 4.4, dusk);
-float roomThresh = lerp(0.26, 0.14, dusk);
+// Track 3.0 Wave 0: calibrated warm Dusk room glow (prevents glaring white strips on Spa Bus Stop!)
+float duskGain = lerp(1.0, 2.6, dusk);
+float roomThresh = lerp(0.28, 0.24, dusk);
 
 float3 intShade = IntCol * (0.45 + 0.35 * h1);
 float3 emissiveCol = float3(0.0, 0.0, 0.0);
@@ -352,11 +353,11 @@ if (parallaxVis > 0.01)
 // race control towers & Hilton facades stay alive at Dusk with 0 dynamic lights and 0 shimmer.
 if (dusk > 0.001 && parallaxVis < 0.99)
 {
-    float farRoomOn = step(0.20, h2);
+    float farRoomOn = step(0.42, h2);
     float vGrad = 0.55 + 0.45 * smoothstep(0.12, 0.86, paneUV.y);
-    float farSoft = lerp(farRoomOn * vGrad, 0.58, smoothstep(0.35, 1.10, fw));
-    float3 farTint = (Mode > 1.5) ? float3(0.76, 0.92, 1.08) : float3(1.06, 0.90, 0.68);
-    emissiveCol += farTint * (farSoft * LitScale * 2.15 * dusk * (1.0 - parallaxVis));
+    float farSoft = lerp(farRoomOn * vGrad, 0.36, smoothstep(0.35, 1.10, fw));
+    float3 farTint = (Mode > 1.5) ? float3(0.74, 0.88, 1.02) : float3(1.08, 0.80, 0.48);
+    emissiveCol += farTint * (farSoft * LitScale * 1.15 * dusk * (1.0 - parallaxVis));
 }
 
 float3 glassBase = lerp(Tint + intShade * (1.0 - fresnel) * 0.64, Tint * 0.72, fresnel);
@@ -966,8 +967,8 @@ return max(col, 0.0);
     a_r = custom(
         mat, -540, 40, "Armco steel roughness",
         """
-float r = clamp(0.40 + (ORM.g - 0.42) * 0.55 + Scuff.r * 0.36, 0.22, 0.90);
-return lerp(r, max(0.18, r * 0.55), Wet * 0.75);
+float r = clamp(0.52 + (ORM.g - 0.42) * 0.55 + Scuff.r * 0.34, 0.30, 0.92);
+return lerp(r, max(0.20, r * 0.55), Wet * 0.75);
 """,
         1, ORM=(s_so, "RGB"), Scuff=(s_sc, "RGB"), Wet=wet,
     )
@@ -975,11 +976,11 @@ return lerp(r, max(0.18, r * 0.55), Wet * 0.75);
 
     a_m = custom(
         mat, -540, 180, "Armco steel metallic",
-        "return saturate(0.76 * (1.0 - Scuff.r * 0.72));",
+        "return saturate(0.54 * (1.0 - Scuff.r * 0.72));",
         1, Scuff=(s_sc, "RGB"),
     )
     out(a_m, "METALLIC")
-    out(node(mat, "Constant", -540, 300, r=0.58), "SPECULAR")
+    out(node(mat, "Constant", -540, 300, r=0.46), "SPECULAR")
 
     a_n = custom(
         mat, -540, 420, "Armco zinc spangle normal",
@@ -1003,28 +1004,118 @@ def build_spectator_crowd_master():
 
     wpos = node(mat, "WorldPosition", -1280, -140)
     irand = node(mat, "PerInstanceRandom", -1280, 40)
+    vcol = node(mat, "VertexColor", -1280, -320)
     p_c0 = node(mat, "VectorParameter", -1280, 200, parameter_name="PaletteA", default_value=u.LinearColor(0.38, 0.035, 0.030, 1.0))
     p_c1 = node(mat, "VectorParameter", -1280, 380, parameter_name="PaletteB", default_value=u.LinearColor(0.045, 0.075, 0.140, 1.0))
     p_c2 = node(mat, "VectorParameter", -1280, 560, parameter_name="PaletteC", default_value=u.LinearColor(0.46, 0.45, 0.42, 1.0))
     p_c3 = node(mat, "VectorParameter", -1280, 740, parameter_name="PaletteD", default_value=u.LinearColor(0.095, 0.105, 0.115, 1.0))
 
     c_col = custom(
-        mat, -560, 100, "Per-spectator matte clothing palette variation (zero WPO)",
+        mat, -560, 100, "Track 3.0 Per-spectator matte clothing palette + baked crevice AO (zero WPO)",
         """
-// Spatial hash per ~0.55 m seat cell + PerInstanceRandom -> lively non-repeating grandstand crowd!
+// Spatial hash per ~0.52 m seat cell + PerInstanceRandom -> lively non-repeating grandstand crowd!
 float2 cell = floor(Pos.xy / 52.0);
 float h1 = frac(sin(dot(cell, float2(127.1, 311.7)) + Rand * 43.17) * 43758.5453);
 float h2 = frac(sin(dot(cell, float2(269.5, 183.3)) + Rand * 19.73) * 43758.5453);
 float3 col = (h1 < 0.30) ? C0 : ((h1 < 0.56) ? C1 : ((h1 < 0.78) ? C2 : C3));
-col *= (0.78 + 0.34 * h2);
-return max(col, 0.0);
+col *= (0.76 + 0.34 * h2);
+// Vertex-color crevice AO from sculpted Blender spectator meshes (white=1.0 fallback on legacy)
+float ao = lerp(0.55, 1.05, saturate(VCol.r));
+return max(col * ao, 0.0);
 """,
-        3, Pos=wpos, Rand=irand, C0=p_c0, C1=p_c1, C2=p_c2, C3=p_c3,
+        3, Pos=wpos, Rand=irand, VCol=vcol, C0=p_c0, C1=p_c1, C2=p_c2, C3=p_c3,
     )
     out(c_col, "BASE_COLOR")
     out(node(mat, "Constant", -560, 320, r=0.88), "ROUGHNESS")
     out(node(mat, "Constant", -560, 420, r=0.0), "METALLIC")
     out(node(mat, "Constant", -560, 520, r=0.22), "SPECULAR")
+    save_mat(mat)
+    return mat
+
+
+# ==============================================================================
+# 7. Track 3.0 Wave 2: M_TrackArchTrimSheet — 2K 8-Band Architectural Trim Sheet
+#    + Vertex-Color Crevice AO + M5 Rain Wetness + Dusk Emissive
+# ==============================================================================
+def ensure_arch_trim_sheet_textures():
+    from pathlib import Path
+    tex_dest = "/Game/Track/ArchKit/Textures"
+    src_dir = Path(u.Paths.project_saved_dir()) / "TrackArchKit"
+    out_tex = {}
+    for name, srgb, comp in (
+        ("T_PBR_ArchTrimSheet_Base", True, u.TextureCompressionSettings.TC_DEFAULT),
+        ("T_PBR_ArchTrimSheet_Normal", False, u.TextureCompressionSettings.TC_NORMALMAP),
+        ("T_PBR_ArchTrimSheet_ORM", False, u.TextureCompressionSettings.TC_MASKS),
+    ):
+        asset_path = f"{tex_dest}/{name}"
+        png_path = src_dir / f"{name}.png"
+        if png_path.is_file():
+            task = u.AssetImportTask()
+            task.set_editor_property("automated", True)
+            task.set_editor_property("replace_existing", True)
+            task.set_editor_property("save", False)
+            task.set_editor_property("filename", str(png_path.resolve()))
+            task.set_editor_property("destination_path", tex_dest)
+            task.set_editor_property("destination_name", name)
+            tools.import_asset_tasks([task])
+            tex = assets.load_asset(asset_path)
+            assert tex, f"Failed importing {asset_path}"
+            tex.set_editor_property("srgb", srgb)
+            tex.set_editor_property("compression_settings", comp)
+            tex.set_editor_property("filter", u.TextureFilter.TF_TRILINEAR)
+            assert assets.save_loaded_asset(tex, False)
+            out_tex[name] = tex
+        elif assets.does_asset_exist(asset_path):
+            out_tex[name] = assets.load_asset(asset_path)
+        else:
+            out_tex[name] = None
+    return out_tex
+
+
+def build_arch_trim_sheet_master(trim_tex: dict, t_grime, mpc):
+    if not (trim_tex.get("T_PBR_ArchTrimSheet_Base") and trim_tex.get("T_PBR_ArchTrimSheet_Normal") and trim_tex.get("T_PBR_ArchTrimSheet_ORM")):
+        return None
+    mat = open_mat("M_TrackArchTrimSheet", two_sided=False)
+    uv0 = node(mat, "TextureCoordinate", -1800, -180, coordinate_index=0)
+    wpos = node(mat, "WorldPosition", -1800, 40)
+    vnorm = node(mat, "VertexNormalWS", -1800, 200)
+    vcol = node(mat, "VertexColor", -1800, -360)
+    wet = mpc_wetness(mat, mpc, -1800, 360)
+
+    p_tint = node(mat, "VectorParameter", -1360, -440, parameter_name="TintColor", default_value=u.LinearColor(0.72, 0.72, 0.72, 1.0))
+    p_metal = node(mat, "ScalarParameter", -1360, -240, parameter_name="MetallicScale", default_value=0.22)
+
+    s_base = tex2d(mat, trim_tex["T_PBR_ArchTrimSheet_Base"], uv0, -1240, -120, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    s_norm = tex2d(mat, trim_tex["T_PBR_ArchTrimSheet_Normal"], uv0, -1240, 80, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    s_orm = tex2d(mat, trim_tex["T_PBR_ArchTrimSheet_ORM"], uv0, -1240, 280, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    uv_g = custom(mat, -1480, 480, "Trim grime UV", "float3 p = Pos * 0.01; return float2((abs(N.y) >= abs(N.x) ? p.x : p.y) / 9.0, p.z / 8.0);", 2, Pos=wpos, N=vnorm)
+    s_gr = tex2d(mat, t_grime, uv_g, -1120, 480, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+    col_expr = custom(
+        mat, -540, -200, "Track 3.0 TrimSheet albedo with crevice AO, rain grime & M5 wetness",
+        """
+float3 col = Base * Tint * lerp(0.62, 1.05, ORM.r) * lerp(0.64, 1.04, saturate(VCol.r));
+col *= (0.90 + 0.18 * (Grime.b - 0.5)) * (1.0 - 0.28 * Grime.r * (1.0 - abs(N.z)));
+col *= lerp(1.0, 0.56, saturate(Wet));
+return max(col, 0.0);
+""",
+        3, Base=(s_base, "RGB"), Tint=p_tint, ORM=(s_orm, "RGB"), VCol=vcol, Grime=(s_gr, "RGB"), N=vnorm, Wet=wet,
+    )
+    out(col_expr, "BASE_COLOR")
+    rough_expr = custom(
+        mat, -540, 40, "Track 3.0 TrimSheet roughness with M5 wetness",
+        "float r = clamp(ORM.g + Grime.r * 0.12, 0.20, 0.96); return lerp(r, max(0.24, r * 0.48), saturate(Wet));",
+        1, ORM=(s_orm, "RGB"), Grime=(s_gr, "RGB"), Wet=wet,
+    )
+    out(rough_expr, "ROUGHNESS")
+    out(p_metal, "METALLIC")
+    out(node(mat, "Constant", -540, 260, r=0.44), "SPECULAR")
+    norm_expr = custom(
+        mat, -540, 380, "Track 3.0 TrimSheet normal",
+        "float vis = 1.0 - smoothstep(0.10, 1.40, length(fwidth(Pos.xyz) * 0.01)); return normalize(float3(Nrm.xy * (0.95 * vis), 1.0));",
+        3, Pos=wpos, Nrm=(s_norm, "RGB"),
+    )
+    out(norm_expr, "NORMAL")
     save_mat(mat)
     return mat
 
@@ -1054,6 +1145,15 @@ def main():
     m_bridge = build_bridge_concrete_master(t_conc_b, t_conc_n, t_conc_orm, t_grime, t_scuff, mpc)
     m_armco = build_wbeam_armco_master(t_steel_n, t_steel_orm, t_scuff, t_grime, mpc)
     m_crowd = build_spectator_crowd_master()
+    trim_tex = ensure_arch_trim_sheet_textures()
+    m_trim = build_arch_trim_sheet_master(trim_tex, t_grime, mpc)
+    if m_trim is not None:
+        make_mi("MI_Arch_TrimWeathered", m_trim,
+                vectors={"TintColor": (0.72, 0.73, 0.74)},
+                scalars={"MetallicScale": 0.22})
+        make_mi("MI_Arch_TrimWarm", m_trim,
+                vectors={"TintColor": (0.76, 0.72, 0.66)},
+                scalars={"MetallicScale": 0.14})
 
     # ------------------------------------------------------------------
     # Shared Utility Instances
@@ -1071,13 +1171,16 @@ def main():
             scalars={"Roughness": 0.42, "Metallic": 0.74, "Specular": 0.54, "DetailTileM": 1.3, "NormalStrength": 0.88, "DetailRoughBase": 0.42, "RainGrimeStrength": 0.28, "BaseSplashStrength": 0.34, "BaseMossStrength": 0.08, "TyreScuffStrength": 0.18},
             textures={"DetailNormal": t_steel_n, "DetailNormalMid": t_steel_n, "DetailORM": t_steel_orm})
     make_mi("MI_Arch_Cladding", m_arch,
-            vectors={"BaseColor": (0.47, 0.48, 0.49)},
-            scalars={"Roughness": 0.54, "Metallic": 0.18, "Specular": 0.44, "DetailTileM": 2.2, "NormalStrength": 0.92, "DetailRoughBase": 0.48, "RainGrimeStrength": 0.44, "BaseSplashStrength": 0.40, "BaseMossStrength": 0.18, "TyreScuffStrength": 0.0},
+            vectors={"BaseColor": (0.29, 0.30, 0.315)},
+            scalars={"Roughness": 0.58, "Metallic": 0.16, "Specular": 0.42, "DetailTileM": 2.2, "NormalStrength": 0.94, "DetailRoughBase": 0.48, "RainGrimeStrength": 0.48, "BaseSplashStrength": 0.44, "BaseMossStrength": 0.20, "TyreScuffStrength": 0.0},
             textures={"DetailNormal": t_corrug_n, "DetailNormalMid": t_corrug_n, "DetailORM": t_corrug_orm})
     make_mi("MI_Arch_RoofMetal", m_arch,
-            vectors={"BaseColor": (0.42, 0.43, 0.44)},
-            scalars={"Roughness": 0.52, "Metallic": 0.24, "Specular": 0.46, "DetailTileM": 2.0, "NormalStrength": 0.88, "DetailRoughBase": 0.48, "RainGrimeStrength": 0.38, "BaseSplashStrength": 0.18, "BaseMossStrength": 0.10, "TyreScuffStrength": 0.0},
+            vectors={"BaseColor": (0.27, 0.28, 0.295)},
+            scalars={"Roughness": 0.56, "Metallic": 0.22, "Specular": 0.44, "DetailTileM": 2.0, "NormalStrength": 0.90, "DetailRoughBase": 0.48, "RainGrimeStrength": 0.42, "BaseSplashStrength": 0.20, "BaseMossStrength": 0.12, "TyreScuffStrength": 0.0},
             textures={"DetailNormal": t_corrug_n, "DetailNormalMid": t_corrug_n, "DetailORM": t_corrug_orm})
+    make_mi("MI_Arch_FloodlightEmis", m_arch,
+            vectors={"BaseColor": (0.48, 0.50, 0.52), "Emissive": (0.18, 0.17, 0.15)},
+            scalars={"Roughness": 0.18, "Metallic": 0.10, "Specular": 0.58, "DetailTileM": 1.0, "NormalStrength": 0.05, "RainGrimeStrength": 0.0, "BaseSplashStrength": 0.0, "BaseMossStrength": 0.0, "TyreScuffStrength": 0.0, "DuskEmissiveBoost": 18.0})
     make_mi("MI_Arch_HazardYellow", m_arch,
             vectors={"BaseColor": (0.58, 0.42, 0.025)},
             scalars={"Roughness": 0.62, "Metallic": 0.0, "Specular": 0.38, "DetailTileM": 1.2, "NormalStrength": 0.42, "DetailRoughBase": 0.72, "RainGrimeStrength": 0.18, "BaseSplashStrength": 0.22, "BaseMossStrength": 0.0, "TyreScuffStrength": 0.28},
@@ -1184,7 +1287,7 @@ def main():
             vectors={"BaseColor": (0.245, 0.238, 0.212)},
             scalars={"WaterStreakStrength": 0.92, "AgePatina": 0.94, "FootSplashStrength": 0.74, "ScuffStrength": 0.24})
     make_mi("MI_Monza_WBeamArmco", m_armco,
-            vectors={"SteelTint": (0.45, 0.47, 0.49)})
+            vectors={"SteelTint": (0.30, 0.315, 0.33)})
     make_mi("MI_Monza_JerseyWall", m_arch,
             vectors={"BaseColor": (0.34, 0.33, 0.30)},
             scalars={"Roughness": 0.86, "Metallic": 0.0, "Specular": 0.28, "DetailTileM": 2.4, "NormalStrength": 1.08, "DetailRoughBase": 0.84, "RainGrimeStrength": 0.44, "BaseSplashStrength": 0.52, "BaseMossStrength": 0.24, "TyreScuffStrength": 0.58},

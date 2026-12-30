@@ -237,11 +237,28 @@ class CoreEngineAssets:
     pbr_steel_orm: Optional[u.Texture2D] = None
     pbr_rubber_norm: Optional[u.Texture2D] = None
     pbr_rubber_orm: Optional[u.Texture2D] = None
+    weathering_atlas_base: Optional[u.Texture2D] = None
+    weathering_atlas_norm: Optional[u.Texture2D] = None
+    weathering_atlas_orm: Optional[u.Texture2D] = None
+    venue_lighting_mpc: Optional[u.MaterialParameterCollection] = None
 
 
 def _try_load_pbr(name: str) -> Optional[u.Texture2D]:
     path = f"/Game/Track/PBR/{name}"
     return ASSETS.load_asset(path) if ASSETS.does_asset_exist(path) else None
+
+
+def _ensure_weathering_atlas(dest_folder: str = "/Game/Track/PBR") -> tuple[Optional[u.Texture2D], Optional[u.Texture2D], Optional[u.Texture2D]]:
+    names = [
+        "T_PBR_TrackWeatheringAtlas_Base",
+        "T_PBR_TrackWeatheringAtlas_Normal",
+        "T_PBR_TrackWeatheringAtlas_ORM",
+    ]
+    src_dir = Path(u.Paths.project_saved_dir()) / "TrackPBR"
+    if all((src_dir / f"{n}.png").is_file() for n in names):
+        imported = import_pbr_texture_set(src_dir, dest_folder, names, allow_existing_if_missing_png=True)
+        return imported.get(names[0]), imported.get(names[1]), imported.get(names[2])
+    return _try_load_pbr(names[0]), _try_load_pbr(names[1]), _try_load_pbr(names[2])
 
 
 def load_core_assets(ensure_gm_folder: str = "/Game/Track/PBR") -> CoreEngineAssets:
@@ -260,6 +277,9 @@ def load_core_assets(ensure_gm_folder: str = "/Game/Track/PBR") -> CoreEngineAss
     conc_n = ASSETS.load_asset("/Game/Track/PBR/T_PBR_ConcreteFormwork_Normal")
     conc_orm = ASSETS.load_asset("/Game/Track/PBR/T_PBR_ConcreteFormwork_ORM")
     assert grime and scuff and conc_n and conc_orm, "Missing shared /Game/Track/PBR Wave 2A maps"
+    wx_b, wx_n, wx_o = _ensure_weathering_atlas(ensure_gm_folder)
+    venue_mpc_path = "/Game/Track/ArchKit/Materials/MPC_TrackVenueLighting"
+    venue_mpc = ASSETS.load_asset(venue_mpc_path) if ASSETS.does_asset_exist(venue_mpc_path) else None
     return CoreEngineAssets(
         noise=noise,
         weather_mpc=weather_mpc,
@@ -299,6 +319,10 @@ def load_core_assets(ensure_gm_folder: str = "/Game/Track/PBR") -> CoreEngineAss
         pbr_steel_orm=_try_load_pbr("T_PBR_GalvanizedSteel_ORM"),
         pbr_rubber_norm=_try_load_pbr("T_PBR_RubberTread_Normal"),
         pbr_rubber_orm=_try_load_pbr("T_PBR_RubberTread_ORM"),
+        weathering_atlas_base=wx_b,
+        weathering_atlas_norm=wx_n,
+        weathering_atlas_orm=wx_o,
+        venue_lighting_mpc=venue_mpc,
     )
 
 
@@ -1296,6 +1320,7 @@ class WeatheringProfile:
     chevron_u_fade_lo: float = 0.005
     chevron_u_fade_hi: float = 0.075
     chevron_v_angle: float = 1.40
+    spa_red_yellow_alt: bool = False
 
 
 # ==============================================================================
@@ -1676,7 +1701,7 @@ return clamp(lerp(outR, {profile.drain_rough:.3f}, drain * 0.75), {profile.road_
     dry_norm = b.shader(
         -220,
         410,
-        f"{profile.mat_name} dual-scale near+mid asphalt normal (alive to ~90 m) & astroturf",
+        f"{profile.mat_name} Track 3.0 dual-scale asphalt normal + normal-mapped seams/tar/patches & astroturf",
         """
 float edge = abs(Road.y);
 float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
@@ -1684,7 +1709,10 @@ float fw = fwidth(Road.x);
 float nearFade = 1.0 - smoothstep(0.05, 0.36, fw);
 float midFade  = 1.0 - smoothstep(0.28, 1.55, fw);
 float2 nMid = float2(0.798 * AspNorm2.x + 0.602 * AspNorm2.y, -0.602 * AspNorm2.x + 0.798 * AspNorm2.y);
-float3 nAsp = float3(AspNorm.xy * (0.90 * nearFade) + nMid * (0.68 * midFade), 1.0);
+// Track 3.0 Wave 1: analytical normal relief on tar snakes, paver joints, timing cuts & milled patch lips (0 extra taps)
+float defectHeight = SFX.y * 0.42 - SFX.w * 0.55 - SFX.z * 0.65 + SFX.x * 0.22;
+float2 defectGrad = clamp(float2(ddx(defectHeight), ddy(defectHeight)) * 1.45, -0.16, 0.16) * nearFade;
+float3 nAsp = float3(AspNorm.xy * (0.90 * nearFade) + nMid * (0.68 * midFade) + defectGrad, 1.0);
 float3 nAstro = float3(AstroNorm.xy * (0.96 * nearFade + 0.25 * midFade), 1.0);
 return normalize(lerp(nAsp, nAstro, isAstro));
 """,
@@ -1694,6 +1722,7 @@ return normalize(lerp(nAsp, nAstro, isAstro));
         AspNorm=(asp_norm1, "RGB"),
         AspNorm2=(asp_norm2, "RGB"),
         AstroNorm=(astro_norm, "RGB"),
+        SFX=surface_fx,
     )
 
     b.output_wet_road_pbr(
@@ -2623,13 +2652,48 @@ def build_weathering_material(
     asp_orm = b.tex_sample(asp_orm_tex, uv_asp, -1060, 40, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
     grv_orm = b.tex_sample(grv_orm_tex, uv_grv, -1060, 220, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
+    # Track 3.0 Wave 1: Authored 2K 4-quadrant decal atlas (Q0=skid, Q1=kerb scuff, Q2=gravel, Q3=pit oil)
+    has_atlas = bool(core.weathering_atlas_base and core.weathering_atlas_norm and core.weathering_atlas_orm)
+    atlas_uv = b.shader(
+        -1380,
+        400,
+        "Track 3.0 4-quadrant weathering decal atlas UV",
+        """
+float k = UV1.x;
+float2 local = saturate(UV0);
+// Pad 1.5% inward from quadrant edges so bilinear mips never bleed across quadrants
+local = local * 0.97 + 0.015;
+float2 qOff = (k < 0.5) ? float2(0.0, 0.0)
+            : ((k < 1.5) ? float2(0.5, 0.0)
+            : ((k < 2.5) ? float2(0.0, 0.5) : float2(0.5, 0.5)));
+return qOff + local * 0.5;
+""",
+        2,
+        UV0=uv0,
+        UV1=uv1,
+    )
+    if has_atlas:
+        atl_b = b.tex_sample(core.weathering_atlas_base, atlas_uv, -1060, 380, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+        atl_n = b.tex_sample(core.weathering_atlas_norm, atlas_uv, -1060, 540, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        atl_o = b.tex_sample(core.weathering_atlas_orm, atlas_uv, -1060, 700, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    else:
+        atl_b = b.node("Constant3Vector", -1060, 380, constant=u.LinearColor(0.015, 0.015, 0.017, 1.0))
+        atl_n = b.node("Constant3Vector", -1060, 540, constant=u.LinearColor(0.0, 0.0, 1.0, 1.0))
+        atl_o = b.node("Constant3Vector", -1060, 700, constant=u.LinearColor(0.5, 0.6, 0.5, 1.0))
+
     glo = profile.gravel_dust_lo
     ghi = profile.gravel_dust_hi
     cw = profile.chevron_white
+    alt_expr = (
+        f"float isRedYellow = step(0.35, Tint.r); float3 altCol = lerp(float3({cw[0]:.3f}, {cw[1]:.3f}, {cw[2]:.3f}), float3(0.84, 0.58, 0.018), isRedYellow) * paintWear;"
+        if profile.spa_red_yellow_alt
+        else f"float3 altCol = float3({cw[0]:.3f}, {cw[1]:.3f}, {cw[2]:.3f}) * paintWear;"
+    )
+    atlas_flag = "1.0" if has_atlas else "0.0"
     weather_rgba = b.shader(
         -520,
         -240,
-        f"{profile.mat_name} 5-class skidmarks, kerb scuffs, gravel trails, pit oil & FIA chevrons",
+        f"{profile.mat_name} Track 3.0 2K authored atlas + procedural skidmarks, kerb scuffs, gravel trails, pit oil & FIA chevrons",
         f"""
 float u = UV0.x;
 float v = UV0.y;
@@ -2637,6 +2701,7 @@ float kind = UV1.x;
 float param = UV1.y;
 float3 col = Tint.rgb;
 float alpha = 0.0;
+float useAtl = {atlas_flag};
 
 if (kind < 0.5)
 {{
@@ -2646,8 +2711,10 @@ if (kind < 0.5)
     float t2 = (1.0 - smoothstep(0.050, 0.128, abs(v - (0.72 - wobble * 0.8)))) * (0.56 + 0.44 * smoothstep(0.10, 0.44, u));
     float striation = 0.68 + 0.32 * sin((v * 58.0 + AspORM.r * 3.0) * 3.14159);
     float micro = 0.64 + 0.56 * AspORM.b;
-    alpha = saturate(max(t1, t2) * edgeFade * striation * micro) * Tint.a;
-    col = float3(0.013, 0.013, 0.015);
+    float procA = saturate(max(t1, t2) * edgeFade * striation * micro);
+    float atlA = saturate(AtlORM.r * (0.72 + 0.42 * AspORM.b));
+    alpha = lerp(procA, atlA, useAtl * 0.82) * Tint.a;
+    col = lerp(float3(0.013, 0.013, 0.015), AtlBase.rgb * 0.95, useAtl * 0.70);
 }}
 else if (kind < 1.5)
 {{
@@ -2656,8 +2723,10 @@ else if (kind < 1.5)
     float diag = frac(u * max(param, 5.0) + v * 0.72 + (AspORM.b - 0.5) * 0.22);
     float band = (1.0 - smoothstep(0.08, 0.36, abs(diag - 0.5)));
     float scrub = smoothstep(0.26, 0.78, AspORM.r * 0.65 + AspORM.b * 0.55);
-    alpha = saturate(alongFade * acrossFade * (0.36 + 0.64 * band) * scrub) * Tint.a;
-    col = float3(0.017, 0.017, 0.019);
+    float procA = saturate(alongFade * acrossFade * (0.36 + 0.64 * band) * scrub);
+    float atlA = saturate(AtlORM.r * (0.65 + 0.50 * AspORM.r));
+    alpha = lerp(procA, atlA, useAtl * 0.75) * Tint.a;
+    col = lerp(float3(0.017, 0.017, 0.019), AtlBase.rgb, useAtl * 0.65);
 }}
 else if (kind < 2.5)
 {{
@@ -2665,8 +2734,11 @@ else if (kind < 2.5)
     float edgeTaper = 1.0 - smoothstep(0.08, 0.92, v + (GrvORM.b - 0.5) * 0.32);
     float streak = 0.55 + 0.45 * smoothstep(0.25, 0.78, GrvORM.r + 0.35 * (AspORM.b - 0.5));
     float pebbles = smoothstep(0.68, 0.92, GrvORM.b) * (1.0 - smoothstep(0.0, 0.72, v));
-    alpha = saturate(alongFade * edgeTaper * streak + pebbles * alongFade * 0.55) * Tint.a;
-    col = lerp(float3({glo[0]:.3f}, {glo[1]:.3f}, {glo[2]:.3f}), float3({ghi[0]:.3f}, {ghi[1]:.3f}, {ghi[2]:.3f}), pebbles);
+    float procA = saturate(alongFade * edgeTaper * streak + pebbles * alongFade * 0.55);
+    float atlA = saturate(AtlORM.r * (0.78 + 0.35 * GrvORM.r));
+    alpha = lerp(procA, atlA, useAtl * 0.80) * Tint.a;
+    float3 baseTint = lerp(float3({glo[0]:.3f}, {glo[1]:.3f}, {glo[2]:.3f}), float3({ghi[0]:.3f}, {ghi[1]:.3f}, {ghi[2]:.3f}), saturate(pebbles + AtlORM.b * 0.45));
+    col = baseTint * lerp(1.0, clamp(dot(AtlBase.rgb, float3(0.3, 0.59, 0.11)) / 0.24, 0.72, 1.32), useAtl);
 }}
 else if (kind < 3.5)
 {{
@@ -2674,8 +2746,10 @@ else if (kind < 3.5)
     float r2 = dot(q, q);
     float blob = 1.0 - smoothstep(0.18, 0.92, r2 + (AspORM.b - 0.5) * 0.38);
     float oil = 1.0 - smoothstep(0.04, 0.32, length(q * float2(1.4, 1.8) + float2(0.05, 0.0)));
-    alpha = saturate((blob * 0.66 + oil * 0.56) * (0.65 + 0.55 * AspORM.r)) * Tint.a;
-    col = lerp(float3(0.023, 0.023, 0.025), float3(0.011, 0.012, 0.014), oil);
+    float procA = saturate((blob * 0.66 + oil * 0.56) * (0.65 + 0.55 * AspORM.r));
+    float atlA = saturate(AtlORM.r * (0.76 + 0.42 * AspORM.r));
+    alpha = lerp(procA, atlA, useAtl * 0.85) * Tint.a;
+    col = lerp(lerp(float3(0.023, 0.023, 0.025), float3(0.011, 0.012, 0.014), oil), AtlBase.rgb, useAtl * 0.75);
 }}
 else
 {{
@@ -2688,7 +2762,7 @@ else
                 * smoothstep({1.0 - profile.chevron_u_fade_lo:.3f}, {1.0 - profile.chevron_u_fade_hi:.3f}, u)
                 * smoothstep(0.02, 0.06, v) * smoothstep(0.98, 0.94, v);
     float paintWear = 0.82 + 0.24 * AspORM.b;
-    float3 altCol = float3({cw[0]:.3f}, {cw[1]:.3f}, {cw[2]:.3f}) * paintWear;
+    {alt_expr}
     col = lerp(altCol, Tint.rgb * paintWear, stripe);
     alpha = frame * (0.76 + 0.14 * AspORM.r) * Tint.a;
 }}
@@ -2700,6 +2774,8 @@ return float4(max(col, 0.0), saturate(alpha));
         Tint=vcol4,
         AspORM=(asp_orm, "RGB"),
         GrvORM=(grv_orm, "RGB"),
+        AtlBase=(atl_b, "RGB") if has_atlas else atl_b,
+        AtlORM=(atl_o, "RGB") if has_atlas else atl_o,
     )
 
     wx_mpc_wet = b.node("CollectionParameter", -520, 260, collection=core.weather_mpc, parameter_name="GlobalWetness")
@@ -2722,15 +2798,17 @@ return float4(max(col, 0.0), saturate(alpha));
     )
     b.output(
         b.shader(
-            -180, 140, "Weathering roughness",
+            -180, 140, "Weathering roughness (atlas-modulated)",
             f"""
 float k = UV1.x;
 float2 q = (UV0 - 0.5) * 2.0;
 float oil = 1.0 - smoothstep(0.04, 0.38, length(q * float2(1.4, 1.8) + float2(0.05, 0.0)));
 float pitR = lerp(0.68, 0.22, oil);
-return (k < 0.5) ? {profile.skid_rough:.2f} : ((k < 1.5) ? {profile.kerb_scuff_rough:.2f} : ((k < 2.5) ? 0.92 : ((k < 3.5) ? pitR : 0.70)));
+float baseR = (k < 0.5) ? {profile.skid_rough:.2f} : ((k < 1.5) ? {profile.kerb_scuff_rough:.2f} : ((k < 2.5) ? 0.92 : ((k < 3.5) ? pitR : 0.70)));
+float useAtl = {atlas_flag} * step(k, 3.5);
+return clamp(lerp(baseR, AtlORM.g, useAtl * 0.65), 0.18, 0.96);
 """,
-            1, UV0=uv0, UV1=uv1,
+            1, UV0=uv0, UV1=uv1, AtlORM=(atl_o, "RGB") if has_atlas else atl_o,
         ),
         "ROUGHNESS",
     )
@@ -2747,6 +2825,62 @@ return (k < 0.5) ? {profile.skid_spec:.2f} : ((k < 1.5) ? {profile.kerb_scuff_sp
             1, UV0=uv0, UV1=uv1,
         ),
         "SPECULAR",
+    )
+    if has_atlas:
+        b.output(
+            b.shader(
+                -180, 460, "Track 3.0 Weathering Atlas micro-normal relief",
+                """
+float fw = length(fwidth(Pos.xy) * 0.01);
+float vis = (1.0 - smoothstep(0.08, 0.55, fw)) * step(UV1.x, 3.5);
+return normalize(float3(AtlN.xy * (0.72 * vis), 1.0));
+""",
+                3, Pos=wpos, UV1=uv1, AtlN=(atl_n, "RGB"),
+            ),
+            "NORMAL",
+        )
+    save_material(mat)
+    return mat
+
+
+def build_grid_paint_material(folder: str, core: CoreEngineAssets) -> u.Material:
+    """Track 3.0 Wave 1: M_TrackGridPaint — Weathered FIA road-paint material for Sec 1 Trim
+    (starting grid boxes & S/F chequered line) replacing flat untextured /Game/Surface/M_Track!
+    Samples 2K CC0 asphalt ORM/Normal so tarmac aggregate shows through worn racing paint, + M5 wetness.
+    """
+    mat = open_material(folder, "M_TrackGridPaint", nanite=False, two_sided=False)
+    b = MaterialGraphBuilder(mat, core)
+    wpos = b.node("WorldPosition", -1680, 0)
+    tint = b.node("VertexColor", -1680, -240)
+    uv_g = b.shader(-1360, 40, "Grid paint world aggregate UV", "return Pos.xy * 0.01 * 0.58;", 2, Pos=wpos)
+    t_orm = core.cc0_asphalt_orm or core.cc0_asphalt_coarse_orm or core.conc_shared_orm
+    t_nrm = core.cc0_asphalt_norm or core.cc0_asphalt_coarse_norm or core.conc_shared_norm
+    s_orm = b.tex_sample(t_orm, uv_g, -1040, 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    s_nrm = b.tex_sample(t_nrm, uv_g, -1040, 180, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    dry_b = b.shader(
+        -420, -180, "Weathered FIA grid paint over asphalt aggregate",
+        """
+float chip = smoothstep(0.62, 0.90, ORM.b) * 0.28;
+float3 col = Tint * (0.88 + 0.20 * ORM.r);
+col = lerp(col, float3(0.044, 0.045, 0.048), chip);
+return max(col, 0.0);
+""",
+        3, Tint=tint, ORM=(s_orm, "RGB"),
+    )
+    dry_r = b.shader(
+        -420, 40, "Grid paint roughness",
+        "return clamp(0.62 + (ORM.g - 0.66) * 0.28 + smoothstep(0.62, 0.90, ORM.b) * 0.08, 0.50, 0.86);",
+        1, ORM=(s_orm, "RGB"),
+    )
+    dry_s = b.node("Constant", -420, 180, r=0.44)
+    dry_n = b.shader(
+        -420, 320, "Grid paint aggregate micro-normal",
+        "float vis = 1.0 - smoothstep(0.06, 0.42, length(fwidth(Pos.xy) * 0.01)); return normalize(float3(Nrm.xy * (0.52 * vis), 1.0));",
+        3, Pos=wpos, Nrm=(s_nrm, "RGB"),
+    )
+    b.output_wet_global_pbr(
+        dry_b, dry_s, dry_r, dry_n,
+        albedo_dark=0.58, sat_boost=1.04, min_rough=0.22, wet_spec=0.56, far_min_rough=0.34,
     )
     save_material(mat)
     return mat
@@ -2916,7 +3050,17 @@ return clamp(r, 0.14, 0.98);
         1, M=p_metal, Masks=w_masks,
     )
     b.output(arch_dry_m, "METALLIC")
-    b.output(p_emis, "EMISSIVE_COLOR")
+    if core.venue_lighting_mpc is not None:
+        p_dusk_boost = b.node("ScalarParameter", -720, 860, parameter_name="DuskEmissiveBoost", default_value=0.0)
+        dusk_w = b.node("CollectionParameter", -720, 960, collection=core.venue_lighting_mpc, parameter_name="DuskEmissiveWeight")
+        arch_emis = b.shader(
+            -340, 760, "Track 3.0 Dusk-aware architectural emissive",
+            "return BaseEmis * (1.0 + max(Boost, 0.0) * saturate(DuskW));",
+            3, BaseEmis=p_emis, Boost=p_dusk_boost, DuskW=dusk_w,
+        )
+        b.output(arch_emis, "EMISSIVE_COLOR")
+    else:
+        b.output(p_emis, "EMISSIVE_COLOR")
 
     arch_dry_n = b.shader(
         -340, 320, "Dual-scale architectural normal (alive past 15 m)",
@@ -3089,7 +3233,18 @@ return float4(max(glassBase, 0.0), finalEmis);
     )
 
     b.output(b.shader(-260, -240, "Glass BaseColor", "return G.rgb;", 3, G=glass_eval), "BASE_COLOR")
-    b.output(b.shader(-260, -80, "Glass Interior Emissive", "return float3(1.0, 0.93, 0.80) * G.a;", 3, G=glass_eval), "EMISSIVE_COLOR")
+    if core.venue_lighting_mpc is not None:
+        g_dusk = b.node("CollectionParameter", -660, 120, collection=core.venue_lighting_mpc, parameter_name="DuskEmissiveWeight")
+        b.output(
+            b.shader(
+                -260, -80, "Track 3.0 Dusk-aware Glass Interior Emissive",
+                "return float3(1.04, 0.86, 0.62) * G.a * lerp(1.0, 2.5, saturate(DuskW));",
+                3, G=glass_eval, DuskW=g_dusk,
+            ),
+            "EMISSIVE_COLOR",
+        )
+    else:
+        b.output(b.shader(-260, -80, "Glass Interior Emissive", "return float3(1.0, 0.93, 0.80) * G.a;", 3, G=glass_eval), "EMISSIVE_COLOR")
     b.output(
         b.shader(
             -260, 80, "Per-pane tempered glass roughness",

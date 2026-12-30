@@ -188,12 +188,14 @@ def build_fia_timing_tower() -> ArchMeshBuilder:
             b.add_beveled_box("Cladding", 0.0, sy, float(rz), 92.0, 7.0, 12.0, 1.0)
 
     # Side perimeter sun-baffle frames surrounding the front (-X) and rear (+X) LED screens
+    # Track 3.0 Wave 0: keep baffle projection shallow (2.0 cm proud of screen at +/-55.2 cm)
+    # so oblique TV broadcast cameras (e.g. Spa La Source) never clip the left position column!
     for sx_sign in (-1.0, +1.0):
-        bx = sx_sign * 56.5
-        b.add_beveled_box("DarkSteel", bx, -99.0, 725.0, 8.0, 14.0, 860.0, 1.0)
-        b.add_beveled_box("DarkSteel", bx, +99.0, 725.0, 8.0, 14.0, 860.0, 1.0)
-        b.add_beveled_box("DarkSteel", bx, 0.0, 1152.0, 10.0, 212.0, 16.0, 1.2)
-        b.add_beveled_box("DarkSteel", bx, 0.0, 298.0, 10.0, 212.0, 16.0, 1.2)
+        bx = sx_sign * 56.0
+        b.add_beveled_box("DarkSteel", bx, -101.0, 725.0, 2.4, 10.0, 860.0, 0.8)
+        b.add_beveled_box("DarkSteel", bx, +101.0, 725.0, 2.4, 10.0, 860.0, 0.8)
+        b.add_beveled_box("DarkSteel", bx, 0.0, 1152.0, 4.0, 212.0, 16.0, 1.0)
+        b.add_beveled_box("DarkSteel", bx, 0.0, 298.0, 4.0, 212.0, 16.0, 1.0)
 
     # Iconic FIA crimson top crown cap & galvanized roof parapet (Z = 1168..1225 cm)
     b.add_beveled_box("TecproRed", 0.0, 0.0, 1196.0, 122.0, 224.0, 56.0, BEVEL_STEEL_CM)

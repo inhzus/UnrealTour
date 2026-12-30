@@ -162,4 +162,51 @@ bool LoadCircuitNaniteAssets(
 	const TCHAR* AssetPackageRoot,
 	const TCHAR* LogCircuitName,
 	FCircuitNaniteLoadResult& OutResult);
+
+// Track 3.0 Wave 0 SSOT: Unified asphalt-to-gravel split evaluator shared by Builder,
+// Scenery (ContinuousGravelLips), and Weathering (FIA runoff chevrons) so lips and paint
+// stripes never drift out of sync with the generated gravel trap boundary.
+UNREALTOUR_API bool EvalSpaGravelSplitCm(
+	double HalfWidthCm,
+	double WallDistCm,
+	bool bZoneHasGravel,
+	double& OutInnerEdgeCm,
+	double& OutGravelEdgeCm,
+	double& OutWallSpanCm);
+
+UNREALTOUR_API bool EvalMonzaGravelSplitCm(
+	double HalfWidthCm,
+	double WallDistCm,
+	bool bDeepGravel,
+	double MinPavedMarginCm,
+	double& OutInnerEdgeCm,
+	double& OutGravelEdgeCm,
+	double& OutWallSpanCm);
+
+// Track 3.0 Wave 0 SSOT: Analytical skew-projection bounds [OutMinM, OutMaxM] along an
+// underpass centerline at signed LateralCm that remain strictly beneath an overhead bridge soffit.
+UNREALTOUR_API void EvalCrossoverSoffitSpanM(
+	double UnderpassCenterM,
+	double CrossingAngleDeg,
+	double OverpassSoffitHalfWidthCm,
+	double UnderpassLateralCm,
+	double EndMarginCm,
+	double& OutMinM,
+	double& OutMaxM);
+
+// Track 3.0 Wave 0 SSOT: Shared weathering decal quad & spline strip emitters.
+UNREALTOUR_API void AppendCircuitWeatheringQuad(
+	FBatch& Batch,
+	const FVector& P0,
+	const FVector& P1,
+	const FVector& P2,
+	const FVector& P3,
+	double U0,
+	double U1,
+	double V0,
+	double V1,
+	double TypeId,
+	double Param,
+	const FLinearColor& Tint,
+	float Alpha);
 } // namespace TourCircuit

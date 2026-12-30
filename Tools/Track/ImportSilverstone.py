@@ -19,6 +19,7 @@ import unreal as u
 _TRACK_TOOLS_DIR = str(Path(__file__).resolve().parent)
 if _TRACK_TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TRACK_TOOLS_DIR)
+from TrackWetnessHelper import apply_trackside_wetness
 from Materials.TrackMaterialCore import (
     GravelProfile,
     build_gravel_material,
@@ -356,13 +357,37 @@ return max(col * weather * gAO, 0.0);
     metal = node(u.MaterialExpressionScalarParameter, -320, 210, parameter_name="Metallic", default_value=0.0)
     assert lib.connect_material_property(metal, "", u.MaterialProperty.MP_METALLIC)
     spec = node(u.MaterialExpressionScalarParameter, -320, 310, parameter_name="Specular", default_value=0.5)
-    assert lib.connect_material_property(spec, "", u.MaterialProperty.MP_SPECULAR)
 
     glow = node(u.MaterialExpressionScalarParameter, -320, 410, parameter_name="Emissive", default_value=0.0)
     emit = node(u.MaterialExpressionMultiply, -100, 410)
     assert lib.connect_material_expressions(color, "", emit, "A")
     assert lib.connect_material_expressions(glow, "", emit, "B")
     assert lib.connect_material_property(emit, "", u.MaterialProperty.MP_EMISSIVE_COLOR)
+
+    # Track 3.0 Wave 0 parity: wire M5 trackside wetness into Silverstone M_Venue & M_Wire
+    # (0 ms dry early-out; fixes dry walls/Armco/structures in rain!).
+    weather_mpc = editor.load_asset("/Game/Rendering/MPC_TourWeather")
+    if weather_mpc is not None:
+        if name == "M_Venue":
+            apply_trackside_wetness(
+                mat, weather_mpc, color, rough, spec, normal_expr,
+                albedo_dark=0.54, sat_boost=1.06, wet_min_rough=0.34, wet_spec=0.54,
+                vertical_drips=True, drip_min_rough=0.20, drip_max_rough=0.30,
+                far_min_rough=0.40, dynamic_arch_classify=True, dry_metallic=metal,
+                connect_outputs=True,
+            )
+        else:
+            apply_trackside_wetness(
+                mat, weather_mpc, color, rough, spec, None,
+                albedo_dark=0.68, sat_boost=1.04, wet_min_rough=0.36, wet_spec=0.48,
+                far_min_rough=0.48, connect_outputs=True,
+            )
+    else:
+        assert lib.connect_material_property(color, "", u.MaterialProperty.MP_BASE_COLOR)
+        assert lib.connect_material_property(rough, "", u.MaterialProperty.MP_ROUGHNESS)
+        assert lib.connect_material_property(spec, "", u.MaterialProperty.MP_SPECULAR)
+        if name == "M_Venue":
+            assert lib.connect_material_property(normal_expr, "", u.MaterialProperty.MP_NORMAL)
 
     if name == "M_Wire":
         # Mip-aware opacity mask stabilization so fine wire mesh stays crisp without TSR shimmer
@@ -524,7 +549,17 @@ return normalize(float3(lerp(nAsp, nSoil, Rim.x * 0.80), 1.0));
 """,
     3, Pos=wpos, AspN=(r_norm1, "RGB"), AspN2=(r_norm2, "RGB"), SoilN=(r_soil_n, "RGB"), Rim=runoff_rim,
 )
-assert lib.connect_material_property(normal_expr, "", u.MaterialProperty.MP_NORMAL)
+# Track 3.0 Wave 0 parity: wire M5 trackside wetness into Silverstone M_SilverstoneRunoff
+# (213k m^2 L55 runoff + L52 pit lane now darken and get glossy in rain identically to Spa/Suzuka/Monza!).
+weather_mpc_r = editor.load_asset("/Game/Rendering/MPC_TourWeather")
+if weather_mpc_r is not None:
+    apply_trackside_wetness(
+        mat, weather_mpc_r, color, rough, spec_expr, normal_expr,
+        albedo_dark=0.50, sat_boost=1.08, wet_min_rough=0.28, wet_rough_scale=0.40,
+        wet_spec=0.52, grazing_sheen=0.05, far_min_rough=0.38, connect_outputs=True,
+    )
+else:
+    assert lib.connect_material_property(normal_expr, "", u.MaterialProperty.MP_NORMAL)
 lib.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
 assert editor.save_loaded_asset(mat, False)
 u.log("Saved M_SilverstoneRunoff")

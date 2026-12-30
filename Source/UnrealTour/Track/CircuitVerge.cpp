@@ -700,6 +700,44 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
         return (Tilt * Spin).Rotator();
     };
 
+    // Exact 2D spatial-hash clearance against every Silverstone centerline segment (O(1) lookup)
+    // so zero 3D grass tufts ever intrude inside Width + 205 cm on tight hairpin insides or grid boundaries.
+    constexpr double SegCellCm = 2400.0;
+    TMap<FIntPoint, TArray<int32>> RoadSegBuckets;
+    RoadSegBuckets.Reserve(Samples);
+    for (int32 I = 0; I < Samples; ++I)
+    {
+        const FVector& A = Course.Line[I];
+        const FVector& B = Course.Line[(I + 1) % Samples];
+        const double Pad = Course.Width(I) + 230.0;
+        const int32 X0 = FMath::FloorToInt((FMath::Min(A.X, B.X) - Pad) / SegCellCm);
+        const int32 X1 = FMath::FloorToInt((FMath::Max(A.X, B.X) + Pad) / SegCellCm);
+        const int32 Y0 = FMath::FloorToInt((FMath::Min(A.Y, B.Y) - Pad) / SegCellCm);
+        const int32 Y1 = FMath::FloorToInt((FMath::Max(A.Y, B.Y) + Pad) / SegCellCm);
+        for (int32 Cy = Y0; Cy <= Y1; ++Cy)
+            for (int32 Cx = X0; Cx <= X1; ++Cx)
+                RoadSegBuckets.FindOrAdd(FIntPoint(Cx, Cy)).Add(I);
+    }
+    auto IsClearOfTrackEdge = [&Course, &RoadSegBuckets, SegCellCm](double X, double Y) -> bool
+    {
+        const FIntPoint Key(FMath::FloorToInt(X / SegCellCm), FMath::FloorToInt(Y / SegCellCm));
+        const TArray<int32>* Bucket = RoadSegBuckets.Find(Key);
+        if (!Bucket) return true;
+        for (int32 SegIdx : *Bucket)
+        {
+            const FVector& A = Course.Line[SegIdx];
+            const FVector& B = Course.Line[(SegIdx + 1) % Samples];
+            const double DX = B.X - A.X, DY = B.Y - A.Y;
+            const double Len2 = DX * DX + DY * DY;
+            const double T = (Len2 > 1e-6) ? FMath::Clamp(((X - A.X) * DX + (Y - A.Y) * DY) / Len2, 0.0, 1.0) : 0.0;
+            const double PX = A.X + DX * T, PY = A.Y + DY * T;
+            const double Dist2 = (X - PX) * (X - PX) + (Y - PY) * (Y - PY);
+            const double MinDist = Course.Width(SegIdx) + 206.0;
+            if (Dist2 < MinDist * MinDist) return false;
+        }
+        return true;
+    };
+
     // ------------------------------------------------------------------ Zone A: Dense kerb & apron verge ribbon (0.3..4.2 m outside apron)
     for (int32 I = 0; I < Samples; ++I)
     {
@@ -715,7 +753,7 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
                 {
                     const double LatOff = W + Rng.FRandRange(230.0, 335.0);
                     const FVector P = Course.Offset(I, S * LatOff) + Along * AlongOff;
-                    if (Mask.IsGrass(P.X, P.Y))
+                    if (Mask.IsGrass(P.X, P.Y) && IsClearOfTrackEdge(P.X, P.Y))
                     {
                         const double Z = GrassZ(P.X, P.Y, LatOff) - 0.6;
                         const double Yaw = Rng.FRandRange(0.0, 360.0);
@@ -733,7 +771,7 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
                 {
                     const double LatOff = W + Rng.FRandRange(335.0, 560.0);
                     const FVector P = Course.Offset(I, S * LatOff) + Along * AlongOff;
-                    if (Mask.IsGrass(P.X, P.Y))
+                    if (Mask.IsGrass(P.X, P.Y) && IsClearOfTrackEdge(P.X, P.Y))
                     {
                         const double Z = GrassZ(P.X, P.Y, LatOff) - 0.6;
                         const double Yaw = Rng.FRandRange(0.0, 360.0);
@@ -791,7 +829,7 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
                 if (H0 > KeepProb) continue;
                 const double Px = BaseX + (H1 - 0.5) * 85.0;
                 const double Py = BaseY + (H2 - 0.5) * 85.0;
-                if (!Mask.IsGrass(Px, Py) || Mask.RoadDistM(Px, Py) < 0.35) continue;
+                if (!Mask.IsGrass(Px, Py) || Mask.RoadDistM(Px, Py) < 0.85 || !IsClearOfTrackEdge(Px, Py)) continue;
                 const double Z = GrassZ(Px, Py, ApproxTrackDistCm) - 0.8;
                 const double Sxy = 0.90 + 0.36 * H3;
                 const double Sz = 0.85 + 0.30 * Hash21(Ix, Iy, 97u);
@@ -806,7 +844,7 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
                 if (H0 > 0.56) continue;
                 const double Px = BaseX + (H1 - 0.5) * 90.0;
                 const double Py = BaseY + (H2 - 0.5) * 90.0;
-                if (!Mask.IsGrass(Px, Py) || Mask.RoadDistM(Px, Py) < 0.35) continue;
+                if (!Mask.IsGrass(Px, Py) || Mask.RoadDistM(Px, Py) < 0.85 || !IsClearOfTrackEdge(Px, Py)) continue;
                 const double Z = GrassZ(Px, Py, ApproxTrackDistCm) - 0.6;
                 const double Sxy = 0.96 + 0.34 * H3;
                 const double Sz = 0.84 + 0.26 * Hash21(Ix, Iy, 97u);
@@ -822,7 +860,7 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
                 if (H0 > KeepProb) continue;
                 const double Px = BaseX + (H1 - 0.5) * 145.0;
                 const double Py = BaseY + (H2 - 0.5) * 145.0;
-                if (!Mask.IsGrass(Px, Py) || Mask.RoadDistM(Px, Py) < 0.35) continue;
+                if (!Mask.IsGrass(Px, Py) || Mask.RoadDistM(Px, Py) < 0.85 || !IsClearOfTrackEdge(Px, Py)) continue;
                 const double Z = GrassZ(Px, Py, ApproxTrackDistCm) - 0.6;
                 const double Sxy = 1.04 + 0.38 * H3;
                 const double Sz = 0.78 + 0.24 * Hash21(Ix, Iy, 131u);

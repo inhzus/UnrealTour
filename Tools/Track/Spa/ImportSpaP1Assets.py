@@ -191,6 +191,45 @@ def make_textured_mat(folder, name, tex, rough=0.48, metal=0.0, spec=0.48, emiss
 
 
 def build_spa_weathering_material():
+    """Track 3.0 Wave 0/1: Delegate M_SpaWeathering to unified TrackMaterialCore.build_weathering_material
+    (rain-reactive M5 wetness + 2K weathering decal atlas + tangent normal relief + Belgian Red-Yellow chevrons)
+    so ImportSpaP1Assets.py never overwrites CreateSpaMaterials.py with a dry legacy shader."""
+    import sys
+    mat_tools_dir = str((ROOT / "Tools" / "Track" / "Materials").resolve())
+    if mat_tools_dir not in sys.path:
+        sys.path.insert(0, mat_tools_dir)
+    from TrackMaterialCore import WeatheringProfile, build_weathering_material, load_core_assets
+
+    core = load_core_assets("/Game/Track/PBR")
+    gravel_orm_path = "/Game/Track/Spa/PBR/T_PBR_SpaGravel_ORM"
+    if not assets.does_asset_exist(gravel_orm_path):
+        gravel_orm_path = "/Game/Track/PBR/T_PBR_GravelSilverstone_ORM"
+    gravel_orm = assets.load_asset(gravel_orm_path)
+    mat = build_weathering_material(
+        MAT_DEST,
+        WeatheringProfile(
+            mat_name="M_SpaWeathering",
+            gravel_dust_lo=(0.135, 0.130, 0.122),
+            gravel_dust_hi=(0.185, 0.178, 0.165),
+            chevron_white=(0.66, 0.67, 0.64),
+            chevron_v_angle=1.40,
+            chevron_u_fade_lo=0.005,
+            chevron_u_fade_hi=0.075,
+            skid_rough=0.52,
+            kerb_scuff_rough=0.60,
+            skid_spec=0.44,
+            kerb_scuff_spec=0.42,
+            spa_red_yellow_alt=True,
+        ),
+        core.cc0_asphalt_coarse_orm,
+        gravel_orm,
+        core,
+    )
+    u.log("Saved rain-aware Track 3.0 /Game/Track/Spa/Materials/M_SpaWeathering via TrackMaterialCore")
+    return mat
+
+
+def _legacy_build_spa_weathering_material_unused():
     """P1.1: M_SpaWeathering — Single batched zero-collision translucent decal material:
       Type 0: Asymmetric heavy-braking lockup skidmarks (La Source, Les Combes, Bruxelles, Bus Stop)
       Type 1: Apex kerb diagonal black rubber tyre-scuff marks across all 19 Spa corners
@@ -580,9 +619,11 @@ def main():
 
     land_mats = dict(furn_mats)
     land_mats.update({
-        "Cladding": make_weathered_mi(LAND_DEST, "MI_SpaLand_Cladding", (0.46, 0.48, 0.50), 0.56, 0.16, 0.44, detail_kind="corrug", tile_m=2.2, norm_str=0.94, rain=0.46, splash=0.40),
-        "HeritageWall": make_weathered_mi(LAND_DEST, "MI_SpaLand_HeritageWall", (0.48, 0.46, 0.42), 0.82, 0.0, 0.28, detail_kind="concrete", tile_m=2.4, norm_str=0.96, rain=0.48, splash=0.44),
-        "SpaRoofRed": make_weathered_mi(LAND_DEST, "MI_SpaLand_RoofRed", (0.36, 0.036, 0.028), 0.56, 0.08, 0.42, detail_kind="corrug", tile_m=2.0, norm_str=0.92, rain=0.42, splash=0.24),
+        # Track 3.0 Wave 0: toned down from glaring 0.46-0.48 linear white to weathered European
+        # motorsport cladding & Belgian concrete so Bus Stop paddock buildings blend naturally at Dusk!
+        "Cladding": make_weathered_mi(LAND_DEST, "MI_SpaLand_Cladding", (0.28, 0.295, 0.31), 0.60, 0.14, 0.42, detail_kind="corrug", tile_m=2.2, norm_str=0.96, rain=0.50, splash=0.44, cap=0.38),
+        "HeritageWall": make_weathered_mi(LAND_DEST, "MI_SpaLand_HeritageWall", (0.30, 0.285, 0.26), 0.84, 0.0, 0.26, detail_kind="concrete", tile_m=2.4, norm_str=0.98, rain=0.52, splash=0.48, cap=0.40),
+        "SpaRoofRed": make_weathered_mi(LAND_DEST, "MI_SpaLand_RoofRed", (0.34, 0.034, 0.026), 0.58, 0.08, 0.40, detail_kind="corrug", tile_m=2.0, norm_str=0.92, rain=0.44, splash=0.26),
         "SeatDark": make_weathered_mi(LAND_DEST, "MI_SpaLand_SeatDark", (0.042, 0.058, 0.095), 0.72, 0.02, 0.32, detail_kind="concrete", tile_m=2.2, norm_str=0.45, rain=0.22, splash=0.22),
         "ArchGlass": glass_w2 or make_glass_mi(LAND_DEST, "MI_SpaLand_ArchGlass", tint=(0.018, 0.036, 0.052), rough=0.07, lit=0.24),
         "HazardYellow": hazard_w2 or furn_mats["SpaYellow"],

@@ -777,6 +777,49 @@ void PublishWave3TrackDetails(
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_AirfieldHangar.SM_ArchKit_Skyline_AirfieldHangar"),
         Details.SkylineAirfieldHangars, false, 0, 0);
 
+    // 6. Track 3.0 Wave 2: FIA Dusk Floodlights (0 dynamic lights!), Pedestrian Bridges & Hero Landmarks
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_FloodlightMast.SM_ArchKit_FIA_FloodlightMast"),
+        Details.FloodlightMasts, true, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PedestrianBridge.SM_ArchKit_FIA_PedestrianBridge"),
+        Details.PedestrianBridges, true, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_BRDCClubhouse.SM_ArchKit_Silverstone_BRDCClubhouse"),
+        Details.SilverstoneBRDCClubhouse, true, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_MaggottsStand.SM_ArchKit_Silverstone_MaggottsStand"),
+        Details.SilverstoneMaggottsStands, true, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_EauRougeChalet.SM_ArchKit_Spa_EauRougeChalet"),
+        Details.SpaEauRougeChalets, true, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_PaddockTower.SM_ArchKit_Spa_PaddockTower"),
+        Details.SpaPaddockTowers, true, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_DunlopArch.SM_ArchKit_Suzuka_DunlopArch"),
+        Details.SuzukaDunlopArches, true, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_MotopiaCoaster.SM_ArchKit_Suzuka_MotopiaCoaster"),
+        Details.SuzukaMotopiaCoasters, false, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_BambooCluster.SM_ArchKit_Suzuka_BambooCluster"),
+        Details.SuzukaBambooGroves, false, 75000, 115000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_Podium.SM_ArchKit_Monza_Podium"),
+        Details.MonzaPodiums, true, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_ParkWall.SM_ArchKit_Monza_ParkWall"),
+        Details.MonzaParkWalls, false, 95000, 135000);
+
+    // 7. Track 3.0 Wave 3: Biome-Correct Horizon Enclosure (strictly bCastShadow=false, zero RT/DF, zero WPO!)
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_BroadleafTreeWall.SM_ArchKit_Skyline_BroadleafTreeWall"),
+        Details.SkylineBroadleafTreeWalls, false,
+        Details.SkylineFarTreeWallStartCullCm, Details.SkylineFarTreeWallEndCullCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_ArdennesRidge.SM_ArchKit_Skyline_ArdennesRidge"),
+        Details.SkylineArdennesRidges, false, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_BelgianChalet.SM_ArchKit_Skyline_BelgianChalet"),
+        Details.SkylineBelgianChalets, false, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_SuzukaMountain.SM_ArchKit_Skyline_SuzukaMountain"),
+        Details.SkylineSuzukaMountains, false, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_IseBayWater.SM_ArchKit_Skyline_IseBayWater"),
+        Details.SkylineIseBayWaters, false, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_SuzukaCity.SM_ArchKit_Skyline_SuzukaCity"),
+        Details.SkylineSuzukaCities, false, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_TechPark.SM_ArchKit_Skyline_TechPark"),
+        Details.SkylineTechParks, false, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_BrianzaRidge.SM_ArchKit_Skyline_BrianzaRidge"),
+        Details.SkylineBrianzaRidges, false, 0, 0);
+
     const int32 TotalUnderstory = Details.UnderstoryFerns.Num() + Details.UnderstoryShrubs.Num()
         + Details.UnderstoryLeafLitter.Num() + Details.UnderstoryClusterA.Num()
         + Details.UnderstoryClusterB.Num() + Details.UnderstoryClusterC.Num()

@@ -509,7 +509,6 @@ namespace
             TEXT("/Game/Track/Suzuka/Materials/M_SuzukaTyreWall.M_SuzukaTyreWall"),
             TEXT("/Game/Track/Suzuka/Materials/M_SuzukaStructure.M_SuzukaStructure"),
             TEXT("/Game/Track/Suzuka/Materials/M_SuzukaWeathering.M_SuzukaWeathering"),
-            TEXT("/Game/Track/Suzuka/Foliage/M_SuzukaAutumnFoliage.M_SuzukaAutumnFoliage"),
             TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel.SM_SuzukaFerrisWheel"),
             TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaPitBuilding.SM_SuzukaPitBuilding"),
             TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaMainGrandstand.SM_SuzukaMainGrandstand"),
@@ -557,7 +556,7 @@ namespace
         D.Atmosphere.BaseMieScatteringScale = 0.0014f;
         D.Atmosphere.BaseSkyLightIntensity = 1.52f;
         D.Atmosphere.DriveShadowDistanceCm = 24000.0f;
-        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SuzukaSkyLum;
+        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::MonzaSkyLum;
 
         // [0] Orbit: Inward-looking Main Straight, FIA Pit Complex & Suzuka Ferris Wheel
         // (faces inward across autumn Suzuka hillsides so zero outer terrain edge is ever visible).
@@ -791,7 +790,7 @@ namespace
         D.Atmosphere.BaseMieScatteringScale = 0.0014f;
         D.Atmosphere.BaseSkyLightIntensity = 1.56f;
         D.Atmosphere.DriveShadowDistanceCm = 27000.0f;
-        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SuzukaSkyLum;
+        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::MonzaSkyLum;
         D.Atmosphere.bOverrideNoonTints = true;
         D.Atmosphere.NoonSunTint = TourCircuit::TrackPalette::MonzaNoonSunTint;
         D.Atmosphere.NoonSkyLightTint = TourCircuit::TrackPalette::MonzaNoonSkyTint;

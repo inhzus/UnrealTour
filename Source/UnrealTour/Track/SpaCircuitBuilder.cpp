@@ -1130,7 +1130,14 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                 const FVector OutI = SpaRoadOffsetSurface(Survey, I, OuterLatI, -FMath::Min(6.0, WallSpanI * 0.002));
                 const FVector OutJ = SpaRoadOffsetSurface(Survey, J, OuterLatJ, -FMath::Min(6.0, WallSpanJ * 0.002));
 
-                const bool bGravel = HasGravelAt(StMI, SideSign) && (WallSpanI > 800.0);
+                double InnerEdgeI = 0.0, GravelEdgeI = 0.0, WallSpanEvalI = 0.0;
+                double InnerEdgeJ = 0.0, GravelEdgeJ = 0.0, WallSpanEvalJ = 0.0;
+                const bool bGravel = EvalSpaGravelSplitCm(
+                    Survey.Width(I), Survey.Wall(I, SideIdx), HasGravelAt(StMI, SideSign),
+                    InnerEdgeI, GravelEdgeI, WallSpanEvalI);
+                EvalSpaGravelSplitCm(
+                    Survey.Width(J), Survey.Wall(J, SideIdx), HasGravelAt(StMJ, SideSign),
+                    InnerEdgeJ, GravelEdgeJ, WallSpanEvalJ);
                 const bool bF1Pit = (SideSign > 0) && (StMI > 6780.0 || StMI < 210.0);
                 const bool bEndurancePit = (SideSign > 0) && (StMI > 365.0 && StMI < 735.0);
                 const double PaintI = (bF1Pit || bEndurancePit) ? 0.0 : PaintedRunoffWeight(StCmI, SideSign);
@@ -1142,11 +1149,11 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                 if (bGravel)
                 {
                     // Inner 42% paved FIA asphalt apron (with Spa green/red-yellow edge markings),
-                    // outer 58% deep curve-following raked Ardennes gravel trap
+                    // outer 58% deep curve-following raked Ardennes gravel trap (SSOT via EvalSpaGravelSplitCm)
                     const FVector MidI = FMath::Lerp(InI, OutI, 0.42);
                     const FVector MidJ = FMath::Lerp(InJ, OutJ, 0.42);
-                    const double MidLatI = FMath::Lerp(InnerLatI, OuterLatI, 0.42);
-                    const double MidLatJ = FMath::Lerp(InnerLatJ, OuterLatJ, 0.42);
+                    const double MidLatI = double(SideSign) * GravelEdgeI;
+                    const double MidLatJ = double(SideSign) * FMath::Lerp(InnerEdgeJ, Survey.Wall(J, SideIdx) + 42.0, 0.42);
                     const double AsphSpanMI = WallSpanI * 0.42 * 0.01;
                     const double AsphSpanMJ = WallSpanJ * 0.42 * 0.01;
                     const double GravSpanMI = WallSpanI * 0.58 * 0.01;
@@ -1191,10 +1198,12 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
 
     // -----------------------------------------------------------------------
     // 5. Watertight 3D FIA Perimeter Armco / Concrete Barriers
+    //    Track 3.0 Wave 0: weathered galvanized steel linear tone (0.26..0.32) eliminates
+    //    pale sky-mirror glare on Sector 2/3 inner-corner Armco walls under Dusk+Cloudy!
     // -----------------------------------------------------------------------
     {
-        const FLinearColor ArmcoSteel(0.46f, 0.48f, 0.50f);
-        const FLinearColor ArmcoTop(0.56f, 0.58f, 0.60f);
+        const FLinearColor ArmcoSteel(0.26f, 0.275f, 0.29f);
+        const FLinearColor ArmcoTop(0.32f, 0.335f, 0.35f);
         const double WallThickCm = 48.0;
         const double WallHeightCm = 138.0;
         const double WallEmbedCm = -35.0;

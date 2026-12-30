@@ -40,6 +40,7 @@ from Materials.TrackMaterialCore import (
     MaterialGraphBuilder,
     WeatheringProfile,
     _asphalt_patches_tar_hlsl,
+    build_grid_paint_material,
     build_track_arch_weathered_material,
     build_track_glass_parallax_material,
     build_weathering_material,
@@ -388,7 +389,10 @@ float nearFade = 1.0 - smoothstep(0.05, 0.36, fw);
 float midFade  = 1.0 - smoothstep(0.28, 1.55, fw);
 
 float2 nMid = float2(0.798 * AspNorm2.x + 0.602 * AspNorm2.y, -0.602 * AspNorm2.x + 0.798 * AspNorm2.y);
-float3 nAsp = float3(AspNorm.xy * (0.88 * nearFade) + nMid * (0.68 * midFade), 1.0);
+// Track 3.0 Wave 1: analytical normal relief on tar snakes, paver joints, timing cuts & milled patch lips
+float defectHeight = SFX.y * 0.42 - SFX.w * 0.55 - SFX.z * 0.65 + SFX.x * 0.22;
+float2 defectGrad = clamp(float2(ddx(defectHeight), ddy(defectHeight)) * 1.45, -0.16, 0.16) * nearFade;
+float3 nAsp = float3(AspNorm.xy * (0.88 * nearFade) + nMid * (0.68 * midFade) + defectGrad, 1.0);
 
 float joint = frac({KERB_MAJOR_JOINT_FREQ:.2f} * Road.x + 0.5) - 0.5;
 float relief = sign(joint) * (1.0 - smoothstep(0.003, 0.023, abs(joint))) * isKerb;
@@ -407,7 +411,7 @@ float3 nAstro = float3(AstroNorm.xy * (0.95 * nearFade + 0.25 * midFade), 1.0);
 return normalize(lerp(lerp(nAsp, nKerb, isKerb), nAstro, isAstro));
 """,
     3, Tint=paint, Road=uv, AspNorm=(asp_norm1, "RGB"), AspNorm2=(asp_norm2, "RGB"),
-    KerbNorm=(kerb_norm, "RGB"), AstroNorm=(astro_norm, "RGB"),
+    KerbNorm=(kerb_norm, "RGB"), AstroNorm=(astro_norm, "RGB"), SFX=ss_surface_fx,
 )
 
 b.output_wet_road_pbr(
@@ -648,20 +652,22 @@ return float4(max(lerp(runCol, grvMix, isGravel), 0.0), saturate(alpha * 0.94));
     4, VCol=vcol_sk4, UV1=uv1_sk, SoilBase=(sk_soil_b, "RGB"), SoilORM=(sk_soil_orm, "RGB"),
     GravBase=(sk_grav_b, "RGB"), GravORM=(sk_grav_orm, "RGB"), GrassORM=sk_grass_orm4,
 )
-b.output(b.shader(-200, -180, "VergeSkirt RGB", "return RGBA.rgb;", 3, RGBA=skirt_rgba), "BASE_COLOR")
 b.output(b.shader(-200, -20, "VergeSkirt Opacity", "return RGBA.a;", 1, RGBA=skirt_rgba), "OPACITY")
-b.output(b.shader(-200, 140, "VergeSkirt Roughness", "return clamp(lerp(0.90, 0.93, saturate(UV1.x)) + (SoilORM.g - 0.90) * 0.35, 0.84, 0.96);", 1, UV1=uv1_sk, SoilORM=(sk_soil_orm, "RGB")), "ROUGHNESS")
-b.output(b.node("Constant", -200, 280, r=0.12), "SPECULAR")
-b.output(
-    b.shader(
-        -200, 420, "VergeSkirt Normal",
-        """
+skirt_base = b.shader(-200, -180, "VergeSkirt RGB", "return RGBA.rgb;", 3, RGBA=skirt_rgba)
+skirt_rough = b.shader(-200, 140, "VergeSkirt Roughness", "return clamp(lerp(0.90, 0.93, saturate(UV1.x)) + (SoilORM.g - 0.90) * 0.35, 0.84, 0.96);", 1, UV1=uv1_sk, SoilORM=(sk_soil_orm, "RGB"))
+skirt_spec = b.node("Constant", -200, 280, r=0.12)
+skirt_norm = b.shader(
+    -200, 420, "VergeSkirt Normal",
+    """
 float fade = 1.0 - smoothstep(0.08, 0.65, length(fwidth(Pos.xy) * 0.01));
 return normalize(float3(lerp(SoilN.xy * 0.72, GravN.xy * 0.85, saturate(UV1.x)) * fade, 1.0));
 """,
-        3, Pos=wpos_sk, UV1=uv1_sk, SoilN=(sk_soil_n, "RGB"), GravN=(sk_grav_n, "RGB"),
-    ),
-    "NORMAL",
+    3, Pos=wpos_sk, UV1=uv1_sk, SoilN=(sk_soil_n, "RGB"), GravN=(sk_grav_n, "RGB"),
+)
+# Track 3.0 Wave 0 parity: wire M5 wetness into M_VergeSkirt so feathered seams match wet M_Verge!
+b.output_wet_global_pbr(
+    skirt_base, skirt_spec, skirt_rough, skirt_norm,
+    min_rough=0.44, albedo_dark=0.66, wet_spec=0.24, sat_boost=1.12, far_min_rough=0.58,
 )
 save_material(mat)
 
@@ -808,10 +814,11 @@ save_material(mat)
 
 
 # ==============================================================================
-# 6. Shared Track 1.0 Masters: M_TrackArchWeathered & M_TrackGlassParallax
+# 6. Shared Track 1.0/3.0 Masters: M_TrackArchWeathered, M_TrackGlassParallax & M_TrackGridPaint
 # ==============================================================================
 build_track_arch_weathered_material(folder, core)
 build_track_glass_parallax_material(folder, core)
+build_grid_paint_material(folder, core)
 
 
 # ==============================================================================

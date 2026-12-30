@@ -2,6 +2,7 @@
 #include "CircuitCollisions.h"
 #include "SuzukaCircuitBuilder.h"
 #include "SuzukaSurveyMeta.h"
+#include "TourCircuitBuilderCommon.h"
 #include "TourTrack.h"
 #include "TourTrackLiveSignals.h"
 #include "TourTrackSceneryCommon.h"
@@ -236,10 +237,10 @@ void BuildSuzukaScenery(
             MarshalLEDs.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
             MarshalLEDStationsM.Add(float(PanelM));
 
-            // Place a trackside FIA Marshal Shelter Hut at every 2nd corner behind the outer barrier
-            if ((Bi % 2) == 0)
+            // Place a trackside FIA Marshal Shelter Hut at staggered corners clear of Wave3.FiaMarshalPosts
+            if ((Bi % 3) == 1)
             {
-                FVector HutPos = SuzukaRoadOffsetSurface(Survey, Row, double(OuterSide) * (Wall + 340.0), 0.0);
+                FVector HutPos = SuzukaRoadOffsetSurface(Survey, Row, double(OuterSide) * (Wall + 380.0), 0.0);
                 if (SuzukaMask.SampleFlags(HutPos.X, HutPos.Y) == 0u)
                 {
                     HutPos.Z = EvalSuzukaTerrainZCm(Survey, TerrainEval, HutPos.X, HutPos.Y, HutPos.Z) - 10.0;
@@ -689,13 +690,63 @@ void BuildSuzukaScenery(
     PlaceLandmark(5708.0, -1, 1540.0, 0.0, -35.0, 5600.0, MainStands);
     PlaceLandmark(  14.0, -1, 1540.0, 0.0, -35.0, 5600.0, MainStands);
 
-    // (e) Authentic Suzuka Spectator Bank Grandstands (T1 First Curve, Hairpin, Spoon, Casio Triangle!)
+    // (e) Authentic Suzuka Spectator Bank Grandstands (T1 First Curve, Esses-Dunlop-Degner, Hairpin, Spoon, Casio!)
+    // Track 3.0 Wave 2: Fill the 2.17 km Esses-to-Dunlop grandstand gap (472..2642 m) with 5 terraced stands!
     PlaceLandmark( 472.0, -1, 1480.0, -6.0, -45.0, 4800.0, BankStands); // T1 First Curve outer stand
+    PlaceLandmark( 690.0, -1, 1620.0, -4.0, -45.0, 4800.0, BankStands); // T2 exit terraced stand
+    PlaceLandmark(1010.0, +1, 1680.0, +6.0, -50.0, 4800.0, BankStands); // T3-T4 Esses hillside stand
+    PlaceLandmark(1280.0, -1, 1640.0, -6.0, -50.0, 4800.0, BankStands); // T5 Esses outer stand
+    PlaceLandmark(1560.0, +1, 1680.0, +4.0, -50.0, 4800.0, BankStands); // T7 Dunlop terraced stand
+    PlaceLandmark(2010.0, -1, 1640.0, -4.0, -50.0, 4800.0, BankStands); // T8 Degner 1 hillside stand
     PlaceLandmark(2642.0, +1, 1520.0, +4.0, -45.0, 4800.0, BankStands); // T11 Hairpin entry stand
     PlaceLandmark(2722.0, +1, 1520.0, -6.0, -45.0, 4800.0, BankStands); // T11 Hairpin exit stand
     PlaceLandmark(3645.0, +1, 1580.0, +4.0, -45.0, 4800.0, BankStands); // T13-T14 Spoon viewing stand
     PlaceLandmark(5215.0, -1, 1480.0, -6.0, -45.0, 4800.0, BankStands); // T16-T17 Casio Triangle outer stand
     PlaceLandmark(5365.0, -1, 1500.0, -4.0, -45.0, 4800.0, BankStands); // T18 Last Curve outer stand
+
+    // Track 3.0 Wave 2: Iconic Suzuka Dunlop Tyre Arch, 2 FIA Pedestrian Footbridges, Motopia Coaster & Dusk Floodlights!
+    {
+        // Dunlop Tyre Arch spanning Dunlop crest (St=1710 m, Z_soffit=670 cm >= 620 cm!)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(1710.0));
+            const double WallL = Survey.Wall(Row, 0);
+            const double WallR = Survey.Wall(Row, 1);
+            const double MidLat = 0.5 * (WallR - WallL);
+            const double ScaleY = FMath::Max(1.0, (WallL + WallR + 360.0) / 2800.0);
+            const FVector Base = SuzukaRoadOffsetSurface(Survey, Row, MidLat, 0.0);
+            Wave3.SuzukaDunlopArches.Emplace(
+                FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0),
+                Base, FVector(1.0, ScaleY, 1.0));
+            ForestExclusions.Add({FVector2D(Base.X, Base.Y), 2400.0});
+        }
+        // 2 FIA Pedestrian Footbridges at T1 approach (280 m) & Casio exit (5380 m)
+        for (double BrStM : {280.0, 5380.0})
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(BrStM));
+            const double WallL = Survey.Wall(Row, 0);
+            const double WallR = Survey.Wall(Row, 1);
+            const double MidLat = 0.5 * (WallR - WallL);
+            const double ScaleY = FMath::Max(1.0, (WallL + WallR + 380.0) / 3160.0);
+            const FVector Base = SuzukaRoadOffsetSurface(Survey, Row, MidLat, 0.0);
+            Wave3.PedestrianBridges.Emplace(
+                FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0),
+                Base, FVector(1.0, ScaleY, 1.0));
+            ForestExclusions.Add({FVector2D(Base.X, Base.Y), 2200.0});
+        }
+        // Suzuka Motopia Amusement Park Coaster & Hotel silhouette flanking the Ferris Wheel
+        {
+            const double CX = 97500.0, CY = 12800.0;
+            const double CZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, CX, CY, 1050.0) - 40.0;
+            Wave3.SuzukaMotopiaCoasters.Emplace(FRotator(0.0, -138.0, 0.0), FVector(CX, CY, CZ), FVector(1.05));
+            ForestExclusions.Add({FVector2D(CX, CY), 4200.0});
+        }
+        // Dusk-reactive stadium LED floodlight masts (0 dynamic UE lights; driven by MPC_TrackVenueLighting)
+        for (const TPair<double, int32>& FM : TArray<TPair<double, int32>>{
+            {5600.0, +1}, {5700.0, +1}, {40.0, +1}, {140.0, +1}, {2660.0, +1}, {5180.0, -1}})
+        {
+            PlaceLandmark(FM.Key, FM.Value, 920.0, 0.0, -25.0, 1200.0, Wave3.FloodlightMasts);
+        }
+    }
 
     // -----------------------------------------------------------------------
     // 7a. Track 1.0 Wave 2: Figure-8 Crossover Bridge Precision Architectural Finish
@@ -713,7 +764,9 @@ void BuildSuzukaScenery(
             for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
             {
                 const int32 SideSign = (SideIdx == 0) ? -1 : +1;
-                const double Lat = double(SideSign) * (Survey.Wall(RM, SideIdx) + 52.0);
+                // Track 3.0 Wave 0: seat girder fascia cleanly outside Out.Structures cornice rib (Wall+70)
+                // to eliminate intersecting/Z-fighting bridge fascia geometry.
+                const double Lat = double(SideSign) * (Survey.Wall(RM, SideIdx) + 68.0);
                 const FVector P0 = SuzukaRoadOffsetSurface(Survey, R0, Lat, -4.0);
                 const FVector P1 = SuzukaRoadOffsetSurface(Survey, R1, Lat, -4.0);
                 const FVector Mid = 0.5 * (P0 + P1);
@@ -727,6 +780,8 @@ void BuildSuzukaScenery(
 
         // 2. 4 Chamfered Concrete Bridge Abutment Bearing Piers with Elastomeric Bearings & Downspouts
         //    Placed flanking the underpass retaining walls (strictly >= 12.0 m from underpass CL -> zero intrusion!)
+        //    Track 3.0 Wave 0: scale Z to exact (SoffitZ - BaseZ) / 648.0 cm so elastomeric bearings seat
+        //    flush against the overpass box-girder soffit (closes the 20-24 cm vertical air gap!).
         for (double PierStM : {SuzukaMeta::OverpassCenterM - 16.5, SuzukaMeta::OverpassCenterM + 16.5})
         {
             const int32 PRow = Survey.SampleIndex(WrapStationCm(PierStM));
@@ -735,8 +790,11 @@ void BuildSuzukaScenery(
             {
                 const double Lat = double(SideSign) * (Survey.Wall(PRow, SideSign > 0 ? 1 : 0) - 210.0);
                 const FVector P = SuzukaRoadOffsetSurface(Survey, PRow, Lat, 0.0);
+                const double LocalSoffitZCm = P.Z - SuzukaMeta::BridgeDeckThicknessCm + 2.0;
+                const double BaseZCm = SuzukaMeta::UnderpassZCm - 2.0;
+                const double PierScaleZ = FMath::Clamp((LocalSoffitZCm - BaseZCm) / 648.0, 0.96, 1.12);
                 BridgeBearingPiers.Emplace(FRotator(0.0, PYaw, 0.0),
-                    FVector(P.X, P.Y, SuzukaMeta::UnderpassZCm - 2.0), FVector::OneVector);
+                    FVector(P.X, P.Y, BaseZCm), FVector(1.0, 1.0, PierScaleZ));
             }
         }
 
@@ -754,15 +812,34 @@ void BuildSuzukaScenery(
         }
 
         // 4. Recessed Under-Bridge Linear LED Tunnel Light Troughs tucked flush under the soffit!
-        for (double StM = 2300.0; StM <= 2324.0; StM += 4.8)
+        //    Track 3.0 Wave 0: clip analytically to physical 60.07 deg skewed bridge soffit footprint
+        //    with 235 cm end margin (>= 200 cm half-strip length) so ZERO fixtures ever float in open air!
         {
-            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
-            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            const int32 OverRow = Survey.SampleIndex(WrapStationCm(SuzukaMeta::OverpassCenterM));
+            const double OverSoffitHalfW = 0.5 * (Survey.Wall(OverRow, 0) + Survey.Wall(OverRow, 1)) + 48.0;
             for (double Lat : {-420.0, +420.0})
             {
-                const FVector P = SuzukaRoadOffsetSurface(Survey, Row, Lat, 0.0);
-                UnderpassLightStrips.Emplace(FRotator(0.0, Yaw, 0.0),
-                    FVector(P.X, P.Y, SuzukaMeta::OverpassSoffitZCm + 2.0), FVector::OneVector);
+                double MinStM = 0.0, MaxStM = 0.0;
+                EvalCrossoverSoffitSpanM(
+                    SuzukaMeta::UnderpassCenterM,
+                    SuzukaMeta::CrossingAngleDeg,
+                    OverSoffitHalfW,
+                    Lat,
+                    235.0,
+                    MinStM,
+                    MaxStM);
+                if (MaxStM < MinStM) continue;
+                const int32 NumFixtures = FMath::Max(1, FMath::FloorToInt((MaxStM - MinStM) / 4.4) + 1);
+                for (int32 Fi = 0; Fi < NumFixtures; ++Fi)
+                {
+                    const double Alpha = (NumFixtures > 1) ? (double(Fi) / double(NumFixtures - 1)) : 0.5;
+                    const double StM = FMath::Lerp(MinStM, MaxStM, Alpha);
+                    const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+                    const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+                    const FVector P = SuzukaRoadOffsetSurface(Survey, Row, Lat, 0.0);
+                    UnderpassLightStrips.Emplace(FRotator(0.0, Yaw, 0.0),
+                        FVector(P.X, P.Y, SuzukaMeta::OverpassSoffitZCm + 2.0), FVector::OneVector);
+                }
             }
         }
 
@@ -885,36 +962,38 @@ void BuildSuzukaScenery(
         {
             FBatch PaddockApron;
             const FLinearColor ApronCol(0.072f, 0.075f, 0.080f, 1.0f);
-            for (double StM = 5535.0; StM < 5805.0; StM += 18.0)
+            // Track 3.0 Wave 0/3: subdivide Suzuka paddock apron into 6 m x 6 m terrain-conforming patches
+            // (eliminates floating/clipping single 36.5 m wide quads on undulating Mie slope!).
+            auto EmitConformingApron = [&](double StartStM, double EndStM)
             {
-                const int32 R0 = Survey.SampleIndex(WrapStationCm(StM));
-                const int32 R1 = Survey.SampleIndex(WrapStationCm(StM + 18.0));
-                auto Pt = [&](int32 R, double Lat) -> FVector
+                constexpr double AlongStepM = 6.0;
+                constexpr int32 LatSteps = 6;
+                for (double StM = StartStM; StM < EndStM; StM += AlongStepM)
                 {
-                    FVector P = SuzukaRoadOffsetSurface(Survey, R, Lat, 0.0);
-                    P.Z = EvalSuzukaTerrainZCm(Survey, TerrainEval, P.X, P.Y, P.Z) + 4.5;
-                    return P;
-                };
-                const double L0 = Survey.Wall(R0, 1) + 2750.0, L1 = Survey.Wall(R0, 1) + 6400.0;
-                const double M0 = Survey.Wall(R1, 1) + 2750.0, M1 = Survey.Wall(R1, 1) + 6400.0;
-                PaddockApron.Quad(Pt(R0, L1), Pt(R1, M1), Pt(R1, M0), Pt(R0, L0), ApronCol);
-                PaddockApron.UVs.Append({FVector2D(0, 0), FVector2D(1, 0), FVector2D(1, 1), FVector2D(0, 1)});
-            }
-            for (double StM = 0.0; StM < 210.0; StM += 18.0)
-            {
-                const int32 R0 = Survey.SampleIndex(WrapStationCm(StM));
-                const int32 R1 = Survey.SampleIndex(WrapStationCm(StM + 18.0));
-                auto Pt = [&](int32 R, double Lat) -> FVector
-                {
-                    FVector P = SuzukaRoadOffsetSurface(Survey, R, Lat, 0.0);
-                    P.Z = EvalSuzukaTerrainZCm(Survey, TerrainEval, P.X, P.Y, P.Z) + 4.5;
-                    return P;
-                };
-                const double L0 = Survey.Wall(R0, 1) + 2750.0, L1 = Survey.Wall(R0, 1) + 6400.0;
-                const double M0 = Survey.Wall(R1, 1) + 2750.0, M1 = Survey.Wall(R1, 1) + 6400.0;
-                PaddockApron.Quad(Pt(R0, L1), Pt(R1, M1), Pt(R1, M0), Pt(R0, L0), ApronCol);
-                PaddockApron.UVs.Append({FVector2D(0, 0), FVector2D(1, 0), FVector2D(1, 1), FVector2D(0, 1)});
-            }
+                    const double StNext = FMath::Min(EndStM, StM + AlongStepM);
+                    const int32 R0 = Survey.SampleIndex(WrapStationCm(StM));
+                    const int32 R1 = Survey.SampleIndex(WrapStationCm(StNext));
+                    auto Pt = [&](int32 R, double Lat) -> FVector
+                    {
+                        FVector P = SuzukaRoadOffsetSurface(Survey, R, Lat, 0.0);
+                        P.Z = EvalSuzukaTerrainZCm(Survey, TerrainEval, P.X, P.Y, P.Z) + 4.5;
+                        return P;
+                    };
+                    const double L0 = Survey.Wall(R0, 1) + 2750.0, L1 = Survey.Wall(R0, 1) + 6400.0;
+                    const double M0 = Survey.Wall(R1, 1) + 2750.0, M1 = Survey.Wall(R1, 1) + 6400.0;
+                    for (int32 K = 0; K < LatSteps; ++K)
+                    {
+                        const double T0 = double(K) / double(LatSteps);
+                        const double T1 = double(K + 1) / double(LatSteps);
+                        const double La = FMath::Lerp(L0, L1, T0), Lb = FMath::Lerp(L0, L1, T1);
+                        const double Ma = FMath::Lerp(M0, M1, T0), Mb = FMath::Lerp(M0, M1, T1);
+                        PaddockApron.Quad(Pt(R0, Lb), Pt(R1, Mb), Pt(R1, Ma), Pt(R0, La), ApronCol);
+                        PaddockApron.UVs.Append({FVector2D(0, T1), FVector2D(1, T1), FVector2D(1, T0), FVector2D(0, T0)});
+                    }
+                }
+            };
+            EmitConformingApron(5535.0, 5805.0);
+            EmitConformingApron(0.0, 210.0);
             if (!PaddockApron.Indices.IsEmpty())
             {
                 auto* ApronComp = NewObject<UProceduralMeshComponent>(&Track, TEXT("SuzukaPaddockApronVisual"));
@@ -967,6 +1046,51 @@ void BuildSuzukaScenery(
                 const double PZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, P.X, P.Y, 0.0) - 40.0;
                 Wave3.SkylineParkPavilions.Emplace(FRotator(0.0, P.Yaw, 0.0), FVector(P.X, P.Y, PZ), FVector(P.Scale));
             }
+
+            // Track 3.0 Wave 3: West Mt. Gozaisho Mountain Range, East Ise Bay Coastal Water + Suzuka City Skyline,
+            // and 360-deg Mie Perimeter Tree Wall Ring (eliminates distant Suzuka horizon cutoffs!)
+            const double HalfX = 0.5 * (B.Max.X - B.Min.X);
+            const double HalfY = 0.5 * (B.Max.Y - B.Min.Y);
+            // West semicircle (-X = west toward Suzuka Mountains / Mt. Gozaisho)
+            for (int32 Mi = 0; Mi < 10; ++Mi)
+            {
+                const double Ang = FMath::DegreesToRadians(105.0 + double(Mi) * 16.5);
+                const double MX = Ctr.X + FMath::Cos(Ang) * (HalfX + 68000.0);
+                const double MY = Ctr.Y + FMath::Sin(Ang) * (HalfY + 68000.0);
+                const double MZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, MX, MY, 0.0) - 950.0;
+                Wave3.SkylineSuzukaMountains.Emplace(
+                    FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
+                    FVector(MX, MY, MZ), FVector(1.25, 1.20, 1.05 + 0.25 * double(Mi % 3)));
+            }
+            // East semicircle (+X = east toward Suzuka City & Ise Bay)
+            for (int32 Ci = 0; Ci < 8; ++Ci)
+            {
+                const double Ang = FMath::DegreesToRadians(-68.0 + double(Ci) * 19.5);
+                const double UX = Ctr.X + FMath::Cos(Ang) * (HalfX + 52000.0);
+                const double UY = Ctr.Y + FMath::Sin(Ang) * (HalfY + 52000.0);
+                const double UZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, UX, UY, 0.0) - 180.0;
+                Wave3.SkylineSuzukaCities.Emplace(
+                    FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
+                    FVector(UX, UY, UZ), FVector(1.25));
+            }
+            Wave3.SkylineIseBayWaters.Emplace(
+                FRotator(0.0, 90.0, 0.0),
+                FVector(Ctr.X + HalfX + 125000.0, Ctr.Y, -620.0),
+                FVector::OneVector);
+            // Complete 360-deg Mie hillside perimeter treeline ring
+            constexpr int32 NumSuzWalls = 48;
+            for (int32 Wi = 0; Wi < NumSuzWalls; ++Wi)
+            {
+                const double Ang = double(Wi) * (UE_DOUBLE_TWO_PI / double(NumSuzWalls));
+                const double WX = Ctr.X + FMath::Cos(Ang) * (HalfX + 36000.0 + double(Wi % 2) * 5000.0);
+                const double WY = Ctr.Y + FMath::Sin(Ang) * (HalfY + 36000.0 + double((Wi + 1) % 2) * 5000.0);
+                const double WZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, WX, WY, 0.0) - 140.0;
+                Wave3.SkylineFarTreeWalls.Emplace(
+                    FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
+                    FVector(WX, WY, WZ), FVector(1.45, 1.20, 1.35));
+            }
+            Wave3.SkylineFarTreeWallStartCullCm = 200000;
+            Wave3.SkylineFarTreeWallEndCullCm = 265000;
         }
     }
 
@@ -1218,6 +1342,34 @@ void BuildSuzukaScenery(
                 const double PY = Y + Rng.FRandRange(-1050.0, 1050.0);
                 if (!IsClearForTree(PX, PY, 22.0, 18.0)) continue;
                 TryPlantTree(PX, PY, Rng.FRandRange(1200.0, 2050.0), false, false);
+            }
+        }
+
+        // Track 3.0 Wave 2: Japanese Moso Bamboo Groves along Degner, Hairpin & Spoon hillsides!
+        // Strictly opaque Nanite, Zero-WPO, bCastShadow=false (replaces uniform conifer-only slopes!)
+        struct FBambooBand { double StartM, EndM; int32 Side; double OffMinM, OffMaxM; double StepM; };
+        static constexpr FBambooBand BambooBands[] = {
+            {1960.0, 2220.0, +1, 14.0, 34.0, 11.0}, // Degner 1-2 inner slope
+            {2480.0, 2790.0, -1, 16.0, 38.0, 12.0}, // Hairpin hillside bowl
+            {3480.0, 3920.0, -1, 15.0, 38.0, 12.0}, // Spoon outer Mie hillside
+            {3540.0, 3860.0, +1, 22.0, 44.0, 14.0}, // Spoon inner slope
+        };
+        for (const FBambooBand& BB : BambooBands)
+        {
+            const int32 SideIdx = (BB.Side > 0) ? 1 : 0;
+            for (double StM = BB.StartM; StM <= BB.EndM; StM += BB.StepM)
+            {
+                const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+                const FVector Fwd = Survey.Along2D(Row);
+                const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+                const double OffM = Survey.Wall(Row, SideIdx) * 0.01 + Rng.FRandRange(BB.OffMinM, BB.OffMaxM);
+                const FVector Pt = Survey.Line[Row] + Right * (double(BB.Side) * OffM * 100.0) + Fwd * Rng.FRandRange(-320.0, 320.0);
+                if (!IsClearForTree(Pt.X, Pt.Y, 11.0, 9.0)) continue;
+                const double GZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, Pt.X, Pt.Y, Pt.Z);
+                const double Sc = Rng.FRandRange(0.92, 1.38);
+                Wave3.SuzukaBambooGroves.Emplace(
+                    FRotator(0.0, Rng.FRandRange(0.0, 360.0), 0.0),
+                    FVector(Pt.X, Pt.Y, GZ - 22.0), FVector(Sc, Sc, Sc * Rng.FRandRange(0.95, 1.25)));
             }
         }
     }

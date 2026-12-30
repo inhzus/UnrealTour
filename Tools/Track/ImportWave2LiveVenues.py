@@ -305,8 +305,8 @@ struct Seg7
 
 Seg7 seg;
 
-// Subtle dark louver border around active LED panel
-float2 uv = (UV - float2(0.03, 0.015)) / float2(0.94, 0.97);
+// Subtle dark louver border around active LED panel (Track 3.0 Wave 0: 7% horizontal margin prevents oblique clipping)
+float2 uv = (UV - float2(0.07, 0.02)) / float2(0.86, 0.96);
 float inPanel = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
 float2 p = saturate(uv);
 

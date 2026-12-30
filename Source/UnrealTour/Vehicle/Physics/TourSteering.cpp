@@ -178,6 +178,77 @@ double SpeedScaledDemand(double Demand,double SpeedMps,double YawRateRadS,double
     return Clamp(Cmd*Scale,-1.,1.);
 }
 
+double LiveGripSteerEnvelopeDeg(const FLiveSteerEnvelopeInput& In)
+{
+    using namespace SteeringConstants;
+    using namespace LiveEnvelopeConstants;
+    const double V = FMath::Max(MinEnvelopeSpeedMps, FMath::Abs(FiniteOr(In.SpeedMps, 0.0)));
+    const double L = FMath::Max(MinEnvelopeWheelbaseM, FiniteOr(In.WheelbaseM, DefaultGt3WheelbaseM));
+    const double PeakAlpha = FMath::Max(MinEnvelopePeakSlipDeg, FiniteOr(In.PeakSlipAngleDeg, DefaultEnvelopePeakSlipDeg));
+    const double MaxLock = FMath::Clamp(FiniteOr(In.MaxLockDeg, DefaultEnvelopeMaxLockDeg), PeakAlpha, MaxEnvelopeLockDeg);
+    const double Mu = FMath::Clamp(FiniteOr(In.EffectiveMu, DefaultDryEffectiveMu), MinEffectiveMu, MaxEffectiveMu);
+    const double Mass = FMath::Max(MinMassKg, FiniteOr(In.MassKg, 1315.0));
+    const double Rho = FMath::Max(0.2, FiniteOr(In.AirDensityKgM3, DefaultAirDensityKgM3));
+    const double ClA = FMath::Max(0.0, FiniteOr(In.AeroClA, 0.0));
+    const double G = FMath::Max(1.0, FiniteOr(In.GravityMps2, DefaultGravityMps2));
+
+    const double DownforceAccelMps2 = (0.5 * Rho * ClA * V * V) / Mass;
+    const double LiveAyMps2 = FMath::Clamp(Mu * (G + DownforceAccelMps2), MinLatAccelMps2, MaxLatAccelMps2);
+    const double KinDeg = FMath::RadiansToDegrees(FMath::Atan(L * LiveAyMps2 / (V * V)));
+
+    const double Cmd = Clamp(In.Demand, -1.0, 1.0);
+    const double Yaw = FiniteOr(In.YawRateRadS, 0.0);
+    const double Slip = FiniteOr(In.SideslipRad, 0.0);
+    double CounterBlend = 0.0;
+    if (FMath::Abs(Cmd) > EpsilonSmall)
+    {
+        const double YawCounter = (Cmd * Yaw < 0.0)
+            ? FMath::SmoothStep(Defaults::CountersteerYawStartRadS, Defaults::CountersteerYawFullRadS, FMath::Abs(Yaw))
+            : 0.0;
+        const double SlipCounter = (Cmd * Slip > 0.0)
+            ? FMath::SmoothStep(Defaults::CountersteerSlipStartRad, Defaults::CountersteerSlipFullRad, FMath::Abs(Slip))
+            : 0.0;
+        CounterBlend = FMath::Max(YawCounter, SlipCounter);
+    }
+
+    // Scale peak slip reserve gently with live grip ratio so wet/loose surfaces do not
+    // command excessive dry-slick slip angles while preserving full countersteer lock.
+    const double GripRatio = FMath::Clamp(Mu / DefaultDryEffectiveMu, 0.45, 1.10);
+    const double BaseReserve = SteadyReserveScale * FMath::Lerp(1.0 - WetReserveGain, 1.0, FMath::Clamp(GripRatio, 0.0, 1.0));
+    const double Reserve = FMath::Lerp(BaseReserve, CountersteerReserveScale, CounterBlend);
+    const double FloorDeg = PeakAlpha * DefaultMinSlipFloorScale * FMath::Lerp(0.85, 1.0, FMath::Clamp(GripRatio, 0.0, 1.0));
+    return FMath::Clamp(KinDeg + PeakAlpha * Reserve, FloorDeg, MaxLock);
+}
+
+void ApplyHighSpeedRateDamping(FInputFilter& InOutFilter, double SpeedMps,
+    double Demand, double YawRateRadS, double SideslipRad)
+{
+    using namespace SteeringConstants;
+    using namespace LiveEnvelopeConstants;
+    const double V = FMath::Abs(FiniteOr(SpeedMps, 0.0));
+    const double Taper = FMath::SmoothStep(RateDampStartSpeedMps, RateDampEndSpeedMps, V);
+    if (Taper <= EpsilonTiny) return;
+
+    const double Cmd = Clamp(Demand, -1.0, 1.0);
+    const double Yaw = FiniteOr(YawRateRadS, 0.0);
+    const double Slip = FiniteOr(SideslipRad, 0.0);
+    double CounterBlend = 0.0;
+    if (FMath::Abs(Cmd) > EpsilonSmall)
+    {
+        const double YawCounter = (Cmd * Yaw < 0.0)
+            ? FMath::SmoothStep(Defaults::CountersteerYawStartRadS, Defaults::CountersteerYawFullRadS, FMath::Abs(Yaw))
+            : 0.0;
+        const double SlipCounter = (Cmd * Slip > 0.0)
+            ? FMath::SmoothStep(Defaults::CountersteerSlipStartRad, Defaults::CountersteerSlipFullRad, FMath::Abs(Slip))
+            : 0.0;
+        CounterBlend = FMath::Max(YawCounter, SlipCounter);
+    }
+
+    const double TurnInScale = FMath::Lerp(FMath::Lerp(1.0, RateDampMinTurnInScale, Taper), 1.0, CounterBlend);
+    InOutFilter.DigitalRatePerS *= TurnInScale;
+    InOutFilter.WheelRatePerS *= TurnInScale;
+}
+
 double CenterAngleFromSteeringWheel(double SteeringWheelRad,const FSteerGeometry& G)
 {
     using namespace SteeringConstants;

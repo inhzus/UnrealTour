@@ -41,6 +41,7 @@ namespace TourBrakeThermal
         inline constexpr double PadMinFade = .36;                     // dimensionless, pad minimum friction factor [Estimated]
         inline constexpr double DiscFadeStartC = 720.;                // C, rotor fade onset temperature [Real/Estimated]
         inline constexpr double AmbientOverrideSentinelC = -1000.;    // C, sentinel value selecting Tuning.AmbientC [Tuned]
+        inline constexpr double IsaSeaLevelAirDensityKgM3 = 1.225;    // kg/m^3, ISA sea-level reference air density for convective mass-flow scaling [Real]
     }
 
     struct FTuning
@@ -109,6 +110,9 @@ namespace TourBrakeThermal
         // Wave 1B wheel-arch water spray convective cooling boost (+38% at 1.0) & ambient override.
         double WaterSprayFactor = 0.; // [0..1], 0 = dry bit-identical
         double AmbientTempC = Defaults::AmbientOverrideSentinelC; // C, < -500 uses Tuning.AmbientC
+        // Physics 2.1 Pillar 3 (P2): Live ISA air density scaling for convective brake cooling
+        // (1.225 default => exact 1.0x multiplier for 0-ULP isolation on SU7 EV & standalone tests).
+        double AirDensityKgM3 = Defaults::IsaSeaLevelAirDensityKgM3; // kg/m^3
     };
 
     struct FOutput

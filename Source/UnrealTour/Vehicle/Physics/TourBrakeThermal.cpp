@@ -241,7 +241,11 @@ void StepCorner(FState& State, const TourBrakeHardware::FBrakeCornerSpec& Corner
     const double SprayCoolScale = (Spray > TourBrakeHardware::WetFilmConstants::DryFastPathEps)
         ? (1.0 + TourBrakeHardware::WetFilmConstants::SprayCoolingMaxBoost * Spray)
         : 1.0;
-    const double Hconv = CoolingConductanceWPerK(Corner, Tuning, Speed, Airflow) * SprayCoolScale;
+    const double RawAirDensity = FiniteOr(In.AirDensityKgM3, Defaults::IsaSeaLevelAirDensityKgM3);
+    const double DensityCoolScale = (FMath::Abs(RawAirDensity - Defaults::IsaSeaLevelAirDensityKgM3) > 1.0e-9)
+        ? FMath::Clamp(RawAirDensity / Defaults::IsaSeaLevelAirDensityKgM3, 0.50, 1.30)
+        : 1.0;
+    const double Hconv = CoolingConductanceWPerK(Corner, Tuning, Speed, Airflow) * SprayCoolScale * DensityCoolScale;
     const double Hbulk = Hconv * FMath::Max(0.0, Tuning.BulkToAirScale);
 
     double Ts = Clamp(State.DiscSurfaceC, Tuning.MinC, Tuning.MaxC);

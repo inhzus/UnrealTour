@@ -9,6 +9,21 @@ namespace TourUltra { struct FVehicleState; }
 // pure-physics tests and the benchmark tools.
 namespace TourPhysics
 {
+    // Physics 2.1 Pillar 3 (P2): Unified track environment SSOT shared across
+    // Aero ISA air density, MF6.2 3-zone tire cooling, and multi-node brake thermal
+    // cooling (eliminates dry 15 C aero / 25 C tire / 35 C brake ambient divergence).
+    struct FTrackEnvironment
+    {
+        static constexpr double DefaultDryAmbientTempC = 20.0; // C, standard circuit dry ambient [Real]
+        static constexpr double DefaultDryTrackTempC = 28.0;   // C, sun-warmed dry asphalt [Real]
+        static constexpr double UnsetTempSentinelC = -1000.0;  // C, sentinel meaning unset/fallback [Tuned]
+
+        double AmbientTempC = DefaultDryAmbientTempC;          // C
+        double TrackTempC = DefaultDryTrackTempC;              // C
+        double AltitudeM = 0.0;                                // m
+        double AirDensityKgM3 = 1.2041;                        // kg/m^3, ISA rho(0 m, 20 C) [Real]
+    };
+
     // Body integrator used by the reference loop. Semi-implicit (symplectic)
     // Euler is the production default (chaos-compatible, stable for the
     // 51 kN/m wheel rate at 1/960 s). The alternatives are exposed for

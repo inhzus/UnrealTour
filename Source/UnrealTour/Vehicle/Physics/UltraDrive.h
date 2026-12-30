@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "../TourVehicleTypes.h"
+#include "TourPhysicsCore.h"
 #include "TourTire.h"
 #include "TourTireMF62.h"
 #include "TourBrakes.h"
@@ -768,7 +769,6 @@ namespace TourUltra
         double RearWheelInertiaKgM2;       // kg*m^2, 325/335 slick + 355 mm rotor + half-shaft/CV [Real/Estimated]
         double TorsionalStiffnessNmPerRad; // N*m/rad, half-shaft + transaxle mount stiffness (14.8-15.9 Hz in 2nd) [Real/Estimated]
         double TorsionalDampingRatio;      // dimensionless, zeta_t = 0.78 (overshoot <= 2.0%, zero gear shunt) [Real/Tuned]
-        double GearboxChurnCoeffNmPerRadS; // N*m/(rad/s), transaxle oil-bath churning loss coeff [Real/Estimated]
     };
 
     struct FGt3DrivelineTable
@@ -776,15 +776,15 @@ namespace TourUltra
         static constexpr int32 NumVehicles = 5;
         static constexpr FGt3DrivelineProfile Entries[NumVehicles] = {
             // Lamborghini Huracan GT3 EVO2: 1.18 / 1.46 kg*m^2, K_t = 21.0 kN*m/rad (14.8 Hz in 2nd)
-            { ETourVehicleId::HuracanGt3,         1.18, 1.46, 21000.0, Gt3DrivelineNominalDampingRatio, 0.020 },
+            { ETourVehicleId::HuracanGt3,         1.18, 1.46, 21000.0, Gt3DrivelineNominalDampingRatio },
             // Porsche 911 GT3 R (992): 1.15 / 1.50 kg*m^2, K_t = 22.5 kN*m/rad (15.1 Hz in 2nd)
-            { ETourVehicleId::Porsche992Gt3R,     1.15, 1.50, 22500.0, Gt3DrivelineNominalDampingRatio, 0.018 },
+            { ETourVehicleId::Porsche992Gt3R,     1.15, 1.50, 22500.0, Gt3DrivelineNominalDampingRatio },
             // Mercedes-AMG GT3 Evo: 1.22 / 1.52 kg*m^2, K_t = 24.0 kN*m/rad (15.7 Hz in 2nd)
-            { ETourVehicleId::MercedesAmgGt3Evo,  1.22, 1.52, 24000.0, Gt3DrivelineNominalDampingRatio, 0.022 },
+            { ETourVehicleId::MercedesAmgGt3Evo,  1.22, 1.52, 24000.0, Gt3DrivelineNominalDampingRatio },
             // BMW M4 GT3: 1.22 / 1.52 kg*m^2, K_t = 22.0 kN*m/rad (15.4 Hz in 2nd)
-            { ETourVehicleId::BmwM4Gt3,           1.22, 1.52, 22000.0, Gt3DrivelineNominalDampingRatio, 0.020 },
+            { ETourVehicleId::BmwM4Gt3,           1.22, 1.52, 22000.0, Gt3DrivelineNominalDampingRatio },
             // McLaren 720S GT3: 1.15 / 1.44 kg*m^2, K_t = 23.0 kN*m/rad (15.9 Hz in 2nd)
-            { ETourVehicleId::McLaren720SGt3,     1.15, 1.44, 23000.0, Gt3DrivelineNominalDampingRatio, 0.019 },
+            { ETourVehicleId::McLaren720SGt3,     1.15, 1.44, 23000.0, Gt3DrivelineNominalDampingRatio },
         };
 
         static constexpr const FGt3DrivelineProfile& Find(ETourVehicleId VehicleId)
@@ -1377,6 +1377,11 @@ namespace TourUltra
         // Physics 1.4 Pillar 1B: Optional ambient air density & world wind vector (defaults = ISA sea-level still air -> 0-ULP).
         double AeroAirDensityKgM3=FSpec::AirDensity;
         FVector AeroWindWorldMps=FVector::ZeroVector;
+        // Physics 2.1 Pillar 3 (P2): Unified track environment ambient temperature (C) and live 3D road
+        // slope/cross-slope angles (deg) fed to MF6.2 3-zone thermal, TourBrakeThermal, and TourBrakeSurface.
+        double TrackAmbientTempC=TourPhysics::FTrackEnvironment::DefaultDryAmbientTempC;
+        double LiveRoadGradientDeg=0.;
+        double LiveRoadCrossSlopeDeg=0.;
         // Physics 1.6 Wave 1A: Relative airspeed override (m/s) fed ONLY to TourAero::Evaluate
         // so ground-speed consumers (ABS, TC/ESC, BrakeSurface, Gearbox) never see wind-shifted speed.
         // Negative sentinel (< 0) preserves exact 0-ULP SpeedMps pass-through.
@@ -1619,6 +1624,9 @@ namespace TourUltra
             AeroAirDensityKgM3=FSpec::AirDensity;
             AeroWindWorldMps=FVector::ZeroVector;
             AeroAirSpeedOverrideMps=-1.;
+            TrackAmbientTempC=TourPhysics::FTrackEnvironment::DefaultDryAmbientTempC;
+            LiveRoadGradientDeg=0.;
+            LiveRoadCrossSlopeDeg=0.;
             LastAxleFxFrontN=LastAxleFxRearN=0.;
             AssistConfig=TourAssists::FConfig::ProductionGT();
             AssistConfig.bUseWheelSlipSensor=true;
@@ -2052,6 +2060,9 @@ namespace TourUltra
             AeroAirDensityKgM3=FSpec::AirDensity;
             AeroWindWorldMps=FVector::ZeroVector;
             AeroAirSpeedOverrideMps=-1.;
+            TrackAmbientTempC=TourPhysics::FTrackEnvironment::DefaultDryAmbientTempC;
+            LiveRoadGradientDeg=0.;
+            LiveRoadCrossSlopeDeg=0.;
             bElasticDriveline=false;
             bGearReflectedInertia=false;
             DrivelineTorsion.Reset();

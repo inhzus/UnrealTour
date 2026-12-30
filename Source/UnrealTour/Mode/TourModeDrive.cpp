@@ -910,10 +910,42 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     const double MaxLockDeg = CarSpec.SteerMaxLockDeg;
     const double PeakAlphaDeg = FMath::RadiansToDegrees(TireState.Params.PeakSlipAngle);
     const double EstMaxLatMps2 = CarSpec.EstMaxLatG * 9.81;
-    const float Limit = (bUltra && !bPhysicsCompat && !bProbe)
-        ? float(TourSteering::PhysicalSteerLimitDeg(Velocity.Size2D(),
-            bGT3 ? TireState.Profile.WheelbaseM : 3.0, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2))
-        : FMath::Clamp(33.0 / (1.f + .00053f * Speed * Speed), bUltra ? .35 : 3., 33.0);
+    const double SteerYawRateRadS = Chassis->GetPhysicsAngularVelocityInRadians().Z;
+    const double SteerSideslipRad = FMath::Atan2(Velocity | GetActorRightVector(),
+        FMath::Max(1., FMath::Abs(Velocity | Forward.GetSafeNormal2D())));
+    float Limit = 33.f;
+    if (bGT3 && bUltra && !bPhysicsCompat && !bProbe)
+    {
+        // Physics 2.1 Pillar 2 (P1): Single live-grip & downforce-grounded road-wheel
+        // steering envelope (replaces static dry EstMaxLatG + stacked 0.54 attenuation).
+        TourSteering::FLiveSteerEnvelopeInput EnvIn;
+        EnvIn.SpeedMps = Velocity.Size2D();
+        EnvIn.WheelbaseM = TireState.Profile.WheelbaseM;
+        EnvIn.MaxLockDeg = MaxLockDeg;
+        EnvIn.PeakSlipAngleDeg = PeakAlphaDeg;
+        const double LiveSurfMuScale = FMath::Clamp(double(GripScale), 0.35, 1.15);
+        const double FrontWet = 0.5 * (
+            (TireState.BrakeSurfaceState.LastUsedWet[0].bValid ? TireState.BrakeSurfaceState.LastUsedWet[0].SurfaceWetness : 0.0) +
+            (TireState.BrakeSurfaceState.LastUsedWet[1].bValid ? TireState.BrakeSurfaceState.LastUsedWet[1].SurfaceWetness : 0.0));
+        const double WetMuScale = 1.0 - 0.32 * FMath::Clamp(FrontWet, 0.0, 1.0);
+        EnvIn.EffectiveMu = TourSteering::LiveEnvelopeConstants::DefaultDryEffectiveMu * LiveSurfMuScale * WetMuScale;
+        EnvIn.MassKg = TireState.Profile.MassKg;
+        EnvIn.AirDensityKgM3 = (TireState.AeroAirDensityKgM3 > 0.2)
+            ? TireState.AeroAirDensityKgM3
+            : TourUltra::FSpec::AirDensity;
+        EnvIn.AeroClA = CarSpec.BaseClA;
+        EnvIn.Demand = double(SteeringInput);
+        EnvIn.YawRateRadS = SteerYawRateRadS;
+        EnvIn.SideslipRad = SteerSideslipRad;
+        Limit = float(TourSteering::LiveGripSteerEnvelopeDeg(EnvIn));
+    }
+    else
+    {
+        Limit = (bUltra && !bPhysicsCompat && !bProbe)
+            ? float(TourSteering::PhysicalSteerLimitDeg(Velocity.Size2D(),
+                3.0, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2))
+            : FMath::Clamp(33.0 / (1.f + .00053f * Speed * Speed), bUltra ? .35 : 3., 33.0);
+    }
     // Read the unprocessed steering axis so the local dead zone is applied once.
     const bool ManualUltra = Live && bUltra && !bStraight
 #if WITH_DEV_AUTOMATION_TESTS
@@ -1378,12 +1410,20 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     {
         // Filter normalized [-1, +1] steering command through ManualSteer
         // (rates 5.25/18/22/16 s^-1 are normalized, not degrees/s), then scale
-        // by the physical speed-dependent road-wheel limit. Apply physics-derived
-        // high-speed manual taper (full unlock on countersteer).
-        const double YawRateRadS = Chassis->GetPhysicsAngularVelocityInRadians().Z;
-        const double SideslipRad = FMath::Atan2(Velocity | GetActorRightVector(),
-            FMath::Max(1., FMath::Abs(Velocity | Forward.GetSafeNormal2D())));
-        const float ScaledInput = float(TourSteering::SpeedScaledDemand(Input, Velocity.Size2D(), YawRateRadS, SideslipRad));
+        // by the physical speed-dependent road-wheel limit.
+        // Physics 2.1 Pillar 2 (P1): GT3 uses the single live-grip envelope + smooth
+        // high-speed rate damping (no stacked 0.54 attenuation); SU7 preserves legacy path.
+        const double YawRateRadS = SteerYawRateRadS;
+        const double SideslipRad = SteerSideslipRad;
+        const bool bUseUnifiedGt3Steer = (bGT3 && !bPhysicsCompat);
+        if (bUseUnifiedGt3Steer)
+        {
+            TourSteering::ApplyHighSpeedRateDamping(SteeringFilter, Velocity.Size2D(),
+                double(Input), YawRateRadS, SideslipRad);
+        }
+        const float ScaledInput = bUseUnifiedGt3Steer
+            ? Input
+            : float(TourSteering::SpeedScaledDemand(Input, Velocity.Size2D(), YawRateRadS, SideslipRad));
         if (Settings.CountersteerAssist != TourSteering::ECountersteerAssist::Off && !bMenuBlocking)
         {
             const float CurrentNorm = FMath::Clamp(ManualDriverSteerDeg / FMath::Max(.1f, Limit), -1.f, 1.f);
@@ -1579,11 +1619,12 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         : static_cast<TourDamage::EDamageMode>(PrimarySessionDmgMode));
 
     const TourTrackRegistry::FTourTrackDescriptor& PrimaryTrackDesc = TourTrackRegistry::ById(ActiveTrackId());
-    const double LiveAirDensityKgM3 = (bGT3 && !bStraight)
-        ? TourAero::ComputeIsaAirDensityKgM3(PrimaryTrackDesc.AltitudeM, TourAero::AtmosphereConstants::SeaLevelTempC)
-        : TourUltra::FSpec::AirDensity;
     FVector LiveWindWorldMps = FVector::ZeroVector;
     float LiveWindGustAlpha = 0.f;
+    // Physics 2.1 Pillar 3 (P2): Unified FTrackEnvironment SSOT across Aero, Tire 3-zone, and Brake thermal.
+    TourPhysics::FTrackEnvironment TrackEnv;
+    TrackEnv.AltitudeM = PrimaryTrackDesc.AltitudeM;
+    TrackEnv.AmbientTempC = TourPhysics::FTrackEnvironment::DefaultDryAmbientTempC;
     if (!bStraight && !bStraightTest)
     {
         if (const UWorld* WxWorld = GetWorld())
@@ -1593,9 +1634,17 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
                 const TourWeather::FTourWeatherVisualState& WxVis = WxSub->GetVisualState();
                 LiveWindWorldMps = FVector(double(WxVis.WindVelocityMps.X), double(WxVis.WindVelocityMps.Y), 0.0);
                 LiveWindGustAlpha = FMath::Clamp(WxVis.WindGustAlpha, 0.f, 1.f);
+                if (FMath::IsFinite(WxVis.AmbientTempC) && WxVis.AmbientTempC > -40.f && WxVis.AmbientTempC < 65.f)
+                {
+                    TrackEnv.AmbientTempC = double(WxVis.AmbientTempC);
+                }
             }
         }
     }
+    const double LiveAirDensityKgM3 = (bGT3 && !bStraight)
+        ? TourAero::ComputeIsaAirDensityKgM3(TrackEnv.AltitudeM, TrackEnv.AmbientTempC)
+        : TourUltra::FSpec::AirDensity;
+    TrackEnv.AirDensityKgM3 = LiveAirDensityKgM3;
     Instruments.Weather.WindWorldMps = FVector2f(float(LiveWindWorldMps.X), float(LiveWindWorldMps.Y));
     Instruments.Weather.WindSpeedMps = Instruments.Weather.WindWorldMps.Size();
     Instruments.Weather.WindGustAlpha = LiveWindGustAlpha;
@@ -1605,6 +1654,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     {
         TireState.AeroAirDensityKgM3 = LiveAirDensityKgM3;
         TireState.AeroWindWorldMps = LiveWindWorldMps;
+        TireState.TrackAmbientTempC = TrackEnv.AmbientTempC;
     }
     // Physics 1.7 Wave 1A: Session-scoped MFD frame-boundary sync (after ContactSim->Finish(),
     // before ContactSim->Begin(); zero INI writes, zero AI replan, 0-ULP when unedited).
@@ -1615,6 +1665,10 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     PrimaryControls.bLegacyWetnessOverride = bLegacyWetFallback;
     PrimaryControls.AeroAirDensityKgM3 = LiveAirDensityKgM3;
     PrimaryControls.AeroWindWorldMps = (bGT3 && !bStraight) ? LiveWindWorldMps : FVector::ZeroVector;
+    if (bGT3 && !bStraight)
+    {
+        PrimaryControls.AmbientTempC = TrackEnv.AmbientTempC;
+    }
     auto ApplyPrimaryAI2Controls = [](auto& Controls, double Draft, int32 AdvShift, bool bHold)
     {
         if constexpr (requires { Controls.AeroDraft; })

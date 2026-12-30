@@ -472,8 +472,12 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
 
     // Camber thrust shift enters the MF6.2 slip argument so camber thrust stays
     // bounded cleanly within Dy even at zero slip angle and scales with surface friction.
+    // Physics 2.1 Pillar 3 (P2): Gate camber thrust smoothly to 0 at standstill (<= 0.1 m/s)
+    // so parked cars experience zero spurious lateral creep (exact 1.0 >= 0.5 m/s).
+    const double CamberSpeedGate = FMath::SmoothStep(
+        Constants::CamberThrustSpeedMinMps, Constants::CamberThrustSpeedFullMps, FMath::Abs(In.ForwardSpeedMps));
     const double KyGamma = Fz * FMath::Max(0.0, P.PKy6 + P.PKy7 * Dfz) * LowMuStiffScale;
-    const double ShyGamma = (KyGamma * Gamma) / FMath::Max(KyAlpha, 1.0);
+    const double ShyGamma = ((KyGamma * Gamma) / FMath::Max(KyAlpha, 1.0)) * CamberSpeedGate;
     const double AlphaYStar = AlphaY + ShyGamma;
     const double Fy0 = MagicSine(Dy, Cy, By, Ey, AlphaYStar);
 

@@ -190,13 +190,14 @@ bool FTourPhysics17Wave1ATests::RunTest(const FString&)
             TestTrue(TEXT("P17-1c Rearward BB (-3%) raises rear MaxTorqueNm (Master.FrontShare synced)"),
                 RearHydRear.MaxTorqueNm > RearHydFwd.MaxTorqueNm * 1.15);
 
-            // Live 960 Hz braking step with moderate sub-ABS pedal (0.42) so neither +3% nor -3% BB
-            // saturates Bosch M5 rear ABS under true 2-DOF braking pitch unloading.
+            // Live 960 Hz braking step with moderate sub-ABS pedal (0.38 after Physics 2.1 Pillar 1
+            // removed the cascaded 7.36% brake deadzone, preserving the same ~0.35 effective hydraulic
+            // demand) so neither +3% nor -3% BB saturates Bosch M5 rear ABS under true 2-DOF pitch unloading.
             TourContact::FBody BodyFwd = MakeGt3Body(HurEntry, HurProf, 45.0);
             TourContact::FBody BodyRear = MakeGt3Body(HurEntry, HurProf, 45.0);
             FBattery PackFwd, PackRear;
             TourContact::FControls BrkCtrl;
-            BrkCtrl.Brake = 0.42;
+            BrkCtrl.Brake = 0.38;
             TourContact::FResult ResFwd, ResRear;
             for (int32 F = 0; F < 10; ++F)
             {

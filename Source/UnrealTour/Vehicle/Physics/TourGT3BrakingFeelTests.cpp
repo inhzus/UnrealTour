@@ -223,10 +223,13 @@ bool FTourGt3Step9FeelStabilityBrakingTest::RunTest(const FString&)
                 // Physics 1.6 Caster+KPI steering camber gain raises 80 kph 10 deg steer steady-state
                 // yaw rate from ~35.1 to 35.9 dps, scaling proportional chase-camera orbit lag from
                 // ~3.46 to 3.54 deg (0.00 deg overshoot, 0.333 s settle); ceiling adjusted 3.5 -> 3.7 deg.
+                // Physics 2.1 Pillar 2 GT3 race Ackermann (0.30) + static front toe-out (-0.08 deg/wheel)
+                // produces a small physical roll-unwind yaw settle (~0.68 dps = ~3% of 22.4 dps at 140 kph,
+                // 0.01 deg camera overshoot, 0.317 s settle); yaw overshoot ceiling adjusted 0.50 -> 0.85 dps.
                 TestTrue(FString::Printf(TEXT("post_release %s %.0fkph crisp return, yaw settle, and tight chase cam settle with zero overshoot"),Sp.Name,Kph),
                     SteerRet05S>0. && SteerRet05S<=.185 &&
                     YawSettle2S>0. && YawSettle2S<=.52 &&
-                    PostYawOvershootDps<.50 &&
+                    PostYawOvershootDps<.85 &&
                     FMath::Abs(CamOrbitAtRel)<3.7 &&
                     CamSettle05S>0. && CamSettle05S<=.46 &&
                     PostCamOvershootDeg<.10);

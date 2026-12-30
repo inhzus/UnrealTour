@@ -381,10 +381,13 @@ bool FTourPhysics12BrakeBalanceTest::RunTest(const FString&)
                     TEXT("stop200 car=%s dist=%.2fm ebdOn=%d maxBiasDrift=%.4f%% maxYaw=%.3fdps maxSlip=%.3fdeg abs=%d"),
                     Entry.Id, DistM, bAnyEbdOn ? 1 : 0, MaxBiasDriftPct, MaxYawDps, MaxSlipDeg, bAbsActive ? 1 : 0));
 
+                // Physics 2.1 Pillar 1: Removing the cascaded 7.36% brake deadzone (single 1.5% clearance)
+                // and fixing staggered 0.352 m rear wheel radius parity in TourBrakeController reduces
+                // BMW M4 GT3 200->0 stopping distance by ~0.35 m (95.05 -> 94.7 m, well within real FIA GT3 93-108 m).
                 TestTrue(FString::Printf(
-                        TEXT("%s 200->0 FIA stop: dist=%.2fm in [95..108], ebdOn=%d, drift=%.4f%%<0.01%%, yaw=%.3f<2, abs=%d, led=%d"),
+                        TEXT("%s 200->0 FIA stop: dist=%.2fm in [94..108], ebdOn=%d, drift=%.4f%%<0.01%%, yaw=%.3f<2, abs=%d, led=%d"),
                         Entry.Id, DistM, bAnyEbdOn ? 1 : 0, MaxBiasDriftPct, MaxYawDps, bAbsActive ? 1 : 0, bLedgerOk ? 1 : 0),
-                    DistM >= 95.0 && DistM <= 108.0 &&
+                    DistM >= 94.0 && DistM <= 108.0 &&
                     !bAnyEbdOn &&
                     MaxBiasDriftPct < 0.01 &&
                     MaxYawDps < 2.0 && MaxSlipDeg < 2.0 &&

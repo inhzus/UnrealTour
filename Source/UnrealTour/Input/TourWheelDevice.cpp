@@ -171,18 +171,23 @@ double EvaluateWheelFfbCommand(const FTourFfbSnapshot& Snap, double NowS,
     const double Omega = FiniteOr(WheelOmegaRadS, 0.0);
     const double DampNorm = -Damping * (Omega / DampingRefRadS);
 
-    const double Saturated = ApplySoftFfbSaturation(
-        BaseNorm + DampNorm,
-        Cfg.SoftSatKnee,
-        Cfg.SoftSatSlope);
-
     const double Gain = FMath::Clamp(
         FiniteOr(static_cast<double>(Snap.Gain), static_cast<double>(TourFfbConstants::DefaultFfbGain)),
         0.0,
         TourWheelConstants::MaxFfbGain);
     const double Polarity = (Snap.bInvert != 0) ? -1.0 : 1.0;
 
-    return FMath::Clamp(Saturated * Gain * Polarity * InOutWatchdogScale, -1.0, 1.0);
+    // Physics 2.1 Pillar 4 (P3): Gain-staged soft saturation.
+    // - For Gain > 1.0, apply Gain BEFORE ApplySoftFfbSaturation so boosting FFB up to 150%
+    //   compresses peaks smoothly inside [SoftSatKnee, 1.0] instead of flat-top hard clipping.
+    // - For Gain <= 1.0, saturate normalized torque then scale by Gain so reduced DD gain
+    //   preserves an absolute wrist-safety ceiling (<= Gain) even under extreme spikes.
+    const double RawNorm = BaseNorm + DampNorm;
+    const double Shaped = (Gain > 1.0)
+        ? ApplySoftFfbSaturation(RawNorm * Gain, Cfg.SoftSatKnee, Cfg.SoftSatSlope)
+        : (ApplySoftFfbSaturation(RawNorm, Cfg.SoftSatKnee, Cfg.SoftSatSlope) * Gain);
+
+    return FMath::Clamp(Shaped * Polarity * InOutWatchdogScale, -1.0, 1.0);
 }
 
 double NormalizeSteerAxis(int32 RawCount)

@@ -457,6 +457,8 @@ struct FControls
     // Physics 1.6 Wave 1A: Optional ambient air density & world wind vector (0-ULP sea-level still-air defaults).
     double AeroAirDensityKgM3=TourUltra::FSpec::AirDensity;
     FVector AeroWindWorldMps=FVector::ZeroVector;
+    // Physics 2.1 Pillar 3 (P2): Optional unified track ambient temperature (C; < -500 sentinel keeps default).
+    double AmbientTempC=TourPhysics::FTrackEnvironment::UnsetTempSentinelC;
 };
 
 // Precomputed full-travel 3D suspension kinematics LUT from TourSuspensionGeometry
@@ -468,6 +470,7 @@ struct FSuspensionLut
     double ToeDelta[4][Nodes]={};
     double AntiDivePct[4]={};
     double AntiSquatPct[4]={};
+    double StaticBrakeShare[4]={0.60, 0.60, 0.40, 0.40};
     double RollCenterHeightM[4]={};
     double TrailM[2]={};
     double ScrubRadiusM[2]={};
@@ -488,6 +491,7 @@ struct FSuspensionLut
             const auto S0=Geom.Kinematics(I,0.);
             AntiDivePct[I]=S0.AntiDivePct;
             AntiSquatPct[I]=S0.AntiSquatPct;
+            StaticBrakeShare[I]=Geom.Corner(I).Hardpoints.BrakeShare;
             RollCenterHeightM[I]=S0.RollCenterHeightM;
             if (I<2)
             {
@@ -926,10 +930,15 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
     // calibrated production envelope stays bit-identical.
     const double MassRatio=bGT3Profile ? BodyMass/TourVehicle::ReferenceMassKg : Ratio;
     const double WheelbaseM=Prof.FrontAxleM+Prof.RearAxleM;
+    const bool bUseGt3Floor=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
+    const bool bUseGt3Susp=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
+    const TourVehicle::FSuspensionSpec SuspSpec=bUseGt3Susp
+        ? TourVehicle::FSuspensionSpec::ForVehicle(Prof.VehicleId)
+        : TourVehicle::FSuspensionSpec{};
     TourSteering::FSteerGeometry SteerGeom;
     SteerGeom.WheelbaseM=bGT3Profile ? WheelbaseM : Constants::CmToM*SU7Layout.Base();
     SteerGeom.TrackM=bGT3Profile ? 2.*Prof.HalfTrackM : Constants::HalfTrackCmToTrackM*SU7Layout.HalfTrack;
-    SteerGeom.AckermannFactor=1.0;
+    SteerGeom.AckermannFactor=bUseGt3Susp ? SuspSpec.AckermannFactor : 1.0;
     const TourSteering::FAnglePair SteerPair=(bSteerActive&&FMath::Abs(EffectiveSteerDeg)>Constants::SteerActiveEpsDeg) ?
         TourSteering::Ackermann(FMath::DegreesToRadians(EffectiveSteerDeg),SteerGeom) : TourSteering::FAnglePair{};
     // Steering geometry is constant for the whole callback; hoist the
@@ -946,11 +955,6 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         SR=FMath::Sin(FMath::DegreesToRadians(RightDeg));
         CR=FMath::Cos(FMath::DegreesToRadians(RightDeg));
     }
-    const bool bUseGt3Floor=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
-    const bool bUseGt3Susp=(bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat);
-    const TourVehicle::FSuspensionSpec SuspSpec=bUseGt3Susp
-        ? TourVehicle::FSuspensionSpec::ForVehicle(Prof.VehicleId)
-        : TourVehicle::FSuspensionSpec{};
     // Physics 2.0 Wave 2 (Seam #1): True 2-DOF series-converted suspension spec for GT3.
     // Converts effective wheel-to-ground rates into coilover wheel-to-hub rates in series
     // with nominal dry tire radial stiffness so static ride height and 1g roll gradient
@@ -1731,11 +1735,22 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         {
             const double FrontAntiDivePct=.5*(SuspLut.EvalAntiDivePct(0,TravelAll[0])+SuspLut.EvalAntiDivePct(1,TravelAll[1]));
             const double RearAntiSquatPct=.5*(SuspLut.EvalAntiSquatPct(2,TravelAll[2])+SuspLut.EvalAntiSquatPct(3,TravelAll[3]));
-            const double AntiDiveFrac=FMath::Clamp(FrontAntiDivePct/Constants::PercentToFractionDivisor,0.,MaxAntiGeometryFrac);
+            // Physics 2.1 Pillar 2 (P1): Scale front anti-dive & rear anti-lift by live MFD brake-bias
+            // ratio relative to static suspension-geometry brake share (1.0 when unedited).
+            const double StaticFrontShare = FMath::Max(0.15, 0.5 * (SuspLut.StaticBrakeShare[0] + SuspLut.StaticBrakeShare[1]));
+            const double StaticRearShare = FMath::Max(0.15, 0.5 * (SuspLut.StaticBrakeShare[2] + SuspLut.StaticBrakeShare[3]));
+            const double LiveFrontShare = FMath::Clamp(Vehicle->BrakeControllerConfig.Ebd.BaseFrontShare, 0.35, 0.80);
+            const double FrontBiasScale = FMath::Clamp(LiveFrontShare / StaticFrontShare, 0.50, 1.50);
+            const double RearBiasScale = FMath::Clamp((1.0 - LiveFrontShare) / StaticRearShare, 0.50, 1.50);
+            const double AntiDiveFrac=FMath::Clamp((FrontAntiDivePct/Constants::PercentToFractionDivisor)*FrontBiasScale,0.,MaxAntiGeometryFrac);
+            const double RearAntiLiftPct=.5*(SuspLut.EvalAntiDivePct(2,TravelAll[2])+SuspLut.EvalAntiDivePct(3,TravelAll[3]));
+            const double RearAntiLiftFrac=FMath::Clamp((RearAntiLiftPct/Constants::PercentToFractionDivisor)*RearBiasScale,0.,MaxAntiGeometryFrac);
             const double AntiSquatFrac=FMath::Clamp(RearAntiSquatPct/Constants::PercentToFractionDivisor,0.,MaxAntiGeometryFrac);
             double AxleTransfer=0.;
             if (Vehicle->LastAxleFxFrontN<0.)
                 AxleTransfer+=AntiDiveFrac*(-Vehicle->LastAxleFxFrontN)*(StepCgHeightM/FMath::Max(MinGeometrySpanM,WheelbaseM));
+            if (Vehicle->LastAxleFxRearN<0. && RearAntiLiftFrac>0.)
+                AxleTransfer+=RearAntiLiftFrac*(-Vehicle->LastAxleFxRearN)*(StepCgHeightM/FMath::Max(MinGeometrySpanM,WheelbaseM));
             if (Vehicle->LastAxleFxRearN>0.)
                 AxleTransfer-=AntiSquatFrac*(Vehicle->LastAxleFxRearN)*(StepCgHeightM/FMath::Max(MinGeometrySpanM,WheelbaseM));
             const double HalfTransfer=.5*AxleTransfer;
@@ -1803,6 +1818,42 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 }
             }
         }
+        // Physics 2.1 Pillar 3 (P2): Precompute 3D road-tangent orthonormal wheel bases (FlDir, FlatDir)
+        // once per substep so GT3 tire slip-angle / speed evaluation and TourSlip telemetry share the
+        // exact same 3D road-tangent plane on sloped & banked circuits (exact 0-ULP on flat ground,
+        // and SU7 EV retains horizontal XY projection for 0-ULP isolation).
+        FVector FlDirAll[4], FlatDirAll[4];
+        for (int32 I=0; I<4; ++I)
+        {
+            const FVector Long=LongWheel[I];
+            FVector FlDir=Long, FlatDir=FVector::UpVector^Long;
+            if (PatchForce[I].bDistributed)
+            {
+                const FVector Nrm=PatchForce[I].ContactNormal;
+                const FVector Projected=(Long-Nrm*(Long|Nrm)).GetSafeNormal();
+                if (!Projected.IsNearlyZero()) FlDir=Projected;
+                const FVector LatN=(Nrm^FlDir).GetSafeNormal();
+                if (!LatN.IsNearlyZero()) FlatDir=LatN;
+            }
+            FlDirAll[I]=FlDir;
+            FlatDirAll[I]=FlatDir;
+        }
+        if (bUseGt3Susp && Vehicle)
+        {
+            const FVector FwdOnRoad=(Forward-RoadUp*(Forward|RoadUp)).GetSafeNormal();
+            if (!FwdOnRoad.IsNearlyZero())
+            {
+                const FVector RightOnRoad=(RoadUp^FwdOnRoad).GetSafeNormal();
+                Vehicle->LiveRoadGradientDeg=FMath::Clamp(
+                    FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(FwdOnRoad.Z,-1.,1.))),
+                    -TourBrakeSurface::Constants::MaxGradientDeg,TourBrakeSurface::Constants::MaxGradientDeg);
+                Vehicle->LiveRoadCrossSlopeDeg=!RightOnRoad.IsNearlyZero()
+                    ? FMath::Clamp(
+                        FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(RightOnRoad.Z,-1.,1.))),
+                        -TourBrakeSurface::Constants::MaxGradientDeg,TourBrakeSurface::Constants::MaxGradientDeg)
+                    : 0.;
+            }
+        }
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
@@ -1813,7 +1864,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 ContactArm[I]=Arm[I];
             const FVector At=State.V+(State.W^ContactArm[I]);
             const FVector Long=LongWheel[I];
-            const double U=At|Long;
+            const double U=bUseGt3Susp ? (At|FlDirAll[I]) : (At|Long);
             // Step 5/9/12/13: suspension geometry camber, bump-steer toe, GT3 static
             // negative camber (-1.4 deg F / -2.8 deg R) + chassis roll camber relative
             // to road, and GT3 static rear toe-in (+0.25 deg per rear wheel).
@@ -1825,7 +1876,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                                    : SuspSpec.StaticRearCamberRad;
             }
             double DynamicCamber=StaticCamber*SideSign;
-            double DynamicToe=(bUseGt3Susp && I>=2) ? (SideSign*SuspSpec.StaticRearToeInRad) : 0.;
+            double DynamicToe=bUseGt3Susp
+                ? (SideSign*(I<2 ? SuspSpec.StaticFrontToeOutRad : SuspSpec.StaticRearToeInRad))
+                : 0.;
             if (Vehicle && !Vehicle->bPhysicsCompat && FMath::Abs(P.Travel)>Constants::TravelEvalEpsM)
             {
                 double CDelta=0., TDelta=0.;
@@ -1857,7 +1910,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 }
             }
             const double SlipFloor=(Vehicle&&!Vehicle->bPhysicsCompat) ? ActiveSlipFloorMps : TourVehicle::SlipRegularisation;
-            const double Slip=FMath::Atan2(Long.X*At.Y-Long.Y*At.X,FMath::Max(FMath::Abs(U),SlipFloor))+DynamicToe;
+            const double VLatSlip=bUseGt3Susp ? (At|FlatDirAll[I]) : (Long.X*At.Y-Long.Y*At.X);
+            const double Slip=FMath::Atan2(VLatSlip,FMath::Max(FMath::Abs(U),SlipFloor))+DynamicToe;
             // Physics 1.5 Direction 1: Bounded zero-mean lockup flatspot 1x vertical load perturbation
             // (<= +/-5% Fz, applied prior to Result.Tires[I] so FForceLedger::Validate() remains 100% closed;
             // strictly skipped with 0 ULP overhead whenever Flatspot[I] <= 0.05).
@@ -1979,6 +2033,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 && Input.AeroAirDensityKgM3!=TourUltra::FSpec::AirDensity)
             {
                 Vehicle->AeroAirDensityKgM3=Input.AeroAirDensityKgM3;
+            }
+            if (FMath::IsFinite(Input.AmbientTempC) && Input.AmbientTempC > -500.)
+            {
+                Vehicle->TrackAmbientTempC=FMath::Clamp(Input.AmbientTempC,-40.,65.);
             }
             if (!Input.AeroWindWorldMps.IsZero())
             {
@@ -2126,16 +2184,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         {
             const auto& Wheel=Power.Wheel[I];
             const FVector Long=LongWheel[I];
-            const FVector LatPlane=LongWheel[I];
-            FVector FlDir=Long,FlatDir=FVector::UpVector^Long;
-            if (PatchForce[I].bDistributed)
-            {
-                const FVector Nrm=PatchForce[I].ContactNormal;
-                const FVector Projected=(Long-Nrm*(Long|Nrm)).GetSafeNormal();
-                if (!Projected.IsNearlyZero()) FlDir=Projected;
-                const FVector LatN=(Nrm^FlDir).GetSafeNormal();
-                if (!LatN.IsNearlyZero()) FlatDir=LatN;
-            }
+            const FVector FlDir=FlDirAll[I];
+            const FVector FlatDir=FlatDirAll[I];
             double WheelFxN=Wheel.LongitudinalN();
             double WheelFyN=Wheel.LateralN;
             if (bStartHoldActive)
@@ -2189,7 +2239,6 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Force+=Fl+Flat+Fn;
                 Torque+=Arm[I]^(Fl+Flat+Fn);
             }
-            (void)LatPlane;
             // P2-1 kerb rumble coupling: suppress redundant synthetic vertical buzz
             // when the tire footprint already resolves physical 3D corrugated FIA kerb
             // geometry (HeightRangeM >= KerbPhysicalReliefThresholdM); keep bounded
@@ -2366,8 +2415,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             if (FMath::Abs(Vehicle->AssistSteerRateRadS)>Constants::GyroSteerRateEpsRadS)
             {
                 const double AvgFrontOmega=.5*(Power.Wheel[0].WheelOmegaRad+Power.Wheel[1].WheelOmegaRad);
-                // Gyroscopic precession: tau = 2 * I_w * (omega_spin x omega_steer) along longitudinal roll axis.
-                const double GyroRollNm=FMath::Clamp(2.*TourUltra::FSpec::WheelInertiaKgM2*AvgFrontOmega*Vehicle->AssistSteerRateRadS,
+                // Gyroscopic precession: tau = 2 * I_wF * (omega_spin x omega_steer) along longitudinal roll axis.
+                const double FrontWheelInertia = bUseGt3Susp
+                    ? TourUltra::FGt3DrivelineTable::Find(Prof.VehicleId).FrontWheelInertiaKgM2
+                    : TourUltra::FSpec::WheelInertiaKgM2;
+                const double GyroRollNm=FMath::Clamp(2.*FrontWheelInertia*AvgFrontOmega*Vehicle->AssistSteerRateRadS,
                     -DefaultGyroTorqueLimitNm,DefaultGyroTorqueLimitNm);
                 const FVector Tgyro=Forward*GyroRollNm;
                 Step.TorqueTire+=Tgyro;

@@ -116,6 +116,9 @@ namespace Gt3Susp
     inline constexpr double MaxLoadN=20000.;                       // N, [Tuned] diagnostic normal-load ceiling (1300 kg + aero + FIA kerb strike)
     inline constexpr double StaticRearToeInDeg=0.25;               // deg per rear wheel, [Real] FIA GT3 Silverstone rear static toe-in (+0.50 deg total)
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.); // rad per rear wheel, [Real]
+    inline constexpr double StaticFrontToeOutDeg=-0.08;            // deg per front wheel, [Real] FIA GT3 front static toe-out (-0.16 deg total, Physics 2.1 Pillar 2)
+    inline constexpr double StaticFrontToeOutRad=StaticFrontToeOutDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
+    inline constexpr double AckermannFactor=0.30;                  // dimensionless, [Real] FIA GT3 race Ackermann (replaces 1.0 passenger kinematic scrub)
     inline constexpr double StaticFrontCamberDeg=-2.9;             // deg per front wheel, [Real] FIA GT3 front static negative camber (Physics 1.1 SSOT)
     inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
     inline constexpr double StaticRearCamberDeg=-2.6;              // deg per rear wheel, [Real] FIA GT3 rear static negative camber (Physics 1.1 SSOT)
@@ -167,6 +170,9 @@ namespace Porsche992Susp
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel, [Real]
     inline constexpr double StaticRearToeInDeg=0.30;               // deg per rear wheel, [Real] +0.60 deg total rear toe-in
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel, [Real]
+    inline constexpr double StaticFrontToeOutDeg=-0.08;            // deg per front wheel, [Real] -0.16 deg total front toe-out (Physics 2.1 Pillar 2)
+    inline constexpr double StaticFrontToeOutRad=StaticFrontToeOutDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
+    inline constexpr double AckermannFactor=0.28;                  // dimensionless, [Real] 992 GT3 R race Ackermann
     inline constexpr double CgHeightM=0.41;                        // m, [Real/Estimated] flat-6 boxer CG height
     inline constexpr double RollInertiaScale=0.96;                 // dimensionless, [Real/Estimated] flat-6 boxer roll inertia (-4%)
     inline constexpr double PitchInertiaScale=1.08;                // dimensionless, [Real/Estimated] rear-overhung engine pitch inertia (+8%)
@@ -212,6 +218,9 @@ namespace MercedesAmgSusp
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel, [Real]
     inline constexpr double StaticRearToeInDeg=0.22;               // deg per rear wheel, [Real] +0.44 deg total rear toe-in
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel, [Real]
+    inline constexpr double StaticFrontToeOutDeg=-0.09;            // deg per front wheel, [Real] -0.18 deg total front toe-out (Physics 2.1 Pillar 2)
+    inline constexpr double StaticFrontToeOutRad=StaticFrontToeOutDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
+    inline constexpr double AckermannFactor=0.34;                  // dimensionless, [Real] AMG GT3 Evo race Ackermann
     inline constexpr double CgHeightM=0.44;                        // m, [Real/Estimated] front-mid 6.2L dry-sump V8 CG height
     inline constexpr double RollInertiaScale=1.04;                 // dimensionless, [Real/Estimated] front-mid V8 + transaxle roll inertia (+4%)
     inline constexpr double PitchInertiaScale=1.06;                // dimensionless, [Real/Estimated] front-mid V8 + transaxle pitch inertia (+6%)
@@ -257,6 +266,9 @@ namespace BmwM4Susp
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel, [Real]
     inline constexpr double StaticRearToeInDeg=0.20;               // deg per rear wheel, [Real] +0.40 deg total rear toe-in
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel, [Real]
+    inline constexpr double StaticFrontToeOutDeg=-0.09;            // deg per front wheel, [Real] -0.18 deg total front toe-out (Physics 2.1 Pillar 2)
+    inline constexpr double StaticFrontToeOutRad=StaticFrontToeOutDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
+    inline constexpr double AckermannFactor=0.34;                  // dimensionless, [Real] BMW M4 GT3 long-WB race Ackermann
     inline constexpr double CgHeightM=0.45;                        // m, [Real/Estimated] front-mounted 3.0L inline-6 coupe CG height
     inline constexpr double RollInertiaScale=1.06;                 // dimensionless, [Real/Estimated] coupe roofline + I6 roll inertia (+6%)
     inline constexpr double PitchInertiaScale=1.14;                // dimensionless, [Real/Estimated] 5.02 m long-WB body pitch inertia (+14%)
@@ -302,6 +314,9 @@ namespace McLaren720SSusp
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel, [Real]
     inline constexpr double StaticRearToeInDeg=0.24;               // deg per rear wheel, [Real] +0.48 deg total rear toe-in
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel, [Real]
+    inline constexpr double StaticFrontToeOutDeg=-0.08;            // deg per front wheel, [Real] -0.16 deg total front toe-out (Physics 2.1 Pillar 2)
+    inline constexpr double StaticFrontToeOutRad=StaticFrontToeOutDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
+    inline constexpr double AckermannFactor=0.28;                  // dimensionless, [Real] McLaren 720S GT3 race Ackermann
     inline constexpr double CgHeightM=0.40;                        // m, [Real/Estimated] carbon MonoCage II tub CG height
     inline constexpr double RollInertiaScale=0.95;                 // dimensionless, [Real/Estimated] carbon tub roll inertia (-5%)
     inline constexpr double PitchInertiaScale=0.94;                // dimensionless, [Real/Estimated] centralized mid-engine pitch inertia (-6%)
@@ -345,6 +360,8 @@ struct FGt3SuspensionRow
     double StaticFrontCamberRad;
     double StaticRearCamberRad;
     double StaticRearToeInRad;
+    double StaticFrontToeOutRad;
+    double AckermannFactor;
     double CgHeightM;
     double RollInertiaScale;
     double PitchInertiaScale;
@@ -368,6 +385,7 @@ inline constexpr FGt3SuspensionRow Gt3SuspensionTable[5] = {
         Gt3Susp::RearHeavePackerStartM, Gt3Susp::RearHeavePackerRateNPerM2,
         Gt3Susp::BumpStopStartM, Gt3Susp::BumpStopRateNPerM2, Gt3Susp::MaxLoadN,
         Gt3Susp::StaticFrontCamberRad, Gt3Susp::StaticRearCamberRad, Gt3Susp::StaticRearToeInRad,
+        Gt3Susp::StaticFrontToeOutRad, Gt3Susp::AckermannFactor,
         Gt3Susp::CgHeightM, Gt3Susp::RollInertiaScale, Gt3Susp::PitchInertiaScale, Gt3Susp::YawInertiaScale,
         Gt3Susp::ChassisTorsionalStiffnessNmPerDeg, Gt3Susp::TrackFrontM, Gt3Susp::TrackRearM
     },
@@ -383,6 +401,7 @@ inline constexpr FGt3SuspensionRow Gt3SuspensionTable[5] = {
         Porsche992Susp::RearHeavePackerStartM, Porsche992Susp::RearHeavePackerRateNPerM2,
         Porsche992Susp::BumpStopStartM, Porsche992Susp::BumpStopRateNPerM2, Porsche992Susp::MaxLoadN,
         Porsche992Susp::StaticFrontCamberRad, Porsche992Susp::StaticRearCamberRad, Porsche992Susp::StaticRearToeInRad,
+        Porsche992Susp::StaticFrontToeOutRad, Porsche992Susp::AckermannFactor,
         Porsche992Susp::CgHeightM, Porsche992Susp::RollInertiaScale, Porsche992Susp::PitchInertiaScale, Porsche992Susp::YawInertiaScale,
         Porsche992Susp::ChassisTorsionalStiffnessNmPerDeg, Porsche992Susp::TrackFrontM, Porsche992Susp::TrackRearM
     },
@@ -398,6 +417,7 @@ inline constexpr FGt3SuspensionRow Gt3SuspensionTable[5] = {
         MercedesAmgSusp::RearHeavePackerStartM, MercedesAmgSusp::RearHeavePackerRateNPerM2,
         MercedesAmgSusp::BumpStopStartM, MercedesAmgSusp::BumpStopRateNPerM2, MercedesAmgSusp::MaxLoadN,
         MercedesAmgSusp::StaticFrontCamberRad, MercedesAmgSusp::StaticRearCamberRad, MercedesAmgSusp::StaticRearToeInRad,
+        MercedesAmgSusp::StaticFrontToeOutRad, MercedesAmgSusp::AckermannFactor,
         MercedesAmgSusp::CgHeightM, MercedesAmgSusp::RollInertiaScale, MercedesAmgSusp::PitchInertiaScale, MercedesAmgSusp::YawInertiaScale,
         MercedesAmgSusp::ChassisTorsionalStiffnessNmPerDeg, MercedesAmgSusp::TrackFrontM, MercedesAmgSusp::TrackRearM
     },
@@ -413,6 +433,7 @@ inline constexpr FGt3SuspensionRow Gt3SuspensionTable[5] = {
         BmwM4Susp::RearHeavePackerStartM, BmwM4Susp::RearHeavePackerRateNPerM2,
         BmwM4Susp::BumpStopStartM, BmwM4Susp::BumpStopRateNPerM2, BmwM4Susp::MaxLoadN,
         BmwM4Susp::StaticFrontCamberRad, BmwM4Susp::StaticRearCamberRad, BmwM4Susp::StaticRearToeInRad,
+        BmwM4Susp::StaticFrontToeOutRad, BmwM4Susp::AckermannFactor,
         BmwM4Susp::CgHeightM, BmwM4Susp::RollInertiaScale, BmwM4Susp::PitchInertiaScale, BmwM4Susp::YawInertiaScale,
         BmwM4Susp::ChassisTorsionalStiffnessNmPerDeg, BmwM4Susp::TrackFrontM, BmwM4Susp::TrackRearM
     },
@@ -428,6 +449,7 @@ inline constexpr FGt3SuspensionRow Gt3SuspensionTable[5] = {
         McLaren720SSusp::RearHeavePackerStartM, McLaren720SSusp::RearHeavePackerRateNPerM2,
         McLaren720SSusp::BumpStopStartM, McLaren720SSusp::BumpStopRateNPerM2, McLaren720SSusp::MaxLoadN,
         McLaren720SSusp::StaticFrontCamberRad, McLaren720SSusp::StaticRearCamberRad, McLaren720SSusp::StaticRearToeInRad,
+        McLaren720SSusp::StaticFrontToeOutRad, McLaren720SSusp::AckermannFactor,
         McLaren720SSusp::CgHeightM, McLaren720SSusp::RollInertiaScale, McLaren720SSusp::PitchInertiaScale, McLaren720SSusp::YawInertiaScale,
         McLaren720SSusp::ChassisTorsionalStiffnessNmPerDeg, McLaren720SSusp::TrackFrontM, McLaren720SSusp::TrackRearM
     },
@@ -466,6 +488,8 @@ struct FSuspensionSpec
     double StaticFrontCamberRad = Gt3Susp::StaticFrontCamberRad;
     double StaticRearCamberRad = Gt3Susp::StaticRearCamberRad;
     double StaticRearToeInRad = Gt3Susp::StaticRearToeInRad;
+    double StaticFrontToeOutRad = 0.0; // rad per front wheel (0.0 default => 0-ULP SU7; populated via FromRow for GT3)
+    double AckermannFactor = 1.0;      // dimensionless (1.0 default => 0-ULP SU7; 0.28..0.34 via FromRow for GT3)
     double CgHeightM = Gt3Susp::CgHeightM;
     FVector InertiaTensorScale = FVector(1., 1., 1.);
     // Physics 1.3 Pillar 2B: Opt-in C-infinity smooth digressive blow-off valve &
@@ -512,6 +536,8 @@ struct FSuspensionSpec
         S.StaticFrontCamberRad = R.StaticFrontCamberRad;
         S.StaticRearCamberRad = R.StaticRearCamberRad;
         S.StaticRearToeInRad = R.StaticRearToeInRad;
+        S.StaticFrontToeOutRad = R.StaticFrontToeOutRad;
+        S.AckermannFactor = R.AckermannFactor;
         S.CgHeightM = R.CgHeightM;
         S.InertiaTensorScale = FVector(R.RollInertiaScale, R.PitchInertiaScale, R.YawInertiaScale);
         S.bSmoothDigressiveKnee = true;

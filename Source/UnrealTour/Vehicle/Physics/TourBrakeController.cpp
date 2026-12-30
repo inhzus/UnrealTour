@@ -234,7 +234,11 @@ FControllerConfig FControllerConfig::ForGt3Vehicle(ETourVehicleId VehicleId)
     C.Hardware.Master.MaxLinePressureBar = Profile.MasterMaxPressureBar;
     C.Hardware.Master.AttackTauS = Profile.BrakeAttackTauS;
     C.Hardware.Master.ReleaseTauS = Profile.BrakeReleaseTauS;
+    // Physics 2.1 Pillar 1 (P0): Single 1.5% clearance deadzone + linear load-cell pressure curve.
+    C.Hardware.Master.PedalDeadTravel = MasterPedalDeadTravel;
+    C.Hardware.Master.PedalExponent = PedalExponent;
 
+    C.Pedal.AnalogDeadzone = PedalDeadzone;
     C.Pedal.bBrakeAssist = false;
     C.Pedal.KeyboardAttackPerS = KeyboardBrakeAttackPerS;
     C.Pedal.KeyboardReleasePerS = KeyboardBrakeReleasePerS;
@@ -614,8 +618,11 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         const double WetBiteScale = TourBrakeHardware::StepDiscWetFilm(
             State.WetFilm[I], Corner.Disc.Material, In.WaterSprayFactor[I],
             Ther.DiscSurfaceC, Hyd.LinePressureBar * EbdTrim[I], AbsWheelSpeed, Dt);
+        const double CornerRadius = (FMath::IsFinite(In.CornerWheelRadiusM[I]) && In.CornerWheelRadiusM[I] > 0.0)
+            ? FMath::Clamp(In.CornerWheelRadiusM[I], Constants::MinWheelRadiusM, Constants::MaxWheelRadiusM)
+            : Radius;
         const double CapN = FMath::Max(0.0, FiniteOr(In.TireCapacityN[I], 0.0));
-        const double CapTorque = CapN > 0.0 ? CapN * Radius : Constants::UncappedTireTorqueNm;
+        const double CapTorque = CapN > 0.0 ? CapN * CornerRadius : Constants::UncappedTireTorqueNm;
         // Step 4 thermal-hydraulic ESC arbitration: scale ESC brake demand by
         // corner thermal-hydraulic headroom so faded corners do not over-demand.
         const double ThermalArb = CornerFade[I];
@@ -635,7 +642,7 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
             Abs.PrevSensorSpeedMps = AbsWheelSpeed;
             Abs.FilteredWheelDecelMps2 = 0.0;
         }
-        const double ToothArcM = (2.0 * UE_DOUBLE_PI * Radius) / FMath::Max(Constants::MinSensorTeeth, double(Config.Abs.SensorTeeth));
+        const double ToothArcM = (2.0 * UE_DOUBLE_PI * CornerRadius) / FMath::Max(Constants::MinSensorTeeth, double(Config.Abs.SensorTeeth));
         const double PeriodCaptureStepMps = FMath::Clamp(
             (AbsWheelSpeed * AbsWheelSpeed * Constants::AbsSensorClockResolutionS) / FMath::Max(Constants::MinToothArcM, ToothArcM),
             Constants::AbsSensorMinQuantMps, Constants::AbsSensorMaxQuantMps);
@@ -890,7 +897,7 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         const double Total = FrictionService + Regen + HandbrakeTorque;
 
         // Thermal update from actual friction + handbrake power.
-        const double FrictionPower = (FrictionService + HandbrakeTorque) * AbsWheelSpeed / Radius;
+        const double FrictionPower = (FrictionService + HandbrakeTorque) * AbsWheelSpeed / CornerRadius;
         TourBrakeThermal::FInput TIn;
         TIn.FrictionPowerW = FrictionPower;
         TIn.SpeedMps = AbsWheelSpeed;
@@ -899,6 +906,7 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         TIn.Dt = Dt;
         TIn.WaterSprayFactor = In.WaterSprayFactor[I];
         TIn.AmbientTempC = In.AmbientTempC;
+        TIn.AirDensityKgM3 = In.AirDensityKgM3;
         if (Config.bEnableThermal)
             TourBrakeThermal::StepCorner(Ther, Corner, Config.Hardware.Fluid, Tuning, TIn);
         const TourBrakeThermal::FOutput TOut = TourBrakeThermal::Describe(Ther, Corner,

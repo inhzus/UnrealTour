@@ -452,6 +452,9 @@ namespace TourTireMF62
         inline constexpr double HotCurveConvexity = 0.88; // dimensionless
         // [Real] Cold tread reference temperature where grip reaches ColdGrip floor (C).
         inline constexpr double ColdTempC = 20.0; // C
+        // [Tuned] Physics 2.1 Pillar 3 (P2): Low-speed camber-thrust vanish gate (0 at standstill, 1.0 >= 0.5 m/s).
+        inline constexpr double CamberThrustSpeedMinMps = 0.10;  // m/s
+        inline constexpr double CamberThrustSpeedFullMps = 0.50; // m/s
         // [Real] Severe bulk tread overheat reference temperature where grip reaches HotGrip floor (C).
         inline constexpr double HotTempC = 145.0; // C
         // [Real/Estimated] Pirelli DHE cold-slick grip multiplier floor at 20 C (-24% cold loss; 0.87 at 40 C, 0.988 at 78 C warm blanket).

@@ -60,7 +60,9 @@ namespace TourBrakeSurface
         inline constexpr double FlatspotLockSlipThresh = 0.35;    // dimensionless, |kappa| above which tire flat-spots
         inline constexpr double FlatspotLockSpeedFloorMps = 3.0;  // m/s, minimum speed for lockup flat-spot abrasion
         inline constexpr double FlatspotDefaultRatePerS = 0.08;   // s^-1, asphalt lockup flat-spot accumulation rate
-        inline constexpr double FlatspotDefaultRecoveryPerS = 0.004; // s^-1, clean-rolling flat-spot wear-down rate
+        inline constexpr double FlatspotDefaultRecoveryPerS = 0.004; // s^-1, clean-rolling flat-spot wear-down rate at reference speed
+        inline constexpr double FlatspotRecoveryRefSpeedMps = 40.0;  // m/s (144 km/h), rolling speed matching reference flatspot wear-down [Real/Tuned]
+        inline constexpr double FlatspotRecoveryMaxSpeedMult = 2.50; // dimensionless, upper clamp on high-speed rolling flatspot wear-down [Tuned]
         inline constexpr double FlatspotMaxGripLoss = 0.30;       // dimensionless, peak grip loss at Flatspot == 1
         inline constexpr double FlatspotMinGripScale = 0.60;      // dimensionless, lower clamp on flat-spot grip multiplier
         inline constexpr double FlatspotWarningThreshold = 0.30;  // dimensionless, warning flag threshold

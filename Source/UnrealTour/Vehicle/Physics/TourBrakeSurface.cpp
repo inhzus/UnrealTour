@@ -320,8 +320,15 @@ FEnvironmentOutput Step(FState& State, const FStepInput& In)
             else
             {
                 State.LockTime[I] = 0.0;
-                State.Flatspot[I] = FMath::Clamp(
-                    State.Flatspot[I] - Constants::FlatspotDefaultRecoveryPerS * Dt, 0.0, 1.0);
+                if (State.Flatspot[I] > 0.0 && WheelV > 0.0)
+                {
+                    // Physics 2.1 Pillar 3 (P2): Rolling-distance flatspot wear-down
+                    // (0.0 stationary healing when WheelV == 0, matching WheelDebris scrub).
+                    const double RollScale = FMath::Clamp(
+                        WheelV / Constants::FlatspotRecoveryRefSpeedMps, 0.0, Constants::FlatspotRecoveryMaxSpeedMult);
+                    State.Flatspot[I] = FMath::Clamp(
+                        State.Flatspot[I] - Constants::FlatspotDefaultRecoveryPerS * RollScale * Dt, 0.0, 1.0);
+                }
             }
         }
         MaxWheelDebris = FMath::Max(MaxWheelDebris, State.WheelDebris[I]);

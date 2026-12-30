@@ -98,7 +98,6 @@ namespace
         Filter.QuadraticMix = Constants::DefaultGamepadQuadraticMix;
 
         const double PeakAlphaDeg = FMath::RadiansToDegrees(VS.Params.PeakSlipAngle);
-        const double MaxLatMps2 = HurSpec.EstMaxLatG * Constants::GravityMps2;
         const double AfterCurve = TourSteering::ApplyCurve(1.0, Filter);
 
         for (double SpeedKph : Constants::SteerProbeSpeedsKph)
@@ -108,28 +107,41 @@ namespace
             Row.SpeedKph = SpeedKph;
             Row.StaticMaxLockDeg = HurSpec.SteerMaxLockDeg;
             Row.AfterCurveNorm = AfterCurve;
-            Row.PhysicalLimitDeg = TourSteering::PhysicalSteerLimitDeg(
-                SpeedMps, Prof.WheelbaseM, HurSpec.SteerMaxLockDeg, PeakAlphaDeg, MaxLatMps2);
-            Row.HighSpeedScale = TourSteering::HighSpeedAuthorityScale(SpeedMps, AfterCurve, 0.0, 0.0);
-            Row.SteadyTargetDeg = Row.PhysicalLimitDeg * AfterCurve * Row.HighSpeedScale;
 
-            // StepSteer normalized tracking across 150 ms at 60 Hz (9 frames)
+            TourSteering::FLiveSteerEnvelopeInput EnvIn;
+            EnvIn.SpeedMps = SpeedMps;
+            EnvIn.WheelbaseM = Prof.WheelbaseM;
+            EnvIn.MaxLockDeg = HurSpec.SteerMaxLockDeg;
+            EnvIn.PeakSlipAngleDeg = PeakAlphaDeg;
+            EnvIn.EffectiveMu = TourSteering::LiveEnvelopeConstants::DefaultDryEffectiveMu;
+            EnvIn.MassKg = Prof.MassKg;
+            EnvIn.AeroClA = HurSpec.BaseClA;
+            EnvIn.Demand = AfterCurve;
+
+            Row.PhysicalLimitDeg = TourSteering::LiveGripSteerEnvelopeDeg(EnvIn);
+            // Physics 2.1 Pillar 2: zero stacked second-layer attenuation (1.0x authority).
+            Row.HighSpeedScale = 1.0;
+            Row.SteadyTargetDeg = Row.PhysicalLimitDeg * AfterCurve;
+
+            // StepSteer normalized tracking across 150 ms at 60 Hz with high-speed rate damping
+            TourSteering::FInputFilter SpeedFilter = Filter;
+            TourSteering::ApplyHighSpeedRateDamping(SpeedFilter, SpeedMps, AfterCurve, 0.0, 0.0);
             TourSteering::FSteerState St;
-            const double TargetNorm = AfterCurve * Row.HighSpeedScale;
             const int32 Steps = FMath::RoundToInt32(Constants::SteerTransientWindowS / Constants::Dt60S);
             for (int32 K = 0; K < Steps; ++K)
             {
-                TourSteering::StepSteer(St, TargetNorm, Constants::Dt60S, /*bDigital=*/false, Filter);
+                TourSteering::StepSteer(St, AfterCurve, Constants::Dt60S, /*bDigital=*/false, SpeedFilter);
             }
             Row.After150msDeg = St.AngleRad * Row.PhysicalLimitDeg;
 
-            // Countersteer unlock check: Demand (+1.0) matching +6 deg sideslip unlocks to 1.0
-            const double CsBetaRad = FMath::DegreesToRadians(Constants::CountersteerTestSideslipDeg);
-            const double CsScale = TourSteering::HighSpeedAuthorityScale(SpeedMps, AfterCurve, -0.35, CsBetaRad);
-            Row.CountersteerUnlockDeg = Row.PhysicalLimitDeg * AfterCurve * CsScale;
+            // Countersteer unlock check: Demand (+1.0) matching +6 deg sideslip unlocks full reserve
+            TourSteering::FLiveSteerEnvelopeInput CsIn = EnvIn;
+            CsIn.YawRateRadS = -0.35;
+            CsIn.SideslipRad = FMath::DegreesToRadians(Constants::CountersteerTestSideslipDeg);
+            Row.CountersteerUnlockDeg = TourSteering::LiveGripSteerEnvelopeDeg(CsIn) * AfterCurve;
 
             Row.SpeedEnvelopeCutPct = 100.0 * (1.0 - Row.PhysicalLimitDeg / FMath::Max(1.e-6, Row.StaticMaxLockDeg));
-            Row.HighSpeedTaperCutPct = 100.0 * (1.0 - Row.HighSpeedScale);
+            Row.HighSpeedTaperCutPct = 0.0;
             Row.TotalSteadyCutPct = 100.0 * (1.0 - Row.SteadyTargetDeg / FMath::Max(1.e-6, Row.StaticMaxLockDeg));
             OutRows.Add(Row);
         }

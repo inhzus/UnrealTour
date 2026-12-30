@@ -1971,9 +1971,16 @@ class FTourContactBatchCallback final
                             Snap.SteeringWheelTorqueNm = static_cast<float>(Step.Power.SteeringWheelTorqueNm);
                             Snap.SpeedMps = static_cast<float>(SpeedMps);
                             Snap.CollisionTorqueNm = static_cast<float>(State.FfbCollisionTorqueNm);
+                            // Physics 2.1 Pillar 4 (P3): De-duplicate synthetic KerbImpulseNm on coupled 2-DOF GT3 cars
+                            // where physical kerb load spikes already propagate through SteeringWheelTorqueNm + WheelModalNm.
+                            // Legacy / SU7 EV non-2-DOF paths retain synthetic height-range KerbImpulseNm (0-ULP).
+                            const bool bCoupled2DofGt3 = State.Vehicle.Profile.bGT3()
+                                && !State.Vehicle.bPhysicsCompat && State.Vehicle.bUnsprungDynamics;
                             const double KerbDiffM = Step.Patch[1].HeightRangeM - Step.Patch[0].HeightRangeM;
-                            const double KerbNm = FMath::Clamp(KerbDiffM * TourContactSim::FfbKerbImpulseNmPerM,
-                                -TourContactSim::FfbKerbImpulseMaxNm, TourContactSim::FfbKerbImpulseMaxNm);
+                            const double KerbNm = bCoupled2DofGt3
+                                ? 0.0
+                                : FMath::Clamp(KerbDiffM * TourContactSim::FfbKerbImpulseNmPerM,
+                                    -TourContactSim::FfbKerbImpulseMaxNm, TourContactSim::FfbKerbImpulseMaxNm);
                             const double GravelNm = TourContactSim::ComputeFfbGravelChatterNm(
                                 Step.Patch[0].GravelFraction, Step.Patch[1].GravelFraction, SpeedMps, NowS);
                             const double WetNm = TourContactSim::ComputeFfbWetChatterNm(

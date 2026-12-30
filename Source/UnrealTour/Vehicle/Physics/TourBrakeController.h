@@ -141,6 +141,12 @@ namespace TourBrakeController
             inline constexpr double PadColdFraction = 0.90;              // dimensionless, sprint race pad cold bite fraction [Real]
             inline constexpr double PadOptimalLowC = 150.0;              // C, race pad operating window lower bound [Real]
             inline constexpr double WheelRadiusM = 0.340;                // m, normalized FIA GT3 slick rolling radius [Real]
+            // Physics 2.1 Pillar 1 (P0): Single physical pad-clearance deadzone (1.5%) and smooth
+            // progressive load-cell hydraulic curve (Exponent = 1.10, Master.PedalDeadTravel = 0.0),
+            // eliminating the cascaded 7.36% linear / 18.6% gamepad deadzone and x^0.94 bite cliff.
+            inline constexpr double PedalDeadzone = 0.015;               // dimensionless, single 1.5% pad knock-back deadzone [Real]
+            inline constexpr double MasterPedalDeadTravel = 0.0;         // dimensionless, zero cascaded second deadzone [Real]
+            inline constexpr double PedalExponent = 1.06;                // dimensionless, progressive load-cell hydraulic master curve [Real/Tuned]
             inline constexpr double KeyboardBrakeAttackPerS = 22.0;      // s^-1, crisp 45 ms keyboard brake stamp without EBA [Tuned]
             inline constexpr double KeyboardBrakeReleasePerS = 20.0;     // s^-1, 50 ms crisp trail-brake release [Tuned]
             inline constexpr double AnalogBrakeAttackPerS = 32.0;        // s^-1, 31 ms direct pedal response [Tuned]
@@ -515,10 +521,16 @@ namespace TourBrakeController
         double YawRateRadS = 0.0;
         double SideslipRad = 0.0;
         double WheelRadiusM = Constants::DefaultWheelRadiusM;
+        // Physics 2.1 Pillar 1 (P0): Optional per-corner rolling radius (m) so staggered GT3 rear tires
+        // (e.g. 0.352 m R vs 0.340 m F) match CapTorque, ABS tone-ring ToothArcM, and rotor FrictionPower.
+        // Zero defaults to scalar WheelRadiusM (strict 0-ULP isolation on SU7 EV & standalone tests).
+        double CornerWheelRadiusM[4] = {0.0, 0.0, 0.0, 0.0};
         double Dt = 0.0;
         // Wave 1B per-wheel water-arch spray factor [0..1] for rotor wet film & +38% convective cooling.
         double WaterSprayFactor[4] = {0.0, 0.0, 0.0, 0.0};
         double AmbientTempC = Constants::AmbientOverrideSentinelC; // C, < -500 uses Tuning.AmbientC
+        // Physics 2.1 Pillar 3 (P2): ISA air density (kg/m^3) for convective brake cooling (1.225 = 0-ULP default).
+        double AirDensityKgM3 = TourBrakeThermal::Defaults::IsaSeaLevelAirDensityKgM3;
     };
 
     struct FWheelBrakeOutput

@@ -595,7 +595,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         : TourTire::DefaultDryRoadTempC;
     const double EnvAmbientTempC=bHasLiveEnv
         ? VS.BrakeSurfaceState.LiveAmbientTempC
-        : SimConstants::EnvAmbientUnsetC;
+        : ((bGT3 && !VS.bPhysicsCompat) ? VS.TrackAmbientTempC : SimConstants::EnvAmbientUnsetC);
     VS.BrakeSurfaceState.bLiveEnvValid=false;
     for (int32 I=0; I<4; ++I)
     {
@@ -668,8 +668,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         SIn.SpeedMps=SpeedMps;
         SIn.Dt=Dt;
         SIn.SurfaceTempC=bHasLiveEnv ? EnvDryRoadTempC : SimConstants::DefaultDrySurfaceTempC;
-        SIn.GradientDeg=0.;
-        SIn.CrossSlopeDeg=0.;
+        SIn.GradientDeg=(bGT3 && !VS.bPhysicsCompat) ? VS.LiveRoadGradientDeg : 0.;
+        SIn.CrossSlopeDeg=(bGT3 && !VS.bPhysicsCompat) ? VS.LiveRoadCrossSlopeDeg : 0.;
         SIn.DrainSpec=VS.Compound.WetDrainSpec;
         TourSurfaceTable::ETourSurfaceId SurfId[4]={
             TourSurfaceTable::ETourSurfaceId::DryAsphalt,
@@ -1227,6 +1227,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         CB.WheelRadiusM=WheelRadius;
         CB.Dt=Dt;
         CB.AmbientTempC=EnvAmbientTempC;
+        if (bGT3 && !VS.bPhysicsCompat && FMath::IsFinite(VS.AeroAirDensityKgM3) && VS.AeroAirDensityKgM3 > 0.2)
+        {
+            CB.AirDensityKgM3=VS.AeroAirDensityKgM3;
+        }
         // Physics 1.4 Pillar 1B: Dirty-air slipstream wake reduces GT3 brake cooling airflow
         // (at Draft = 0.80, -24% cooling airflow; strictly 1.0 when AeroDraft == 0 or on SU7 EV).
         const double WakeCoolingScale=(bGT3 && !VS.bPhysicsCompat && VS.AeroDraft>SimConstants::RatioEps)
@@ -1236,6 +1240,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         for (int32 I=0; I<4; ++I)
         {
             const double CornerRadius=Prof.WheelRadiusForCorner(I);
+            if (bGT3 && !VS.bPhysicsCompat)
+            {
+                CB.CornerWheelRadiusM[I]=CornerRadius;
+            }
             CB.WheelSpeedMps[I]=(VS.bWheelDynamics && VS.WheelDynInitialized[I])
                 ? (VS.WheelOmega[I]*CornerRadius) : C[I].SpeedMps;
             CB.SlipRatio[I]=(VS.bWheelDynamics && VS.BrakeControllerConfig.Abs.bUseWheelSlipSensor)
@@ -2754,19 +2762,21 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             // genuine excess drive/brake torque or active GT3 TC-off kinetic burnout
             // evolves directly through I_w without artificial KSlip snapping on rev-limiter ticks.
             const bool bExcessBrake=Stop>SimConstants::MinPedalActive && FMath::Abs(BrakeEff)>CapTorqueNm+RollingTorque+1.;
-            // Zero-double-counting wheel rotational inertia:
-            // - Under positive drive (Stop <= MinPedalActive), crank ODE already integrates I_e,
+            // Zero-double-counting wheel rotational inertia (Physics 2.1 Pillar 3):
+            // - Under positive drive (Gas > 0.08, DriveTorque > 0), crank ODE already integrates I_e,
             //   so driven wheels spin against bare wheel+rotor+half-shaft inertia I_wR.
-            // - Under braking (Stop > MinPedalActive), full gear-reflected engine inertia couples
-            //   on sustained deceleration and applies 2-mass elastic half-shaft high-frequency
-            //   isolation when Bosch M5 ABS is armed and modulating or absorbing excess brake steps.
-            const bool bDecelReflectedCouple=(Stop>SimConstants::MinPedalActive);
-            const double AbsIsoBlend=(bAbsOn && bDecelReflectedCouple)
+            // - Under off-throttle coasting (DriveTorque <= 0) and braking, smoothly couple
+            //   gear-reflected engine inertia without a discontinuous step at Brake == 0.01,
+            //   applying 2-mass elastic half-shaft high-frequency isolation during Bosch M5 ABS.
+            const double BrakeCoupleFrac=FMath::SmoothStep(0.,0.05,Stop);
+            const double CoastCoupleFrac=(DriveTorque<=0.) ? (1.-FMath::SmoothStep(0.,0.08,Gas)) : 0.;
+            const double DecelCoupleFrac=FMath::Max(BrakeCoupleFrac,CoastCoupleFrac);
+            const double AbsIsoBlend=(bAbsOn && BrakeCoupleFrac>0.)
                 ? FMath::Clamp(FMath::Max(W.BrakeAbsDuty, (W.bAbsActive || Out.bBrakeAbsActive || bExcessBrake) ? 1. : 0.), 0., 1.)
                 : 0.;
             const double WheelInertiaKgM2=bUseReflectedIw
                 ? ComputeEffectiveWheelInertiaKgM2(Prof,I,VS.Gear,
-                    bDecelReflectedCouple ? VS.ClutchEngagement : 0.,
+                    VS.ClutchEngagement*DecelCoupleFrac,
                     bClutchOpenShift,Gt3SpinCoupleBlend,true,AbsIsoBlend)
                 : FSpec::WheelInertiaKgM2;
             const bool bActiveReverse=(VS.Gear==-1);
@@ -2970,6 +2980,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 ThIn.WetCoolingGrooveScale=(bGroovedTire && WheelWearPre[I]>0.)
                     ? TourWetPhysics::EvaluateWornWetCoolingScale(VS.Compound.WetDrainSpec,WheelWearPre[I])
                     : 1.0;
+                // Physics 2.1 Pillar 3 (P2): Sync 3-zone tire cooling ambient with unified track ambient SSOT.
+                if (FMath::IsFinite(EnvAmbientTempC) && EnvAmbientTempC > -500.)
+                {
+                    VS.Thermal3ZoneParams.AmbientC=FMath::Clamp(EnvAmbientTempC,-40.,65.);
+                }
                 TourTireMF62::StepThermal3Zone(VS.Thermal3Zone[I],ThIn,VS.Thermal3ZoneParams,Dt);
                 TS.TreadC=VS.Thermal3Zone[I].MeanTreadC();
                 TS.CarcassC=VS.Thermal3Zone[I].CarcassC;

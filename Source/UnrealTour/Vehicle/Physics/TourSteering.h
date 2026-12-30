@@ -292,6 +292,54 @@ namespace TourSteering
     // full PhysicalSteerLimitDeg lock for low-speed corners and high-speed countersteer.
     double SpeedScaledDemand(double Demand,double SpeedMps,double YawRateRadS,double SideslipRad,
         const FHighSpeedSteerParams& Params=FHighSpeedSteerParams{});
+
+    // Physics 2.1 Pillar 2 (P1): Unified live-grip/downforce steering envelope &
+    // smooth high-speed rate damping (replaces stacked dry PhysicalSteerLimitDeg * 0.54
+    // truncation on GT3 manual drive while preserving calm gamepad/keyboard straight-line feel).
+    namespace LiveEnvelopeConstants
+    {
+        inline constexpr double DefaultGravityMps2 = 9.81;        // m/s^2, standard gravitational acceleration [Real]
+        inline constexpr double DefaultAirDensityKgM3 = 1.225;    // kg/m^3, ISA sea-level air density [Real]
+        inline constexpr double DefaultDryEffectiveMu = 1.48;     // dimensionless, nominal dry FIA GT3 slick lateral mu [Real/Estimated]
+        inline constexpr double MinEffectiveMu = 0.25;            // dimensionless, ice/deep-puddle lateral grip floor [Tuned]
+        inline constexpr double MaxEffectiveMu = 2.10;            // dimensionless, upper grip sanity clamp [Tuned]
+        inline constexpr double MinMassKg = 400.0;                // kg, lower mass guard for aero downforce term [Tuned]
+        inline constexpr double MinLatAccelMps2 = 2.0;            // m/s^2, minimum cornering capability clamp [Tuned]
+        inline constexpr double MaxLatAccelMps2 = 38.0;           // m/s^2, maximum aero-assisted lateral capability clamp [Tuned]
+        inline constexpr double SteadyReserveScale = 1.05;        // dimensionless, steady-state peak-slip reserve [Real/Tuned]
+        inline constexpr double CountersteerReserveScale = 1.25;  // dimensionless, slide-catch reserve under countersteer [Real/Tuned]
+        inline constexpr double WetReserveGain = 0.15;            // dimensionless, mild wet slip-peak margin scale [Estimated]
+        inline constexpr double RateDampStartSpeedMps = 33.33;    // m/s (120 km/h), smooth rate-damping onset [Tuned]
+        inline constexpr double RateDampEndSpeedMps = 69.44;      // m/s (250 km/h), full rate-damping speed [Tuned]
+        inline constexpr double RateDampMinTurnInScale = 0.62;    // dimensionless, calm high-speed turn-in rate scale [Tuned]
+    }
+
+    struct FLiveSteerEnvelopeInput
+    {
+        double SpeedMps = 0.0;
+        double WheelbaseM = Defaults::CountersteerWheelbaseM;
+        double MaxLockDeg = 26.0;
+        double PeakSlipAngleDeg = 7.16;
+        double EffectiveMu = LiveEnvelopeConstants::DefaultDryEffectiveMu;
+        double MassKg = 1315.0;
+        double AirDensityKgM3 = LiveEnvelopeConstants::DefaultAirDensityKgM3;
+        double AeroClA = 1.75;
+        double GravityMps2 = LiveEnvelopeConstants::DefaultGravityMps2;
+        double Demand = 0.0;
+        double YawRateRadS = 0.0;
+        double SideslipRad = 0.0;
+    };
+
+    // Single physics-grounded road-wheel steering envelope (degrees):
+    //   a_y_live(V) = mu_eff * (g + 0.5 * rho * ClA * V^2 / m)
+    //   delta_lim   = clamp(atan(L * a_y_live / V^2) + alpha_peak * reserve(countersteer),
+    //                       alpha_peak * MinSlipFloorScale, MaxLockDeg).
+    double LiveGripSteerEnvelopeDeg(const FLiveSteerEnvelopeInput& In);
+
+    // Smoothly damps manual turn-in slew rate above 120 km/h without truncating steady
+    // steering authority or slowing countersteer / return-to-center response.
+    void ApplyHighSpeedRateDamping(FInputFilter& InOutFilter, double SpeedMps,
+        double Demand, double YawRateRadS, double SideslipRad);
     // [Source/Rationale] GT3 & performance road-car steering-wheel peak torque
     // (18.0 N*m) matching TourMode.cpp FFB normalization range so mid-corner
     // front rack loads map linearly into (-1, 1) without 514x saturation clipping.
@@ -318,16 +366,19 @@ namespace TourSteering
     };
 
     inline constexpr FGt3EpsProfile Gt3EpsTable[5] = {
+        // Physics 2.1 Pillar 4 (P3): Lowered EHPS saturation ceilings with matched baseline boost
+        // engage the progressive tanh knee earlier for richer cornering load progression
+        // while staying clip-free at 240 km/h and strictly < 30 Nm on 2-DOF serrated kerbs.
         // Lamborghini Huracan GT3 EVO2 (11.5:1 rack, 42/58 mid-V10)
-        { ETourVehicleId::HuracanGt3,        0.80, 0.78,  86.0, 18.0 },
-        // Porsche 911 GT3 R (992) (11.5:1 rack, 39/61 rear-Flat6, 6.86 deg caster; 123 Nm EHPS ceiling preserves 58.2% 180 kph weight & >60% over-peak drop while keeping 2-DOF kerb spikes < 30 Nm)
-        { ETourVehicleId::Porsche992Gt3R,    0.80, 0.78, 123.0, 18.0 },
+        { ETourVehicleId::HuracanGt3,        0.810, 0.790,  82.0, 18.0 },
+        // Porsche 911 GT3 R (992) (11.5:1 rack, 39/61 rear-Flat6, 6.86 deg caster, 16.0 Nm lighter 39%-front rim effort)
+        { ETourVehicleId::Porsche992Gt3R,    0.820, 0.800, 128.0, 16.0 },
         // Mercedes-AMG GT3 Evo (11.8:1 rack, 51/49 front-mid V8)
-        { ETourVehicleId::MercedesAmgGt3Evo, 0.84, 0.82, 108.0, 18.5 },
-        // BMW M4 GT3 (12.0:1 rack, 50/50 long-WB front TT I6; 162 Nm EHPS ceiling preserves 61% 180 kph weight & >61% over-peak drop while keeping 2-DOF kerb spikes < 29.5 Nm)
-        { ETourVehicleId::BmwM4Gt3,          0.82, 0.80, 162.0, 18.5 },
+        { ETourVehicleId::MercedesAmgGt3Evo, 0.855, 0.835,  96.0, 18.5 },
+        // BMW M4 GT3 (12.0:1 rack, 50/50 long-WB front TT I6)
+        { ETourVehicleId::BmwM4Gt3,          0.825, 0.805, 190.0, 18.5 },
         // McLaren 720S GT3 (11.2:1 rack, 42/58 mid-TT V8)
-        { ETourVehicleId::McLaren720SGt3,    0.81, 0.79,  90.0, 18.0 },
+        { ETourVehicleId::McLaren720SGt3,    0.825, 0.805,  80.0, 18.0 },
     };
 
     struct FEpsParams

@@ -80,14 +80,7 @@ void FVoice::FRivalVoice::Reset()
     NearLowShelf.Reset();
     NearLowShelf.SetBypass();
     LastNearLowBoostDb = 0.f;
-    IldFarEarLp = 0.f;
-    PinnaShelfBq.Reset();
-    PinnaShelfBq.SetBypass();
-    PinnaNotchBq.Reset();
-    PinnaNotchBq.SetBypass();
-    LastPinnaFront = -10.f;
-    LastPinnaElev = -10.f;
-    LastPinnaDistW = -1.f;
+    BinauralHrtf.Reset();
     RivBrakeSqBp.Reset();
     RivLockBp.Reset();
     RivOffTrackBp.Reset();
@@ -221,14 +214,7 @@ void FVoice::FRivalVoice::SnapForTvCut(const FRivalFrame& Target)
     NearLowShelf.Reset();
     NearLowShelf.SetBypass();
     LastNearLowBoostDb = 0.f;
-    IldFarEarLp = 0.f;
-    PinnaShelfBq.Reset();
-    PinnaShelfBq.SetBypass();
-    PinnaNotchBq.Reset();
-    PinnaNotchBq.SetBypass();
-    LastPinnaFront = -10.f;
-    LastPinnaElev = -10.f;
-    LastPinnaDistW = -1.f;
+    BinauralHrtf.Reset();
     ExhaustFormant0.Reset();
     ExhaustFormant1.Reset();
     NoseLp.Reset();
@@ -1000,19 +986,15 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 }
                 const bool bUseRivSurfCues = (RivBrkSqGain > 0.002f || RivLockGain > 0.002f || RivOffGain > 0.002f);
 
-                // Audio 2.0 Wave 2.0-A Pillar III + Audio 3.0B Pillar 4:
-                // Door-to-Door (< 6.0 m) proximity low-end pressure + extended (< 18 m) far-ear ILD head shadow
-                // + analytical front/back & elevation binaural pinna EQ (mono-safe pre-ITD -> 0 dB mono cancellation!).
+                // Audio 2.0 Wave 2.0-A Pillar III: Door-to-Door (< 6.0 m) proximity low-end pressure (60-180 Hz).
+                // Audio 4.0 Wave 4.0B: Ear-independent 4-stage minimum-phase compact binaural HRTF + Woodworth-Kuhn ITD
+                // runs in Headphones mode ONLY (auto-bypassed 100% in Speakers/TV mode -> pure ILD + gentle front/back LPF).
                 namespace D2D = DoorToDoorAcoustics;
-                namespace BP = BinauralPinnaAcoustics;
-                float D2DProx = 0.f;
-                float IldAtten = 0.f;
-                float IldLpCoef = 0.f;
                 if (RV.DistanceM < D2D::MaxDistM)
                 {
                     const float DistProx = 1.f - FMath::SmoothStep(D2D::FullDistM, D2D::MaxDistM, RV.DistanceM);
                     const float SideGate = 1.f - FMath::SmoothStep(D2D::SideBySideFrontDotMax, D2D::SideBySideFrontDotFade, FMath::Abs(RV.FrontDot));
-                    D2DProx = DistProx * SideGate;
+                    const float D2DProx = DistProx * SideGate;
                     if (D2DProx > 0.01f)
                     {
                         const float TargetBoostDb = FMath::Lerp(D2D::NearLowBoostMinDb, D2D::NearLowBoostMaxDb, DistProx) * SideGate;
@@ -1021,8 +1003,6 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                             RV.NearLowShelf.SetPeaking(Rate, D2D::NearLowBandHz, D2D::NearLowBandQ, TargetBoostDb);
                             RV.LastNearLowBoostDb = TargetBoostDb;
                         }
-                        const float PanMag = FMath::SmoothStep(D2D::IldMinPanAbs, 0.90f, FMath::Abs(RV.Pan));
-                        IldAtten = D2DProx * PanMag * D2D::IldMaxFarEarAtten;
                     }
                     else if (!RV.NearLowShelf.bBypass)
                     {
@@ -1035,75 +1015,7 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     RV.NearLowShelf.SetBypass();
                     RV.LastNearLowBoostDb = 0.f;
                 }
-                if (RV.DistanceM < BP::IldExtendedMaxDistM)
-                {
-                    const float ExtProx = 1.f - FMath::SmoothStep(D2D::MaxDistM, BP::IldExtendedMaxDistM, RV.DistanceM);
-                    const float PanMag = FMath::SmoothStep(D2D::IldMinPanAbs, 0.90f, FMath::Abs(RV.Pan));
-                    IldAtten = FMath::Max(IldAtten, ExtProx * PanMag * BP::IldExtendedAtten);
-                }
-                if (IldAtten > 0.004f)
-                {
-                    if (bSpeakerMode) IldAtten *= 0.35f; // Speaker-safe subtle cross-shadow without headphone coloration
-                    IldLpCoef = ComputeOnePoleLpCoef(Rate, D2D::IldHeadShadowHz);
-                }
-                else
-                    RV.IldFarEarLp = 0.f;
-
-                // Analytical Binaural Pinna EQ (front/back + elevation cues, bypassed beyond 48 m).
-                // In Stereo Speakers mode, bypass narrow 6.5 kHz PinnaNotchBq and soften PinnaShelfBq to avoid
-                // acoustic room-crosstalk comb filtering!
-                const float PinnaDistW = (RV.DistanceM < BP::ActiveMaxDistM)
-                    ? (1.f - FMath::SmoothStep(BP::FadeStartDistM, BP::ActiveMaxDistM, RV.DistanceM))
-                    : 0.f;
-                const float EffPinnaDistW = bSpeakerMode ? (PinnaDistW * 0.35f) : PinnaDistW;
-                if (PinnaDistW > 0.02f)
-                {
-                    if (FMath::Abs(RV.FrontDot - RV.LastPinnaFront) > BP::RetuneDotThresh
-                        || FMath::Abs(RV.ElevationDot - RV.LastPinnaElev) > BP::RetuneDotThresh
-                        || FMath::Abs(EffPinnaDistW - RV.LastPinnaDistW) > 0.06f
-                        || (bSpeakerMode && !RV.PinnaNotchBq.bBypass))
-                    {
-                        const float FrontW = Unit(RV.FrontDot);
-                        const float RearW  = Unit(-RV.FrontDot);
-                        const float UpW    = Unit(RV.ElevationDot);
-                        const float DownW  = Unit(-RV.ElevationDot);
-                        const float ShelfHz = FMath::Lerp(BP::RearShadowShelfHz, BP::FrontConchaHz, 0.5f * (RV.FrontDot + 1.f));
-                        const float ShelfDb = (FrontW * BP::FrontConchaGainDb + RearW * BP::RearShadowDipDb - UpW * 1.8f) * EffPinnaDistW;
-                        RV.PinnaShelfBq.SetPeaking(Rate, ShelfHz, BP::PinnaShelfQ, ShelfDb);
-
-                        if (bSpeakerMode)
-                        {
-                            RV.PinnaNotchBq.SetBypass();
-                        }
-                        else
-                        {
-                            float NotchHz = BP::HorizNotchHz;
-                            float NotchDb = (FrontW * BP::FrontNotchLiftDb + RearW * BP::RearNotchDipDb) * PinnaDistW;
-                            if (UpW > 0.12f)
-                            {
-                                NotchHz = FMath::Lerp(BP::HorizNotchHz, BP::ElevOverheadPeakHz, UpW);
-                                NotchDb = FMath::Lerp(NotchDb, BP::ElevOverheadGainDb * PinnaDistW, UpW);
-                            }
-                            else if (DownW > 0.12f)
-                            {
-                                NotchHz = FMath::Lerp(BP::HorizNotchHz, BP::ElevBelowNotchHz, DownW);
-                                NotchDb += BP::ElevBelowDipDb * DownW * PinnaDistW;
-                            }
-                            RV.PinnaNotchBq.SetPeaking(Rate, NotchHz, BP::PinnaNotchQ, NotchDb);
-                        }
-                        RV.LastPinnaFront = RV.FrontDot;
-                        RV.LastPinnaElev = RV.ElevationDot;
-                        RV.LastPinnaDistW = EffPinnaDistW;
-                    }
-                }
-                else if (!RV.PinnaShelfBq.bBypass || !RV.PinnaNotchBq.bBypass)
-                {
-                    RV.PinnaShelfBq.SetBypass();
-                    RV.PinnaNotchBq.SetBypass();
-                    RV.LastPinnaDistW = 0.f;
-                }
                 const bool bUseNearLow = !RV.NearLowShelf.bBypass;
-                const bool bUseIldShadow = (IldAtten > 0.004f);
 
                 // Audio 4.0 Wave 4.0A: Per-Hero-rival local trackside wall slapback (slots 0-3, static POD ring,
                 // 0-cost bypassed when WallDistM >= 10 m and GainSmooth < 1e-4f -> 0 regression on open track).
@@ -1149,17 +1061,13 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     }
                 }
 
-                // Audio 3.0 Pillar 1 & 4: Hoist Hero rival formants + nose LP + analytical pinna EQ into register-resident blocks.
+                // Audio 3.0 Pillar 1: Hoist Hero rival formants + nose LP into register-resident blocks.
                 RV.ExhaustFormant0.ProcessBlock(WaveMono, Count);
                 RV.ExhaustFormant1.ProcessBlock(WaveMono, Count);
                 if (bUseRivNoseLp) RV.NoseLp.ProcessBlock(WaveMono, Count);
-                if (!RV.PinnaShelfBq.bBypass) RV.PinnaShelfBq.ProcessBlock(WaveMono, Count);
-                if (!RV.PinnaNotchBq.bBypass) RV.PinnaNotchBq.ProcessBlock(WaveMono, Count);
 
                 for (int32 I = 0; I < Count; ++I)
                 {
-                    GainL += StepGainL;
-                    GainR += StepGainR;
                     RefGain += StepRefGain;
 
                     float ContMono = WaveMono[I] * TailpipeOrientScale;
@@ -1263,28 +1171,41 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     if (bUseTwoPoleAa) RV.AirLp2 += AirCoef * (RV.AirLp - RV.AirLp2);
                     else RV.AirLp2 = RV.AirLp;
                     const float Filt = RV.AirLp2;
-                    float ItdL = Filt, ItdR = Filt;
-                    if (!bSpeakerMode)
-                    {
-                        RV.Itd.Process(Filt, Sp.ItdDelaySamples, Sp.bDelayLeft, ItdL, ItdR);
-                    }
-                    if (bUseIldShadow)
-                    {
-                        float& FarEar = Sp.bDelayLeft ? ItdL : ItdR;
-                        RV.IldFarEarLp += IldLpCoef * (FarEar - RV.IldFarEarLp);
-                        FarEar -= (FarEar - RV.IldFarEarLp) * IldAtten;
-                    }
 
-                    if (bRunHeroWallSlap)
-                    {
-                        WaveMono[I] = Filt;
-                    }
+                    // Store post-AirLp mono in WaveMono for both binaural HRTF / speaker pan & Hero wall slapback.
+                    WaveMono[I] = Filt;
 
-                    OutL[I] += ItdL * GainL;
-                    OutR[I] += ItdR * GainR;
                     const float RevSig = Filt * RefGain + (bHasAnyTrans ? (TransMono * TransPackGain * TransWallSendBonus) : 0.f);
                     RevSendBufL[I] += RevSig * RevPanL;
                     RevSendBufR[I] += RevSig * RevPanR;
+                }
+
+                // Audio 4.0 Wave 4.0B: Ear-Independent Compact Binaural HRTF (Headphones Mode ONLY)
+                // vs 100% comb-filter-free pure constant-power ILD + FSpatializer front/back LPF (Speakers/TV Mode).
+                if (!bSpeakerMode)
+                {
+                    float HrtfL[SubBlockMax];
+                    float HrtfR[SubBlockMax];
+                    RV.BinauralHrtf.ProcessBlockHeadphones(
+                        WaveMono, HrtfL, HrtfR, Count, Rate,
+                        RV.Pan, RV.FrontDot, RV.ElevationDot, RV.DistanceM);
+                    for (int32 I = 0; I < Count; ++I)
+                    {
+                        GainL += StepGainL;
+                        GainR += StepGainR;
+                        OutL[I] += HrtfL[I] * GainL;
+                        OutR[I] += HrtfR[I] * GainR;
+                    }
+                }
+                else
+                {
+                    for (int32 I = 0; I < Count; ++I)
+                    {
+                        GainL += StepGainL;
+                        GainR += StepGainR;
+                        OutL[I] += WaveMono[I] * GainL;
+                        OutR[I] += WaveMono[I] * GainR;
+                    }
                 }
                 if (bRunHeroWallSlap && WallSlap)
                 {

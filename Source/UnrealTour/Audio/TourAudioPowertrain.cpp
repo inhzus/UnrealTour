@@ -11,25 +11,28 @@ void FVoice::RenderEgoPowertrainSubBlock(int32 Count)
     namespace PA = PowertrainAcoustics;
     namespace PS = PowertrainSynthTuning;
     const float HoodAmt = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? Unit(State.Hood) : Unit(Persp.Enclosure);
-    if (PowertrainDsp.LastFirProfile != State.Profile || FMath::Abs(HoodAmt - PowertrainDsp.LastFirHood) > PA::FirHoodRetuneThresh)
-    {
-        if (PowertrainDsp.LastFirProfile != State.Profile)
-            PowertrainDsp.FirConvolver.Reset();
-        PowertrainDsp.FirConvolver.SetKernel(State.Profile, HoodAmt);
-        PowertrainDsp.LastFirProfile = State.Profile;
-        PowertrainDsp.LastFirHood = HoodAmt;
-    }
 
     FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
     if (State.Profile == EVehicleProfile::EV_SU7Ultra)
     {
+        // Strict Xiaomi SU7 Ultra EV isolation: preserve legacy FirConvolver path 100% untouched.
+        if (PowertrainDsp.LastFirProfile != State.Profile || FMath::Abs(HoodAmt - PowertrainDsp.LastFirHood) > PA::FirHoodRetuneThresh)
+        {
+            if (PowertrainDsp.LastFirProfile != State.Profile)
+                PowertrainDsp.FirConvolver.Reset();
+            PowertrainDsp.FirConvolver.SetKernel(State.Profile, HoodAmt);
+            PowertrainDsp.LastFirProfile = State.Profile;
+            PowertrainDsp.LastFirHood = HoodAmt;
+        }
         RenderEvPowertrainSubBlock(Count);
         PowertrainDsp.FirConvolver.ProcessBlock(EgoBus.BufL, EgoBus.BufR, Count);
     }
     else
     {
-        // Audio 2.1 Pillar B: 3-point radiation applies FirConvolver selectively to Chassis+Exhaust
-        // inside RenderGt3PowertrainSubBlock, keeping Node A (plenum intake/turbo) phase-clean!
+        // Audio 4.0 Wave 4.0B: Lock-free zero-alloc 2048-tap (42.67 ms) partitioned modal IR convolver
+        // crossfading smoothly between Exterior canister/diffuser (Close/Far/Roof/Bumper) and Interior
+        // carbon-monocoque cabin (Onboard/Hood) via Persp.Enclosure, applied selectively to Node B + Node C.
+        PowertrainDsp.PartitionedIrConvolver.SetProfileAndBlend(State.Profile, HoodAmt);
         RenderGt3PowertrainSubBlock(Count);
     }
 
@@ -1211,8 +1214,9 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         }
     }
 
-    // Apply 128-tap Chase / 256-tap Cockpit-Hood SIMD FIR selectively to Node B + Node C, then sum Node A!
-    PowertrainDsp.FirConvolver.ProcessBlock(NodeBodyExhL, NodeBodyExhR, Count);
+    // Audio 4.0 Wave 4.0B: Apply zero-latency 2048-tap (42.67 ms) partitioned modal IR convolver
+    // selectively to Node B (Chassis/Mech) + Node C (Exhaust), keeping Node A (Intake/Turbo/Gearbox) phase-clean!
+    PowertrainDsp.PartitionedIrConvolver.ProcessBlock(NodeBodyExhL, NodeBodyExhR, Count);
     for (int32 I = 0; I < Count; ++I)
     {
         EgoBus.BufL[I] += NodeBodyExhL[I] + NodeIntakeL[I];

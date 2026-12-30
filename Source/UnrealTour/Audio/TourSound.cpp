@@ -49,6 +49,8 @@ FVoice::FVoice(float SampleRate)
     OneShotPool.Init(Rate);
     ScrapePool.Init(Rate, &Bank.Get());
     StartToneVoice.Init(Rate);
+    // Prewarm static read-only 2048-tap partitioned modal IR spectra bank once off the audio thread.
+    (void)TourAudio::FPartitionedIrBank::Get();
 
     // Offset initial loop phases slightly so layers never align mechanically.
     for (int32 I = 0; I < MaxRivals; ++I) RivalVoices[I].Reset();

@@ -4,6 +4,8 @@
 #include "TourAudioTypes.h"
 #include "TourAudioBank.h"
 #include "TourAudioDsp.h"
+#include "TourAudioPartitionedIr.h"
+#include "TourAudioBinauralHrtf.h"
 #include "TourAudioCombustionWaveguide.h"
 #include "TourAudioSpatial.h"
 #include "TourAudioBus.h"
@@ -93,6 +95,13 @@ public:
     float GetWaveCrackleEnv() const { return PowertrainDsp.Waveguide.GetWaveCrackleEnv(); }
     int32 GetActiveHeroWaveguideCount() const { return GetActiveHeroRivalCount(); }
     const FAudioPerspectiveWeights& GetActivePerspectiveWeights() const { return Persp; }
+    int32 GetActiveIrTaps() const
+    {
+        return IsGt3IceProfile(State.Profile)
+            ? TourAudio::FPartitionedIrConvolver::TotalTaps
+            : PowertrainDsp.FirConvolver.ActiveTaps;
+    }
+    float GetActiveIrInteriorBlend() const { return PowertrainDsp.PartitionedIrConvolver.ActiveBlend; }
     const FAudioMetersSnapshot& GetBusMetersSnapshot() const { return Meters; }
     static float DetuneForCar(int32 CarIndex);
 
@@ -192,17 +201,13 @@ private:
         float PrevGainL = 0.f, PrevGainR = 0.f, PrevRefGain = 0.f;
         TourAudio::FMicroItdDelay Itd;
 
-        // Audio 2.0 Wave 2.0-A Pillar III: < 6.0 m Door-to-Door near-field low-end pressure (60-180 Hz) & > 1.2 kHz ILD head shadow.
+        // Audio 2.0 Wave 2.0-A Pillar III: < 6.0 m Door-to-Door near-field low-end pressure (60-180 Hz).
         TourAudio::FMonoBiquad NearLowShelf;
         float LastNearLowBoostDb = 0.f;
-        float IldFarEarLp = 0.f;
 
-        // Audio 3.0 Wave 3.0B Pillar 4: Lightweight analytical front/back & elevation binaural pinna EQ (Hero slots 0-3).
-        TourAudio::FMonoBiquad PinnaShelfBq;
-        TourAudio::FMonoBiquad PinnaNotchBq;
-        float LastPinnaFront = -10.f;
-        float LastPinnaElev = -10.f;
-        float LastPinnaDistW = -1.f;
+        // Audio 4.0 Wave 4.0B: Ear-independent 4-stage minimum-phase compact binaural HRTF
+        // + frequency-dependent Woodworth-Kuhn ITD (Hero slots 0-3, Headphones mode only; 100% bypassed in Speakers mode).
+        TourAudio::FCompactBinauralHrtf BinauralHrtf;
 
         // Audio 3.0 Wave 3.0B Pillar 5: Close Hero rival brake squeal, lockup howl & off-track gravel/grass spray (< 45 m).
         FBand RivBrakeSqBp;
@@ -690,10 +695,13 @@ private:
         float EvMotorDriftLp = 0.f;
         bool bEvFiltersInit = false;
 
-        // Wave 3: 64-tap short FIR cabin/exhaust IR convolver & trackside wall slapback early reflection.
+        // Legacy 128/256-tap short FIR (preserved exclusively for untouched Xiaomi SU7 Ultra EV path).
         TourAudio::FShortFirConvolver64 FirConvolver;
         EVehicleProfile LastFirProfile = EVehicleProfile::Count;
         float LastFirHood = -1.f;
+        // Audio 4.0 Wave 4.0B: Lock-free zero-alloc 2048-tap (42.67 ms) hybrid uniformly partitioned
+        // real-IR convolver for all 5 GT3 ICE profiles (Exterior canister/diffuser <-> Interior carbon cabin).
+        TourAudio::FPartitionedIrConvolver PartitionedIrConvolver;
         TourAudio::FWallSlapbackDelay WallSlapback;
         float WallSlapGain = 0.f;
         float WallSlapGainL = 0.f;

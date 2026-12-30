@@ -155,6 +155,18 @@ inline FTourHudRect ResolveAnchoredRectPixels(const FHudViewportLayout& Layout, 
     return FTourHudRect{D.X * S, D.Y * S, D.W * S, D.H * S, true};
 }
 
+// HUD 2.1 (G4): Edge-to-edge full-viewport modal scrim in design space (zero SafeMarginDesignX offset).
+inline FTourHudRect ComputeModalScrimRectDesign(const FHudViewportLayout& Layout)
+{
+    return FTourHudRect{
+        0.f,
+        0.f,
+        FMath::Max(TourHudLayout::DesignRefW, Layout.DesignW),
+        FMath::Max(TourHudLayout::DesignRefH, Layout.DesignH),
+        true
+    };
+}
+
 // Scheme A2 6-car horizontal plaque rail across the bottom of the open Garage stage
 // (X = 147..1555, Y = 738..824), shared 1:1 between TourSlateMenu.cpp and TourSlate.cpp hitboxes.
 struct FGarageCardRect
@@ -1085,6 +1097,21 @@ struct FBroadcastBattleView
     bool bInvolvesFocus = false;
     FTourHudRect RectDesign;
 };
+
+UNREALTOUR_API FString StripLeadingRacingNumber(const FString& RawName);
+UNREALTOUR_API int32 ResolveHudCarRacingNumber(const TourRace::FDriverIdentity& Id, int32 CarIndex);
+UNREALTOUR_API const TCHAR* FormatSpectateChaseCameraTag(FTourChaseCamera::EView View);
+UNREALTOUR_API FString FormatTimingSectorDeltaLabel(int32 Sector1Based);
+
+struct FMinimapSectorVisuals
+{
+    bool bSectorYellow[TourCircuitSignals::SectorCount] = {false, false, false};
+    bool bSectorDoubleYellow[TourCircuitSignals::SectorCount] = {false, false, false};
+    float YellowPulseAlpha = 1.f;
+};
+
+UNREALTOUR_API FMinimapSectorVisuals EvaluateMinimapSectorVisuals(
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals);
 
 UNREALTOUR_API FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
     const FBroadcastLowerThirdInput& In,

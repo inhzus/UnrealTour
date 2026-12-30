@@ -1211,7 +1211,7 @@ const TArray<FOptionDef>& Options()
         {ESettingId::Hud, ECategory::Driving, EOptionKind::Toggle, TEXT("HUD Visible"), TEXT("Display"), TEXT("Hud"),
             TEXT("Show the in-game driving HUD. Settings (F1) and its overlay stay available.")},
         {ESettingId::ProximityRadar, ECategory::Driving, EOptionKind::Toggle, TEXT("Proximity Radar"), TEXT("Display"), TEXT("ProximityRadar"),
-            TEXT("Auto-show the GT7-style circular proximity radar when rival cars approach from behind or alongside.")},
+            TEXT("Auto-show bottom-integrated perimeter LED alert rails and proximity micro-radar when rival cars approach.")},
         {ESettingId::HudSafeZoneMarginPct, ECategory::Driving, EOptionKind::Slider, TEXT("HUD Safe Zone Margin"), TEXT("Display"), TEXT("HudSafeZoneMarginPct"),
             TEXT("Horizontal inset margin for in-race HUD anchors on ultrawide screens (0% = edge-aligned default, up to 20% inset)."),
             0.0, 0.20, 0.02, true, TEXT("")},
@@ -1384,7 +1384,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::FovOffset: return TEXT("\u5728\u52A8\u6001\u9A7E\u9A76\u89C6\u91CE\u57FA\u7840\u4E0A\u53E0\u52A0 FOV \u89D2\u5EA6\u504F\u79FB\u3002");
     case ESettingId::HeightOffset: return TEXT("\u6309\u5398\u7C73\u8C03\u6574\u8FFD\u5C3E/\u673A\u76D6\u9A7E\u9A76\u76F8\u673A\u5B89\u88C5\u9AD8\u5EA6\u3002");
     case ESettingId::Hud: return TEXT("\u663E\u793A\u6216\u9690\u85CF\u9A7E\u9A76 HUD\uFF08\u6309 F1 \u968F\u65F6\u53EF\u6253\u5F00\u8BBE\u7F6E\uFF09\u3002");
-    case ESettingId::ProximityRadar: return TEXT("\u5F53\u540E\u65B9\u6216\u4FA7\u65B9\u6709\u5BF9\u624B\u8F66\u8F86\u63A5\u8FD1\u65F6\uFF0C\u81EA\u52A8\u663E\u793A GT7 \u98CE\u683C\u5706\u5F62\u8FD1\u8F66\u96F7\u8FBE\u9884\u8B66\u3002");
+    case ESettingId::ProximityRadar: return TEXT("\u5F53\u540E\u65B9\u6216\u4FA7\u65B9\u6709\u5BF9\u624B\u8F66\u8F86\u63A5\u8FD1\u65F6\uFF0C\u81EA\u52A8\u663E\u793A\u5E95\u90E8\u4E09\u5411 LED \u8B66\u793A\u6761\u4E0E\u8FD1\u8F66\u5FAE\u578B\u96F7\u8FBE\u3002");
     case ESettingId::HudSafeZoneMarginPct: return TEXT("\u8D85\u5BBD\u5C4F\u8D5B\u4E2D HUD \u5DE6\u53F3\u951A\u70B9\u6C34\u5E73\u5185\u7F29\u8FB9\u8DDD\uFF080% \u4E3A\u9ED8\u8BA4\u8D34\u8FB9\uFF0C\u6700\u9AD8\u53EF\u5185\u7F29 20%\uFF09\u3002");
     case ESettingId::ManualCooldownLap: return TEXT("\u51B2\u8FC7\u7EC8\u70B9\u683C\u5B50\u65D7\u540E\u4FDD\u6301\u5B8C\u5168\u624B\u52A8\u9A7E\u9A76\u8FDB\u5165\u51B7\u5374\u5708\uFF0C\u800C\u975E\u81EA\u52A8\u5DE1\u822A\u6F14\u51FA\uFF1B\u968F\u65F6\u6309 Enter / A \u952E\u5373\u53EF\u6253\u5F00\u8D5B\u540E\u7ED3\u7B97\u699C\u5355\u3002");
     case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u7ADE\u6280\u6C34\u5E73\uFF1A\u4F4E\uFF08\u7A33\u5065\uFF09\u3001\u4E2D\uFF08\u6807\u51C6\u8D70\u7EBF\uFF09\u3001\u9AD8\uFF08\u6781\u9650\u5FAA\u8FF9\u5239\u8F66\u4E0E\u538B\u8DEF\u80A9\uFF09\u3002");
@@ -1730,6 +1730,7 @@ void Validate(FTourSettings& S)
     S.FovOffsetDeg = ClampFinite(S.FovOffsetDeg, -12.0, 18.0, 0.0);
     S.HeightOffsetCm = ClampFinite(S.HeightOffsetCm, -30.0, 50.0, 0.0);
     S.HudSafeZoneMarginPct = ClampFinite(S.HudSafeZoneMarginPct, 0.0, 0.20, 0.0);
+    S.StandingsGapMode = (S.StandingsGapMode == 1) ? 1 : 0;
     S.MasterVolume = ClampFinite(S.MasterVolume, 0.0, 1.0, 1.0);
     S.EngineVolume = ClampFinite(S.EngineVolume, 0.0, 1.0, 1.0);
     S.RivalVolume = ClampFinite(S.RivalVolume, 0.0, 1.0, 1.0);
@@ -1900,7 +1901,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         bCornerAdvice == O.bCornerAdvice && bManualCooldownLap == O.bManualCooldownLap &&
         AiDifficulty == O.AiDifficulty && AiSpeedCapKph == O.AiSpeedCapKph &&
         CameraView == O.CameraView && Nearly(FovOffsetDeg, O.FovOffsetDeg) && Nearly(HeightOffsetCm, O.HeightOffsetCm) &&
-        bHud == O.bHud && bShowProximityRadar == O.bShowProximityRadar && Nearly(HudSafeZoneMarginPct, O.HudSafeZoneMarginPct) && PerfOverlay == O.PerfOverlay && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
+        bHud == O.bHud && bShowProximityRadar == O.bShowProximityRadar && Nearly(HudSafeZoneMarginPct, O.HudSafeZoneMarginPct) && bSpectateBroadcastHud == O.bSpectateBroadcastHud && StandingsGapMode == O.StandingsGapMode && PerfOverlay == O.PerfOverlay && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
         FpsCap == O.FpsCap && Quality == O.Quality && bReflections == O.bReflections && bClouds == O.bClouds &&
         bStormLightning == O.bStormLightning &&
         UpscalingEquals(O) &&
@@ -2018,6 +2019,36 @@ bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
             if (ParseBoolText(Value, bLightVal))
             {
                 InOut.bStormLightning = bLightVal;
+            }
+            else
+            {
+                Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+            }
+            continue;
+        }
+        if (FCString::Stricmp(*Section, TEXT("Display")) == 0 && FCString::Stricmp(*Key, TEXT("SpectateBroadcastHud")) == 0)
+        {
+            bool bBroadcastVal = true;
+            if (ParseBoolText(Value, bBroadcastVal))
+            {
+                InOut.bSpectateBroadcastHud = bBroadcastVal;
+            }
+            else
+            {
+                Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+            }
+            continue;
+        }
+        if (FCString::Stricmp(*Section, TEXT("Display")) == 0 && FCString::Stricmp(*Key, TEXT("StandingsGapMode")) == 0)
+        {
+            const FString LowerGap = LowerTrim(Value);
+            if (LowerGap == TEXT("gap") || LowerGap == TEXT("0") || LowerGap == TEXT("leader"))
+            {
+                InOut.StandingsGapMode = 0;
+            }
+            else if (LowerGap == TEXT("int") || LowerGap == TEXT("interval") || LowerGap == TEXT("1"))
+            {
+                InOut.StandingsGapMode = 1;
             }
             else
             {
@@ -2227,6 +2258,11 @@ bool SaveToFile(const FTourSettings& InSettings, const FString& Path, FString* O
                 bWroteSection = true;
             }
             Content += FString::Printf(TEXT("%s=%s\n"), Def.Key, *GetStringValue(Settings, Def.Id));
+            if (Def.Id == ESettingId::HudSafeZoneMarginPct)
+            {
+                Content += FString::Printf(TEXT("SpectateBroadcastHud=%s\n"), Settings.bSpectateBroadcastHud ? TEXT("true") : TEXT("false"));
+                Content += FString::Printf(TEXT("StandingsGapMode=%s\n"), (Settings.StandingsGapMode == 1) ? TEXT("int") : TEXT("gap"));
+            }
             if (Def.Id == ESettingId::Clouds)
             {
                 Content += FString::Printf(TEXT("StormLightning=%s\n"), Settings.bStormLightning ? TEXT("true") : TEXT("false"));

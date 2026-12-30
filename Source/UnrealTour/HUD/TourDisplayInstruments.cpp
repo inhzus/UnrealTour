@@ -208,14 +208,18 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         TimingP.HudText(TX + TW - 16.f, TY + 30.f, FString::Printf(TEXT("S%d"), Sector),
             18.f, RaceHud::Primary, 1, "Bold", true, 2, 36.f, 13.f);
 
-        // Row 2 Clock + Reserved Split Delta (y=77..136): 48 px clock left, reserved split column right.
+        // Row 2 Clock + Reserved Sector Split Delta (y=77..136): 48 px clock left, labeled S1/S2/S3 delta right.
         TimingP.HudText(TX + 16.f, TY + 91.f, Clock(Lap.Elapsed), 48.f,
             bQualiLapInvalid ? RaceHud::Caution : RaceHud::Primary,
             -1, "Bold", true, 2, 216.f, 34.f);
 
+        // HUD 2.1 (B2.1): Explicit S1/S2/S3 DELTA micro-caption disambiguates sector delta from TopCenter full-lap DELTA.
+        TimingP.HudText(TX + TW - 16.f, TY + 62.f, FormatTimingSectorDeltaLabel(Sector),
+            10.5f, RaceHud::Secondary, 1, "Bold", false, 2, 104.f, 9.f);
+
         if (!Data.Delta.IsSet() || bLapDirty || bGridHold)
         {
-            TimingP.HudText(TX + TW - 16.f, TY + 85.f, TEXT("\u2014"), 24.f, RaceHud::Secondary, 1, "Bold", false, 2, 104.f, 18.f);
+            TimingP.HudText(TX + TW - 16.f, TY + 91.f, TEXT("\u2014"), 24.f, RaceHud::Secondary, 1, "Bold", false, 2, 104.f, 18.f);
         }
         else
         {
@@ -228,7 +232,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
                     ? FString::Printf(TEXT("\u2212%.3f"), -Val)
                     : FString(TEXT("+0.000"));
             const C DeltaCol = bSlower ? RaceHud::Caution : RaceHud::Positive;
-            TimingP.HudText(TX + TW - 16.f, TY + 85.f, DeltaStr, 24.f, DeltaCol, 1, "Bold", true, 2, 104.f, 18.f);
+            TimingP.HudText(TX + TW - 16.f, TY + 91.f, DeltaStr, 24.f, DeltaCol, 1, "Bold", true, 2, 104.f, 18.f);
         }
 
         // Row 3 Footer (y=136..168, baseline y=158): BEST, best lap time, and penalty / NEXT LAP INVALID.
@@ -420,9 +424,9 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         SplitBannerHeadline(FullBanner, MainText, RightTag);
 
         constexpr float BannerEm = 22.f;
-        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FMath::Max(5.5f, BannerEm * 0.625f), FName("Bold"));
-        const float MainW = float(Measure->Measure(MainText, Font).X) / K;
-        const float RightW = RightTag.IsEmpty() ? 0.f : (float(Measure->Measure(RightTag, Font).X) / K);
+        FHudFontMetricsEntry& BannerFontEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, BannerEm, FName("Bold"));
+        const float MainW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, BannerFontEntry, FStringView(MainText)).X) / K;
+        const float RightW = RightTag.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, BannerFontEntry, FStringView(RightTag)).X) / K);
         // Flag (32 px) + paddings (20 + 18 + 20 + 20) = 110 px.
         const float PillW = FMath::Clamp(MainW + RightW + 124.f,
             TourHudLayout::CheckeredBannerDesignW, TourHudLayout::AlertDesignMaxW);
@@ -508,9 +512,9 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         SplitBannerHeadline(Alert.Text, MainText, RightCount);
 
         constexpr float AlertEm = 22.f;
-        const FSlateFontInfo AlertFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, AlertEm * 0.625f), FName("Bold"));
-        const float MainW = float(Measure->Measure(MainText, AlertFont).X) / K;
-        const float CountW = RightCount.IsEmpty() ? 0.f : (float(Measure->Measure(RightCount, AlertFont).X) / K);
+        FHudFontMetricsEntry& AlertFontEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, AlertEm, FName("Bold"));
+        const float MainW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, AlertFontEntry, FStringView(MainText)).X) / K;
+        const float CountW = RightCount.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, AlertFontEntry, FStringView(RightCount)).X) / K);
         const float ExtraPad = bHasFlagIcon ? 124.f : (RightCount.IsEmpty() ? 56.f : 80.f);
         const float PillW = FMath::Clamp(MainW + CountW + ExtraPad,
             TourHudLayout::AlertDesignW, TourHudLayout::AlertDesignMaxW);
@@ -749,107 +753,6 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             false,
             2);
     }
-}
-
-void FPanel::DrawWeatherStrip(const ATourDriver& Car, const ATourDriver* View) const
-{
-    const FTourWeatherRuntimeTelemetry& Wx = (View && View->GetWeatherTelemetry().bValid)
-        ? View->GetWeatherTelemetry()
-        : Car.GetWeatherTelemetry();
-    const FTourHudRect Rect = ComputeWeatherStripRect(
-        Car.Settings.bHud, Wx,
-        Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect, Car.IsRaceResultsOpen());
-    if (!Rect.bVisible)
-    {
-        return;
-    }
-
-    const FWeatherStripView V = EvaluateWeatherStripView(Wx);
-    if (!V.bVisible)
-    {
-        return;
-    }
-
-    constexpr float K = TourHudLayout::DesignToSlate;
-    constexpr float SX = WeatherHud::StripDesignX; // 1528.f
-    constexpr float SY = WeatherHud::StripDesignY; // 368.f
-    constexpr float SW = WeatherHud::StripDesignW; // 360.f
-    constexpr float SH = WeatherHud::StripDesignH; // 32.f
-
-    // P1.2-C: Fixed-width 360x32 weather strip with MaxWidthDesign-clamped text; redundant FScopedClip pruned.
-    // Item 281 opaque solid charcoal strip (#232326), 1 px #414144 top divider, 3 px #5AA9E6 rain left bar.
-    HudBox(SX, SY, SW, SH, RaceHud::Header, 0);
-    HudRuleH(SX, SY, SW, RaceHud::Rule, 1);
-    if (V.bIsRainState)
-    {
-        HudBox(SX, SY, 3.f, SH, RaceHud::RainBlue, 2);
-    }
-
-    // 1. Left Segment (X=1544..1662): 8x8 pure Slate vector weather icon + English state text.
-    const float IconX = WeatherHud::LeftSegDesignX; // 1544.f
-    const float IconY = SY + 11.f;                  // 379.f (centered in 32 px strip)
-    switch (V.CurrentState)
-    {
-        case ETourResolvedWeatherState::Clear:
-            HudBox(IconX + 2.f, IconY + 2.f, 4.f, 4.f, RaceHud::FocusAmber, 2);
-            HudBox(IconX + 3.5f, IconY, 1.f, 1.5f, RaceHud::FocusAmber, 2);
-            HudBox(IconX + 3.5f, IconY + 6.5f, 1.f, 1.5f, RaceHud::FocusAmber, 2);
-            HudBox(IconX, IconY + 3.5f, 1.5f, 1.f, RaceHud::FocusAmber, 2);
-            HudBox(IconX + 6.5f, IconY + 3.5f, 1.5f, 1.f, RaceHud::FocusAmber, 2);
-            break;
-        case ETourResolvedWeatherState::Cloudy:
-        case ETourResolvedWeatherState::Overcast:
-        {
-            const C CloudCol = (V.CurrentState == ETourResolvedWeatherState::Overcast)
-                ? ScaleAlpha(RaceHud::Secondary, 0.85f)
-                : RaceHud::Secondary;
-            HudBox(IconX + 2.f, IconY + 1.5f, 4.5f, 3.f, CloudCol, 2);
-            HudBox(IconX + 0.5f, IconY + 3.5f, 7.5f, 3.f, CloudCol, 2);
-            break;
-        }
-        case ETourResolvedWeatherState::LightRain:
-        case ETourResolvedWeatherState::HeavyRain:
-        default:
-        {
-            const C CloudCol = (V.CurrentState == ETourResolvedWeatherState::HeavyRain)
-                ? RaceHud::Primary
-                : RaceHud::Secondary;
-            HudBox(IconX + 2.f, IconY + 0.5f, 4.5f, 2.5f, CloudCol, 2);
-            HudBox(IconX + 0.5f, IconY + 2.2f, 7.5f, 2.5f, CloudCol, 2);
-            const int32 Drops = (V.CurrentState == ETourResolvedWeatherState::HeavyRain) ? 3 : 2;
-            for (int32 D = 0; D < Drops; ++D)
-            {
-                const float Dx = IconX + ((Drops == 3) ? (1.2f + float(D) * 2.6f) : (2.2f + float(D) * 3.4f));
-                Path({
-                    TourUI::V((Dx + 0.8f) * K, (IconY + 5.6f) * K),
-                    TourUI::V(Dx * K,          (IconY + 8.6f) * K)
-                }, RaceHud::RainBlue, 1.25f * K, 3);
-            }
-            break;
-        }
-    }
-
-    HudText(WeatherHud::LeftSegDesignX + 14.f, SY + 21.f, V.StateText,
-        13.5f, V.StateColor, -1, "Bold", false, 3, WeatherHud::LeftSegDesignW - 14.f, 10.f);
-
-    // Subtle vertical hairlines separating the 3 segments.
-    HudRuleV(WeatherHud::CenterSegDesignX - 3.f, SY + 7.f, SH - 14.f, RaceHud::Rule, 1);
-    HudRuleV(WeatherHud::RightSegDesignX - 2.f,  SY + 7.f, SH - 14.f, RaceHud::Rule, 1);
-
-    // 2. Center Segment (X=1668..1782): Wetness tier/depth + 2 px wetness progress bar.
-    HudText(WeatherHud::CenterSegDesignX + WeatherHud::CenterSegDesignW * 0.5f, SY + 20.f, V.WetnessText,
-        13.f, V.WetnessColor, 0, "Bold", true, 3, WeatherHud::CenterSegDesignW - 4.f, 10.f);
-    const float BarY = SY + SH - 4.f;
-    HudBox(WeatherHud::CenterSegDesignX + 2.f, BarY, WeatherHud::CenterSegDesignW - 4.f, 2.f, RaceHud::Rule, 2);
-    if (V.WetnessProgress01 > 0.005f)
-    {
-        const float FillW = (WeatherHud::CenterSegDesignW - 4.f) * V.WetnessProgress01;
-        HudBox(WeatherHud::CenterSegDesignX + 2.f, BarY, FillW, 2.f, V.WetnessColor, 3);
-    }
-
-    // 3. Right Segment (X=1786..1872, right-aligned): Dynamic forecast arrow (#FFBD43) or track temp.
-    HudText(WeatherHud::RightSegDesignX + WeatherHud::RightSegDesignW, SY + 21.f, V.RightText,
-        13.f, V.RightColor, 1, "Bold", true, 3, WeatherHud::RightSegDesignW, 10.f);
 }
 
 void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* View) const
@@ -1560,93 +1463,100 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     }
 
     // =========================================================================
-    // 8. Spectate TV Broadcast Zone Badge (Item 365 Wave 1 + Item 366 Wave 2)
-    //    STRICT OWNER RULE: 100% English-Only on in-race HUD (even under zh-CN).
-    //    Minimal bottom-left badge: "TV CAM · <ZONE>" (or "· AUTO" / "· HOLD" when
-    //    Auto-Battle Director is active), zero overlap with strip (X=500) or standings.
+    // 8. Spectate TV Broadcast Zone Badge (shared helper with ellipsis guard)
     // =========================================================================
-    if (Car.Settings.bHud && Car.IsTvBroadcastCameraActive()
-        && !Car.IsInMenu() && !Car.IsSettingsOpen() && !Car.IsPauseMenuOpen()
-        && !Car.IsRaceResultsOpen() && !Car.bInspect)
+    DrawTvCameraZoneBadge(Car, /*bPreviewTvBadge=*/false);
+}
+
+void FPanel::DrawTvCameraZoneBadge(const ATourDriver& Car, bool bPreviewTvBadge) const
+{
+    if (!Car.Settings.bHud
+        || (!Car.IsTvBroadcastCameraActive() && !bPreviewTvBadge)
+        || Car.IsInMenu() || Car.IsSettingsOpen() || Car.IsPauseMenuOpen()
+        || Car.IsRaceResultsOpen() || Car.bInspect)
     {
-        const FString PrefixStr = TEXT("TV CAM");
-        const FString ZoneStr = Car.GetTvDirector().GetActiveHudZoneLabel();
-        const bool bAutoBattle = Car.IsTvAutoBattleEnabled();
-        const bool bManualHold = Car.IsTvManualOverrideHoldActive();
-        const FString ModeStr = bAutoBattle
-            ? (bManualHold ? FString(TEXT("HOLD")) : FString(TEXT("AUTO")))
-            : FString();
-        const FString SepStr = TEXT("  \u00B7  ");
+        return;
+    }
 
-        constexpr float TvEmPx = 14.5f;
-        FHudFontMetricsEntry& TvEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, TvEmPx, FName("Bold"));
-        const float PrefixW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(PrefixStr)).X) / K;
-        const float SepW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(SepStr)).X) / K;
-        const float RawZoneW = ZoneStr.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(ZoneStr)).X) / K);
-        const float ModeW = ModeStr.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(ModeStr)).X) / K);
+    constexpr float K = TourHudLayout::DesignToSlate;
+    const FString PrefixStr = TEXT("TV CAM");
+    const FString ZoneStr = Car.IsTvBroadcastCameraActive()
+        ? Car.GetTvDirector().GetActiveHudZoneLabel()
+        : FString(TEXT("HANGAR STRAIGHT"));
+    const bool bAutoBattle = Car.IsTvBroadcastCameraActive() ? Car.IsTvAutoBattleEnabled() : true;
+    const bool bManualHold = Car.IsTvBroadcastCameraActive() ? Car.IsTvManualOverrideHoldActive() : false;
+    const FString ModeStr = bAutoBattle
+        ? (bManualHold ? FString(TEXT("HOLD")) : FString(TEXT("AUTO")))
+        : FString();
+    const FString SepStr = TEXT("  \u00B7  ");
 
-        // Keep strictly inside [32..476] design X (max 444 px) and reserve exact width for
-        // "TV CAM" + " · AUTO"/" · HOLD" so mode suffix can NEVER be clipped by long zone labels.
-        constexpr float TvMaxPillW = 444.f;
-        constexpr float TvPadLR = 36.f;
-        const float FixedW = PrefixW
-            + (ZoneStr.IsEmpty() ? 0.f : SepW)
-            + (ModeStr.IsEmpty() ? 0.f : (SepW + ModeW));
-        const float MaxZoneW = FMath::Max(48.f, (TvMaxPillW - TvPadLR) - FixedW);
-        FString ZoneDisplay = ZoneStr;
-        float ZoneW = RawZoneW;
-        if (!ZoneDisplay.IsEmpty() && ZoneW > MaxZoneW)
+    constexpr float TvEmPx = 14.5f;
+    FHudFontMetricsEntry& TvEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, TvEmPx, FName("Bold"));
+    const float PrefixW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(PrefixStr)).X) / K;
+    const float SepW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(SepStr)).X) / K;
+    const float RawZoneW = ZoneStr.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(ZoneStr)).X) / K);
+    const float ModeW = ModeStr.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(ModeStr)).X) / K);
+
+    // Keep strictly inside [32..476] design X (max 444 px) and reserve exact width for
+    // "TV CAM" + " · AUTO"/" · HOLD" so mode suffix can NEVER be clipped by long zone labels.
+    constexpr float TvMaxPillW = 444.f;
+    constexpr float TvPadLR = 36.f;
+    const float FixedW = PrefixW
+        + (ZoneStr.IsEmpty() ? 0.f : SepW)
+        + (ModeStr.IsEmpty() ? 0.f : (SepW + ModeW));
+    const float MaxZoneW = FMath::Max(48.f, (TvMaxPillW - TvPadLR) - FixedW);
+    FString ZoneDisplay = ZoneStr;
+    float ZoneW = RawZoneW;
+    if (!ZoneDisplay.IsEmpty() && ZoneW > MaxZoneW)
+    {
+        FHudFontMetricsEntry& MinZoneEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, 11.5f, FName("Bold"));
+        if (float(FHudFontMetricsCache::MeasureCoreView(*Measure, MinZoneEntry, FStringView(ZoneDisplay)).X) / K > MaxZoneW)
         {
-            const FSlateFontInfo MinZoneFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, 11.5f * 0.625f), FName("Bold"));
-            if (float(Measure->Measure(ZoneDisplay, MinZoneFont).X) / K > MaxZoneW)
+            while (ZoneDisplay.Len() > 3 &&
+                   float(FHudFontMetricsCache::MeasureCoreView(*Measure, MinZoneEntry, FStringView(ZoneDisplay + TEXT("..."))).X) / K > MaxZoneW)
             {
-                while (ZoneDisplay.Len() > 3 &&
-                       float(Measure->Measure(ZoneDisplay + TEXT("..."), MinZoneFont).X) / K > MaxZoneW)
-                {
-                    ZoneDisplay.LeftChopInline(1, EAllowShrinking::No);
-                }
-                ZoneDisplay += TEXT("...");
+                ZoneDisplay.LeftChopInline(1, EAllowShrinking::No);
             }
-            ZoneW = MaxZoneW;
+            ZoneDisplay += TEXT("...");
         }
+        ZoneW = MaxZoneW;
+    }
 
-        float ContentW = PrefixW;
-        if (!ZoneDisplay.IsEmpty()) ContentW += SepW + ZoneW;
-        if (!ModeStr.IsEmpty()) ContentW += SepW + ModeW;
+    float ContentW = PrefixW;
+    if (!ZoneDisplay.IsEmpty()) ContentW += SepW + ZoneW;
+    if (!ModeStr.IsEmpty()) ContentW += SepW + ModeW;
 
-        const float PillW = FMath::Clamp(ContentW + TvPadLR, 148.f, TvMaxPillW);
-        const float PillH = 34.f;
-        const float PillX = TourHudLayout::LeftRailDesignX; // 32.f
-        const float PillY = TourHudLayout::StripDesignY + TourHudLayout::StripDesignH - PillH; // 1022.f
+    const float PillW = FMath::Clamp(ContentW + TvPadLR, 148.f, TvMaxPillW);
+    const float PillH = 34.f;
+    const float PillX = TourHudLayout::LeftRailDesignX; // 32.f
+    const float PillY = TourHudLayout::StripDesignY + TourHudLayout::StripDesignH - PillH; // 1022.f
 
-        // P1.2-C: Pre-truncated TV zone badge anchored to BottomLeft; redundant FScopedClip pruned.
-        const FPanel TvP = WithHudAnchor(EHudAnchor::BottomLeft);
-        TvP.HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
-        TvP.HudRuleH(PillX, PillY, PillW, RaceHud::Rule, 1);
-        TvP.HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
-        TvP.HudRuleV(PillX, PillY, PillH, RaceHud::Rule, 1);
-        TvP.HudRuleV(PillX + PillW - 1.f, PillY, PillH, RaceHud::Rule, 1);
-        const FLinearColor AccentBar = (bAutoBattle && !bManualHold) ? RaceHud::Positive : RaceHud::FocusAmber;
-        TvP.HudBox(PillX, PillY, 4.f, PillH, AccentBar, 2);
+    const FPanel TvP = WithHudAnchor(EHudAnchor::BottomLeft);
+    TvP.HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
+    TvP.HudRuleH(PillX, PillY, PillW, RaceHud::Rule, 1);
+    TvP.HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
+    TvP.HudRuleV(PillX, PillY, PillH, RaceHud::Rule, 1);
+    TvP.HudRuleV(PillX + PillW - 1.f, PillY, PillH, RaceHud::Rule, 1);
+    const FLinearColor AccentBar = (bAutoBattle && !bManualHold) ? RaceHud::Positive : RaceHud::FocusAmber;
+    TvP.HudBox(PillX, PillY, 4.f, PillH, AccentBar, 2);
 
-        float CursorX = PillX + 18.f;
-        const float TextY = PillY + 23.f;
-        TvP.HudText(CursorX, TextY, PrefixStr, TvEmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, PrefixW + 6.f, 11.f);
-        CursorX += PrefixW;
-        if (!ZoneDisplay.IsEmpty())
-        {
-            TvP.HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
-            CursorX += SepW;
-            TvP.HudText(CursorX, TextY, ZoneDisplay, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW, 11.5f);
-            CursorX += ZoneW;
-        }
-        if (!ModeStr.IsEmpty())
-        {
-            TvP.HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
-            CursorX += SepW;
-            const FLinearColor ModeColor = bManualHold ? RaceHud::Caution : RaceHud::Positive;
-            TvP.HudText(CursorX, TextY, ModeStr, TvEmPx, ModeColor, -1, "Bold", false, 3, ModeW + 8.f, 11.f);
-        }
+    float CursorX = PillX + 18.f;
+    const float TextY = PillY + 23.f;
+    TvP.HudText(CursorX, TextY, PrefixStr, TvEmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, PrefixW + 6.f, 11.f);
+    CursorX += PrefixW;
+    if (!ZoneDisplay.IsEmpty())
+    {
+        TvP.HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
+        CursorX += SepW;
+        TvP.HudText(CursorX, TextY, ZoneDisplay, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW, 11.5f);
+        CursorX += ZoneW;
+    }
+    if (!ModeStr.IsEmpty())
+    {
+        TvP.HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
+        CursorX += SepW;
+        const FLinearColor ModeColor = bManualHold ? RaceHud::Caution : RaceHud::Positive;
+        TvP.HudText(CursorX, TextY, ModeStr, TvEmPx, ModeColor, -1, "Bold", false, 3, ModeW + 8.f, 11.f);
     }
 }
 
@@ -1708,9 +1618,9 @@ void FPanel::DrawFinishOverlays(const ATourDriver& Car) const
         SplitHeadline(Text, MainText, TimeTag);
 
         constexpr float Em = 20.f;
-        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FMath::Max(5.5f, Em * 0.625f), FName("Bold"));
-        const float MainW = float(Measure->Measure(MainText, Font).X) / K;
-        const float RightW = TimeTag.IsEmpty() ? 0.f : (float(Measure->Measure(TimeTag, Font).X) / K);
+        FHudFontMetricsEntry& FontEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, Em, FName("Bold"));
+        const float MainW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, FontEntry, FStringView(MainText)).X) / K;
+        const float RightW = TimeTag.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, FontEntry, FStringView(TimeTag)).X) / K);
         const float PillW = FMath::Clamp(MainW + RightW + 84.f, 340.f, 520.f);
         const float BX = 960.f - PillW * 0.5f;
         const float BY = TourHudLayout::AlertDesignY;
@@ -1740,9 +1650,9 @@ void FPanel::DrawFinishOverlays(const ATourDriver& Car) const
         SplitHeadline(Text, MainText, RightTag);
 
         constexpr float Em = 19.f;
-        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FMath::Max(5.5f, Em * 0.625f), FName("Bold"));
-        const float MainW = float(Measure->Measure(MainText, Font).X) / K;
-        const float RightW = RightTag.IsEmpty() ? 0.f : (float(Measure->Measure(RightTag, Font).X) / K);
+        FHudFontMetricsEntry& FontEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, Em, FName("Bold"));
+        const float MainW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, FontEntry, FStringView(MainText)).X) / K;
+        const float RightW = RightTag.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, FontEntry, FStringView(RightTag)).X) / K);
         const float PillW = FMath::Clamp(MainW + RightW + 124.f, 420.f, 580.f);
         const float BX = 960.f - PillW * 0.5f;
         const float BY = TourHudLayout::CheckeredBannerDesignY;
@@ -1795,9 +1705,9 @@ void FPanel::DrawFinishOverlays(const ATourDriver& Car) const
         SplitHeadline(FullBanner, MainText, RightTag);
 
         constexpr float BannerEm = 22.f;
-        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FMath::Max(5.5f, BannerEm * 0.625f), FName("Bold"));
-        const float MainW = float(Measure->Measure(MainText, Font).X) / K;
-        const float RightW = RightTag.IsEmpty() ? 0.f : (float(Measure->Measure(RightTag, Font).X) / K);
+        FHudFontMetricsEntry& BannerFontEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, BannerEm, FName("Bold"));
+        const float MainW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, BannerFontEntry, FStringView(MainText)).X) / K;
+        const float RightW = RightTag.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, BannerFontEntry, FStringView(RightTag)).X) / K);
         const float PillW = FMath::Clamp(MainW + RightW + 124.f,
             TourHudLayout::CheckeredBannerDesignW, TourHudLayout::AlertDesignMaxW);
         const float BX = 960.f - PillW * 0.5f;

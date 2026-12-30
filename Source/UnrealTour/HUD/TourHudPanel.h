@@ -637,21 +637,16 @@ struct FPanel
             Shown, Font, ESlateDrawEffect::None, Color);
     }
 
-    void Path(TArray<V> Points, C Color, float Width, int Depth = 0) const
+    void Path(const TArray<V>& Points, C Color, float Width, int Depth = 0) const
     {
-        if (Opacity <= 0.002f) return;
+        if (Opacity <= 0.002f || Points.Num() < 2) return;
         const float ShiftX = AnchorOffsetXSlate();
         const float ShiftY = AnchorOffsetYSlate() + OffsetYSlate();
-        if (FMath::Abs(ShiftX) > 1.e-4f || FMath::Abs(ShiftY) > 1.e-4f)
-        {
-            for (V& Pt : Points)
-            {
-                Pt.X += double(ShiftX);
-                Pt.Y += double(ShiftY);
-            }
-        }
+        const FPaintGeometry PaintGeo = (FMath::Abs(ShiftX) > 1.e-4f || FMath::Abs(ShiftY) > 1.e-4f)
+            ? Geo.ToPaintGeometry(FSlateLayoutTransform(FVector2f(ShiftX, ShiftY)))
+            : Geo.ToPaintGeometry();
         const float Scale = FMath::Max(1.f, Geo.GetAccumulatedLayoutTransform().GetScale());
-        FSlateDrawElement::MakeLines(List, Z + Depth, Geo.ToPaintGeometry(), MoveTemp(Points), ESlateDrawEffect::None, ModColor(Color), true, Width * Scale);
+        FSlateDrawElement::MakeLines(List, Z + Depth, PaintGeo, Points, ESlateDrawEffect::None, ModColor(Color), true, Width * Scale);
     }
 
     void Arrow(float X, float Y, int Dir, C Color = Paper) const
@@ -676,9 +671,9 @@ private:
     void DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawMinimap(const ATourDriver& Car, const ATourDriver* View) const;
-    void DrawWeatherStrip(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawProximityRadar(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* View) const;
+    void DrawTvCameraZoneBadge(const ATourDriver& Car, bool bPreviewTvBadge = false) const;
     void DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawPerfOverlay(const ATourDriver& Car) const;

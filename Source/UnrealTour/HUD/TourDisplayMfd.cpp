@@ -407,18 +407,20 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
         }
     }
 
+    const FTourWeatherRuntimeTelemetry& FocusWx = (View && View->GetWeatherTelemetry().bValid)
+        ? View->GetWeatherTelemetry()
+        : Car.GetWeatherTelemetry();
+
     FBroadcastLowerThirdInput LTIn;
     LTIn.Rank = FocusRank;
     LTIn.TotalCars = FMath::Max(1, Rows.Num());
-    LTIn.RacingNumber = (FocusId.Role == TourRace::ECarRole::AI)
-        ? TourRace::AiSlotRacingNumber(FMath::Max(0, FocusId.GridSlot > 0 ? FocusId.GridSlot - 1 : FocusId.CarIndex))
-        : FMath::Max(1, FocusId.GridSlot > 0 ? FocusId.GridSlot : (FocusId.CarIndex + 1));
+    LTIn.RacingNumber = ResolveHudCarRacingNumber(FocusId, Car.GetFocusCarIndex());
     LTIn.DriverNameEn = FocusId.DisplayName;
     LTIn.Archetype = FocusId.Archetype;
     LTIn.bCustomDriverDNA = FocusId.bCustomDriverDNA;
     LTIn.bIsAiDriver = (FocusId.Role == TourRace::ECarRole::AI);
     LTIn.VehicleId = View->Vehicle().Model;
-    LTIn.TireCompound = Data.Weather.bValid ? Data.Weather.ActiveCompound : ETourTireCompound::Slick;
+    LTIn.TireCompound = FocusWx.bValid ? FocusWx.ActiveCompound : ETourTireCompound::Slick;
     LTIn.bIsGT3 = View->IsGT3();
     LTIn.Gear = Data.Gear;
     LTIn.SpeedKph = Data.SignedSpeedKph;
@@ -437,7 +439,7 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
     LTIn.bTvCameraActive = Car.IsTvBroadcastCameraActive();
     LTIn.bTvAutoBattle = Car.IsTvAutoBattleEnabled();
     LTIn.bTvManualHold = Car.IsTvManualOverrideHoldActive();
-    LTIn.CameraTag = TEXT("CHASE");
+    LTIn.CameraTag = FormatSpectateChaseCameraTag(Car.GetChaseCameraView());
 
     TArray<TourRace::FCarStanding> BattleRows = Rows;
     int32 BattleFocusCarIdx = Car.GetFocusCarIndex();
@@ -583,11 +585,15 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
             HudText(IdX + 186.f, LY + 57.f, LTV.ArchetypeTag, 11.5f, RaceHud::FocusAmber, -1, "Bold", false, 3, 86.f, 9.f);
         }
 
-        // Tyre compound pill + class strip
-        const C CompFill = LTV.bIsWetCompound ? RGB(0x164e63, 1.f) : RaceHud::Header;
-        const C CompInk = LTV.bIsWetCompound ? RGB(0x7dd3fc, 1.f) : RaceHud::Primary;
+        // Tyre compound pill + class strip (Item 281 RainBlue #5AA9E6 consistency — zero cyan/teal)
+        const C CompFill = LTV.bIsWetCompound ? ScaleAlpha(RaceHud::RainBlue, 0.16f) : RaceHud::Header;
+        const C CompInk = LTV.bIsWetCompound ? RaceHud::RainBlue : RaceHud::Primary;
         HudBox(IdX, LY + 66.f, 56.f, 18.f, CompFill, 1);
-        HudText(IdX + 28.f, LY + 79.f, LTV.CompoundText, 10.5f, CompInk, 0, "Bold", false, 3, 50.f, 9.f);
+        if (LTV.bIsWetCompound)
+        {
+            HudBox(IdX, LY + 66.f, 2.f, 18.f, RaceHud::RainBlue, 2);
+        }
+        HudText(IdX + 28.f + (LTV.bIsWetCompound ? 1.f : 0.f), LY + 79.f, LTV.CompoundText, 10.5f, CompInk, 0, "Bold", false, 3, 50.f, 9.f);
         HudText(IdX + 64.f, LY + 79.f, TEXT("GTWC BROADCAST"), 10.5f, RaceHud::Secondary, -1, "Bold", false, 3, 140.f, 9.f);
 
         // Vertical divider -> Zone B: Center Telemetry Block (LX + 344 .. LX + 604)
@@ -654,59 +660,7 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
             (LTIn.Rank == 1) ? RaceHud::FocusAmber : RaceHud::Primary, -1, "Bold", true, 3, RW, 10.5f);
     }
 
-    // 3. Preserve BottomLeft TV CAM Zone Badge in GTWC Broadcast mode
-    if (Car.IsTvBroadcastCameraActive() || bPreviewTvBadge)
-    {
-        constexpr float K = TourHudLayout::DesignToSlate;
-        const FString PrefixStr = TEXT("TV CAM");
-        const FString ZoneStr = Car.IsTvBroadcastCameraActive()
-            ? Car.GetTvDirector().GetActiveHudZoneLabel()
-            : FString(TEXT("HANGAR STRAIGHT"));
-        const bool bAutoBattle = Car.IsTvBroadcastCameraActive() ? Car.IsTvAutoBattleEnabled() : true;
-        const bool bManualHold = Car.IsTvBroadcastCameraActive() ? Car.IsTvManualOverrideHoldActive() : false;
-        const FString ModeStr = bAutoBattle ? (bManualHold ? FString(TEXT("HOLD")) : FString(TEXT("AUTO"))) : FString();
-        const FString SepStr = TEXT("  \u00B7  ");
-
-        constexpr float TvEmPx = 14.5f;
-        FHudFontMetricsEntry& TvEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, TvEmPx, FName("Bold"));
-        const float PrefixW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(PrefixStr)).X) / K;
-        const float SepW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(SepStr)).X) / K;
-        const float ZoneW = ZoneStr.IsEmpty() ? 0.f : FMath::Min(240.f, float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(ZoneStr)).X) / K);
-        const float ModeW = ModeStr.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(ModeStr)).X) / K);
-
-        float ContentW = PrefixW;
-        if (!ZoneStr.IsEmpty()) ContentW += SepW + ZoneW;
-        if (!ModeStr.IsEmpty()) ContentW += SepW + ModeW;
-        const float PillW = FMath::Clamp(ContentW + 44.f, 148.f, 444.f);
-        const float PillH = 34.f;
-        const float PillX = TourHudLayout::LeftRailDesignX; // 32.f
-        const float PillY = TourHudLayout::StripDesignY + TourHudLayout::StripDesignH - PillH; // 1022.f
-
-        const FPanel TvP = WithHudAnchor(EHudAnchor::BottomLeft);
-        TvP.HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
-        TvP.HudRuleH(PillX, PillY, PillW, RaceHud::Rule, 1);
-        TvP.HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
-        TvP.HudRuleV(PillX, PillY, PillH, RaceHud::Rule, 1);
-        TvP.HudRuleV(PillX + PillW - 1.f, PillY, PillH, RaceHud::Rule, 1);
-        TvP.HudBox(PillX, PillY, 4.f, PillH, (bAutoBattle && !bManualHold) ? RaceHud::Positive : RaceHud::FocusAmber, 2);
-
-        float CursorX = PillX + 18.f;
-        const float TextY = PillY + 23.f;
-        TvP.HudText(CursorX, TextY, PrefixStr, TvEmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, PrefixW + 6.f, 11.f);
-        CursorX += PrefixW;
-        if (!ZoneStr.IsEmpty())
-        {
-            TvP.HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
-            CursorX += SepW;
-            TvP.HudText(CursorX, TextY, ZoneStr, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW + 4.f, 11.5f);
-            CursorX += ZoneW + 4.f;
-        }
-        if (!ModeStr.IsEmpty())
-        {
-            TvP.HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
-            CursorX += SepW;
-            TvP.HudText(CursorX, TextY, ModeStr, TvEmPx, bManualHold ? RaceHud::Caution : RaceHud::Positive, -1, "Bold", false, 3, ModeW + 8.f, 11.f);
-        }
-    }
+    // 3. Preserve BottomLeft TV CAM Zone Badge in GTWC Broadcast mode via shared helper (with ellipsis guard).
+    DrawTvCameraZoneBadge(Car, bPreviewTvBadge);
 }
 }

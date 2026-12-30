@@ -237,11 +237,10 @@ namespace TourUI
         constexpr int32 BaseDepth = 12;
         constexpr float K = TourHudLayout::DesignToSlate;
 
-        // 1. Full-viewport dark scrim covering the entire 9-anchor viewport (zero SBackgroundBlur).
-        const FPanel ScrimP = WithHudAnchor(EHudAnchor::TopLeft);
-        const float FullW = FMath::Max(TourHudLayout::DesignRefW, HudLayout.DesignW);
-        const float FullH = FMath::Max(TourHudLayout::DesignRefH, HudLayout.DesignH);
-        ScrimP.HudBox(0.f, 0.f, FullW, FullH, RGB(0x06080c, 0.62f), BaseDepth);
+        // 1. Full-viewport dark scrim covering the entire 9-anchor viewport edge-to-edge (zero SafeMarginDesignX offset).
+        const FPanel ScrimP = WithHudLayout(HudLayout);
+        const FTourHudRect ScrimR = ComputeModalScrimRectDesign(HudLayout);
+        ScrimP.HudBox(ScrimR.X, ScrimR.Y, ScrimR.W, ScrimR.H, RGB(0x06080c, 0.62f), BaseDepth);
 
         // 2. Centered machined charcoal Pause Card aligned to RaceHud V4 (0-2 px architectural aesthetic).
         const FPanel CardP = WithHudAnchor(EHudAnchor::MiddleCenter);

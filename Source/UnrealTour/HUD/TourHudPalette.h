@@ -5,6 +5,11 @@
 #include "Math/Vector2D.h"
 #include "../Menu/TourMenuModel.h"
 
+// Guard against Windows <wingdi.h> RGB(r,g,b) macro pollution in unity builds.
+#ifdef RGB
+#undef RGB
+#endif
+
 namespace TourUI
 {
 using C = FLinearColor;

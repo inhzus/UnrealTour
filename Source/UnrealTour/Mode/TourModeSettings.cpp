@@ -1,5 +1,6 @@
 #include "../TourMode.h"
 #include "TourModeInternal.h"
+#include "../HUD/TourHudViewContracts.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "../Rendering/TourLookDev.h"
 #include "../Rendering/TourVramBudget.h"
@@ -55,6 +56,10 @@ void ATourDriver::LoadResolvedSettings()
         Settings.bClouds = (CliClouds != 0);
     }
     TourLoc::SetLanguage(Settings.Language);
+    TourUI::SetSpectateBroadcastHudEnabled(Settings.bSpectateBroadcastHud);
+    TourUI::SetStandingsGapMode(Settings.StandingsGapMode == 1
+        ? TourUI::EStandingsGapMode::IntervalToAhead
+        : TourUI::EStandingsGapMode::GapToLeader);
     SettingsMenu.Close();
     if (const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ViewDistanceQuality")))
         DefaultScalabilityLevel = FMath::Clamp(Quality->GetInt(), 0, 4);

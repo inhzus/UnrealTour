@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "TourDisplayInternal.h"
+#include "TourDisplayPhysicsDebug.h"
 #include "TourDisplayRadar.h"
 #include "../Menu/TourInputBindingsData.h"
 #include "Misc/AutomationTest.h"
@@ -296,6 +297,7 @@ bool FTourHud20Wave2Test::RunTest(const FString&)
         struct FViewportCase { const TCHAR* Name; float W, H; float SafePct; };
         const FViewportCase Cases[] = {
             {TEXT("1920x1080_0pct"),  1920.f, 1080.f, 0.00f},
+            {TEXT("3840x2160_0pct"),  3840.f, 2160.f, 0.00f},
             {TEXT("2560x1080_0pct"),  2560.f, 1080.f, 0.00f},
             {TEXT("2560x1080_10pct"), 2560.f, 1080.f, 0.10f},
             {TEXT("2560x1080_20pct"), 2560.f, 1080.f, 0.20f},
@@ -306,18 +308,19 @@ bool FTourHud20Wave2Test::RunTest(const FString&)
         {
             const FHudViewportLayout L = ResolveHudViewportLayout(VC.W, VC.H, VC.SafePct);
 
-            // 4A. Driving HUD + Single-Slot MFD + Option A Radar Dock
+            // 4A. Driving HUD + Single-Slot MFD + Option A Radar Dock + PhysicsDebug Compact
             struct FAnchoredWidget { const TCHAR* Name; EHudAnchor Anchor; FTourHudRect Ref; };
             const FAnchoredWidget DriveWidgets[] = {
-                {TEXT("Order8"),       EHudAnchor::TopLeft,      {32.f, 32.f, 268.f, 349.f, true}},
-                {TEXT("DeltaBar"),     EHudAnchor::TopCenter,    {820.f, 28.f, 280.f, 38.f, true}},
-                {TEXT("AlertSlot"),    EHudAnchor::TopCenter,    {710.f, 70.f, 500.f, 56.f, true}},
-                {TEXT("Timing"),       EHudAnchor::TopRight,     {1528.f, 32.f, 360.f, 136.f, true}},
-                {TEXT("Minimap"),      EHudAnchor::TopRight,     {1528.f, 168.f, 360.f, 200.f, true}},
-                {TEXT("WindFooter"),   EHudAnchor::TopRight,     {MinimapWindHud::FooterDesignX, MinimapWindHud::FooterDesignY, MinimapWindHud::FooterDesignW, MinimapWindHud::FooterDesignH, true}},
-                {TEXT("BottomStrip"),  EHudAnchor::BottomCenter, {500.f, 904.f, 920.f, 152.f, true}},
-                {TEXT("RadarDock"),    EHudAnchor::BottomCenter, {1448.f, 904.f, 112.f, 152.f, true}},
-                {TEXT("MfdSlot"),      EHudAnchor::BottomRight,  {MfdHud::PanelDesignX, MfdHud::PanelDesignY, MfdHud::PanelDesignW, MfdHud::PanelDesignH, true}},
+                {TEXT("Order8"),             EHudAnchor::TopLeft,      {32.f, 32.f, 268.f, 349.f, true}},
+                {TEXT("DeltaBar"),           EHudAnchor::TopCenter,    {820.f, 28.f, 280.f, 38.f, true}},
+                {TEXT("AlertSlot"),          EHudAnchor::TopCenter,    {710.f, 70.f, 500.f, 56.f, true}},
+                {TEXT("Timing"),             EHudAnchor::TopRight,     {1528.f, 32.f, 360.f, 136.f, true}},
+                {TEXT("Minimap"),            EHudAnchor::TopRight,     {1528.f, 168.f, 360.f, 200.f, true}},
+                {TEXT("WindFooter"),         EHudAnchor::TopRight,     {MinimapWindHud::FooterDesignX, MinimapWindHud::FooterDesignY, MinimapWindHud::FooterDesignW, MinimapWindHud::FooterDesignH, true}},
+                {TEXT("PhysicsDebugCompact"),EHudAnchor::TopRight,     {TourPhysicsDebug::CompactDesignX, TourPhysicsDebug::CompactDesignY, TourPhysicsDebug::CompactDesignW, TourPhysicsDebug::CompactDesignH, true}},
+                {TEXT("BottomStrip"),        EHudAnchor::BottomCenter, {500.f, 904.f, 920.f, 152.f, true}},
+                {TEXT("RadarDock"),          EHudAnchor::BottomCenter, {1448.f, 904.f, 112.f, 152.f, true}},
+                {TEXT("MfdSlot"),            EHudAnchor::BottomRight,  {MfdHud::PanelDesignX, MfdHud::PanelDesignY, MfdHud::PanelDesignW, MfdHud::PanelDesignH, true}},
             };
             TArray<FTourHudRect> DrivePlaced;
             for (const FAnchoredWidget& W : DriveWidgets)

@@ -3119,8 +3119,9 @@ bool FTourDisplayV3RainWeatherHudTest::RunTest(const FString&)
             PhysCompact.bVisible
             && FMath::IsNearlyEqual(TourPhysicsDebug::CompactDesignY, 412.f, 1.e-3f)
             && FMath::IsNearlyEqual(PhysCompact.Y / DesignToSlate - (WeatherHud::StripDesignY + WeatherHud::StripDesignH), 16.f, 1.e-3f));
-        TestTrue(TEXT("TourPhysicsDebug Compact bottom == 884 (exact 20 px clear above Option A Radar MicroDock & Strip Y=904)"),
-            FMath::IsNearlyEqual((PhysCompact.Y + PhysCompact.H) / DesignToSlate, 884.f, 1.e-3f)
+        TestTrue(TEXT("TourPhysicsDebug Compact bottom == 836 (exact 16 px clear above MFD Y=852 and 68 px clear above Strip Y=904)"),
+            FMath::IsNearlyEqual((PhysCompact.Y + PhysCompact.H) / DesignToSlate, 836.f, 1.e-3f)
+            && ((PhysCompact.Y + PhysCompact.H) / DesignToSlate) <= MfdHud::PanelDesignY - 16.f + 1.e-3f
             && ((PhysCompact.Y + PhysCompact.H) / DesignToSlate) <= StripDesignY - 20.f + 1.e-3f);
     }
 
@@ -3732,11 +3733,12 @@ bool FTourDisplayV3WindAndDamageHudTest::RunTest(const FString&)
         TestEqual(TEXT("Cardinal (-1,-1) -> NW"),     FString(WindVectorToCardinal16(FVector2D(-1.0, -1.0))),  FString(TEXT("NW")));
         TestEqual(TEXT("Cardinal (0,0) -> empty"),    FString(WindVectorToCardinal16(FVector2D::ZeroVector)),  FString(TEXT("")));
 
-        // Calm (< 0.25 m/s): stable CALM, no jittering arrow, CLEAR/DRY ambient weather, 0 CJK.
+        // Calm (< 0.25 m/s): stable CALM, no jittering arrow, CLEAR + TRK 35C ambient weather (HUD 2.1 B2.2), 0 CJK.
         FTourWeatherRuntimeTelemetry CalmWx;
         CalmWx.bValid = true;
         CalmWx.CurrentState = ETourResolvedWeatherState::Clear;
         CalmWx.TrackWetness = 0.0f;
+        CalmWx.TrackTempC = 35.0f;
         CalmWx.WindWorldMps = FVector2f(0.10f, -0.05f);
         CalmWx.WindSpeedMps = 0.24f;
         CalmWx.WindGustAlpha = 0.0f;
@@ -3747,7 +3749,11 @@ bool FTourDisplayV3WindAndDamageHudTest::RunTest(const FString&)
         TestEqual(TEXT("Calm wind readout is CALM"), CalmSpa.WindReadoutText, FString(TEXT("CALM")));
         TestTrue(TEXT("Calm cardinal text is empty"), CalmSpa.CardinalText.IsEmpty());
         TestEqual(TEXT("Calm clear weather label is CLEAR"), CalmSpa.WeatherText, FString(TEXT("CLEAR")));
-        TestEqual(TEXT("Calm clear surface label is DRY"), CalmSpa.SurfaceText, FString(TEXT("DRY")));
+        TestEqual(TEXT("Calm clear surface label restores TRK 35C"), CalmSpa.SurfaceText, FString(TEXT("TRK 35\u00B0C")));
+        FTourWeatherRuntimeTelemetry InvalidDryWx = CalmWx;
+        InvalidDryWx.bValid = false;
+        TestEqual(TEXT("Unvalidated dry surface falls back to DRY"),
+            EvaluateMinimapWindView(ETourCircuitId::SpaFrancorchamps, InvalidDryWx).SurfaceText, FString(TEXT("DRY")));
         TestEqual(TEXT("Calm north label is N"), CalmSpa.NorthLabel, FString(TEXT("N")));
         TestFalse(TEXT("Calm wind/weather has 0 CJK under zh-CN"),
             ContainsCjk(CalmSpa.TitleText) || ContainsCjk(CalmSpa.WindReadoutText) || ContainsCjk(CalmSpa.NorthLabel)

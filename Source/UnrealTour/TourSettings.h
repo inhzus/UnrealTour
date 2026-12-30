@@ -250,6 +250,8 @@ namespace TourSettings
         bool bHud = true;
         bool bShowProximityRadar = true;
         double HudSafeZoneMarginPct = 0.0; // Ultrawide horizontal HUD anchor inset [0.0..0.20], default 0% (0 regression)
+        bool bSpectateBroadcastHud = true; // HUD 2.1: Persist GTWC Spectate Broadcast Lower-Third toggle in [Display]
+        uint8 StandingsGapMode = 0;        // HUD 2.1: Persist Standings GAP (0) / INT (1) mode in [Display]
         EPerfOverlayMode PerfOverlay = EPerfOverlayMode::Compact;
         ETourWindowMode WindowMode = ETourWindowMode::Default;
         FString Resolution = TEXT("default");

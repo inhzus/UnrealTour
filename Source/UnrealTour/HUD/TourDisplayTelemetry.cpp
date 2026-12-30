@@ -1340,9 +1340,19 @@ FMinimapWindView EvaluateMinimapWindView(
                 break;
             case ETourTrackWetnessTier::Dry:
             default:
-                Out.SurfaceText = TEXT("DRY");
+            {
+                if (Weather.bValid && FMath::IsFinite(Weather.TrackTempC))
+                {
+                    const int32 TrackTempInt = FMath::RoundToInt(Weather.TrackTempC);
+                    Out.SurfaceText = FString::Printf(TEXT("TRK %d\u00B0C"), TrackTempInt);
+                }
+                else
+                {
+                    Out.SurfaceText = TEXT("DRY");
+                }
                 Out.SurfaceColor = RaceHud::Secondary;
                 break;
+            }
         }
     }
 
@@ -1944,12 +1954,7 @@ namespace
 
     int32 ResolveCarRacingNumber(const TourRace::FDriverIdentity& Id, int32 CarIndex)
     {
-        if (Id.Role == TourRace::ECarRole::AI)
-        {
-            const int32 Ordinal = FMath::Max(0, Id.GridSlot > 0 ? (Id.GridSlot - 1) : CarIndex);
-            return TourRace::AiSlotRacingNumber(Ordinal);
-        }
-        return FMath::Max(1, Id.GridSlot > 0 ? Id.GridSlot : (CarIndex + 1));
+        return ResolveHudCarRacingNumber(Id, CarIndex);
     }
 
     FString FormatMfdClockShort(double Seconds)
@@ -2474,6 +2479,104 @@ bool ToggleSpectateBroadcastHud()
     return GSpectateBroadcastHudEnabled;
 }
 
+FString StripLeadingRacingNumber(const FString& RawName)
+{
+    const FString Trimmed = RawName.TrimStartAndEnd();
+    if (Trimmed.Len() < 2 || Trimmed[0] != TEXT('#'))
+    {
+        return Trimmed;
+    }
+    int32 Idx = 1;
+    while (Idx < Trimmed.Len() && Trimmed[Idx] >= TEXT('0') && Trimmed[Idx] <= TEXT('9'))
+    {
+        ++Idx;
+    }
+    if (Idx == 1)
+    {
+        return Trimmed;
+    }
+    while (Idx < Trimmed.Len() && (Trimmed[Idx] == TEXT(' ') || Trimmed[Idx] == TEXT('\t')
+        || Trimmed[Idx] == TEXT('-') || Trimmed[Idx] == TEXT(':') || Trimmed[Idx] == TEXT('\u00B7')))
+    {
+        ++Idx;
+    }
+    const FString Remainder = Trimmed.Mid(Idx).TrimStartAndEnd();
+    return Remainder.IsEmpty() ? Trimmed : Remainder;
+}
+
+int32 ResolveHudCarRacingNumber(const TourRace::FDriverIdentity& Id, int32 CarIndex)
+{
+    const FString Trimmed = Id.DisplayName.TrimStartAndEnd();
+    if (Trimmed.Len() >= 2 && Trimmed[0] == TEXT('#'))
+    {
+        int32 Idx = 1;
+        int32 Parsed = 0;
+        while (Idx < Trimmed.Len() && Trimmed[Idx] >= TEXT('0') && Trimmed[Idx] <= TEXT('9'))
+        {
+            Parsed = Parsed * 10 + int32(Trimmed[Idx] - TEXT('0'));
+            ++Idx;
+        }
+        if (Idx > 1 && Parsed > 0)
+        {
+            return Parsed;
+        }
+    }
+    if (Id.Role == TourRace::ECarRole::AI)
+    {
+        // GridSlot is 0-based (0..7) in TourRace::BuildGrid; never subtract 1.
+        const int32 Ordinal = FMath::Max(0, Id.GridSlot >= 0 ? Id.GridSlot : CarIndex);
+        return TourRace::AiSlotRacingNumber(Ordinal);
+    }
+    return FMath::Max(1, Id.GridSlot >= 0 ? (Id.GridSlot + 1) : (CarIndex + 1));
+}
+
+const TCHAR* FormatSpectateChaseCameraTag(FTourChaseCamera::EView View)
+{
+    switch (View)
+    {
+        case FTourChaseCamera::EView::Far:  return TEXT("FAR");
+        case FTourChaseCamera::EView::Hood: return TEXT("HOOD");
+        case FTourChaseCamera::EView::Close:
+        default:                            return TEXT("CLOSE");
+    }
+}
+
+FString FormatTimingSectorDeltaLabel(int32 Sector1Based)
+{
+    const int32 Clamped = FMath::Clamp(Sector1Based, 1, TourCircuitSignals::SectorCount);
+    return FString::Printf(TEXT("S%d DELTA"), Clamped);
+}
+
+FMinimapSectorVisuals EvaluateMinimapSectorVisuals(
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals)
+{
+    using TourCircuitSignals::EFiaFlagState;
+    FMinimapSectorVisuals Out;
+    const bool bLiveValid = (LiveSignals != nullptr)
+        && LiveSignals->bValid
+        && !LiveSignals->bInMenuShowcase
+        && !LiveSignals->bStartHoldActive;
+    if (!bLiveValid)
+    {
+        return Out;
+    }
+    const float RawBlink01 = FMath::IsFinite(LiveSignals->BlinkPhase01)
+        ? FMath::Clamp(LiveSignals->BlinkPhase01, 0.f, 1.f)
+        : TourCircuitSignals::FConfig::BlinkHighValue;
+    Out.YellowPulseAlpha = FMath::Clamp(
+        RawBlink01, LiveSignalHud::YellowPulseMinAlpha, LiveSignalHud::YellowPulseMaxAlpha);
+    for (int32 I = 0; I < TourCircuitSignals::SectorCount; ++I)
+    {
+        const EFiaFlagState Flag = LiveSignals->SectorFlags[I];
+        if (Flag == EFiaFlagState::Yellow || Flag == EFiaFlagState::DoubleYellow)
+        {
+            Out.bSectorYellow[I] = true;
+            Out.bSectorDoubleYellow[I] = (Flag == EFiaFlagState::DoubleYellow);
+        }
+    }
+    return Out;
+}
+
 FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
     const FBroadcastLowerThirdInput& In,
     bool bHudVisible,
@@ -2518,8 +2621,10 @@ FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
     }
 
     Out.NumberText = FString::Printf(TEXT("#%d"), FMath::Max(1, In.RacingNumber));
-    // Always strictly English on in-race broadcast graphics (never pass DisplayNameZh).
-    Out.DriverNameText = TourHudLayout::FormatSpectateFocusDriverName(In.DriverNameEn, In.Archetype).ToUpper();
+    // Always strictly English on in-race broadcast graphics (never pass DisplayNameZh)
+    // and strip any embedded "#NN " prefix so the number pill and driver name never duplicate.
+    Out.DriverNameText = StripLeadingRacingNumber(
+        TourHudLayout::FormatSpectateFocusDriverName(In.DriverNameEn, In.Archetype)).ToUpper();
     if (In.bIsAiDriver)
     {
         Out.ArchetypeTag = TourHudLayout::FormatSpectateFocusArchetypeTag(In.Archetype, In.bCustomDriverDNA);

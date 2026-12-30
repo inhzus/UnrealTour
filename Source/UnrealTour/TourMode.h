@@ -346,6 +346,7 @@ public:
     void SetTvAutoBattleEnabled(bool bEnabled);
     void ToggleTvAutoBattle();
     void CycleSpectateCameraView();
+    FTourChaseCamera::EView GetChaseCameraView() const { return Chase.View; }
     void ForceNextTvCameraRig();
     void RegisterReplayTvDirectorHook(TourReplay::ITourReplayTvDirectorHook* Hook) { ReplayTvDirectorHook = Hook; }
     int32 GetLastAudioFocusCarIndex() const { return LastAudioFocusCarIndex; }

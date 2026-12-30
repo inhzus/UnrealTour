@@ -210,7 +210,7 @@ namespace TourBindings
                 EBindingGroup::Spectate, EBindingContext::SpectateOnly,
                 TEXT("Broadcast HUD Mode"), TEXT("\u8F6C\u64AD / \u9A7E\u9A76\u89C6\u56FE\u5207\u6362"),
                 TEXT("Toggle GTWC Lower-Third vs full telemetry strip"), TEXT("\u5728 GTWC \u8F6C\u64AD\u4E0B\u4E09\u5206\u4E4B\u4E00\u6761\u4E0E\u5B8C\u6574\u9A7E\u9A76\u9065\u6D4B\u95F4\u5207\u6362"),
-                nullptr, {TEXT("K"), nullptr}, FVector2f(0.5f, 0.5f)
+                TEXT("Y"), {TEXT("K"), nullptr}, PadAnchors::AnchorY
             },
             {
                 EBindingGroup::Spectate, EBindingContext::All,
@@ -259,8 +259,8 @@ namespace TourBindings
             {
                 EBindingGroup::SystemDebug, EBindingContext::All,
                 TEXT("Standings GAP / INT"), TEXT("\u6392\u540D\u699C GAP / INT \u5207\u6362"),
-                TEXT("Toggle gap-to-leader vs interval-to-car-ahead"), TEXT("\u5207\u6362\u8DDD\u5934\u8F66\u65F6\u5DEE\uFF08GAP\uFF09\u4E0E\u8DDD\u524D\u8F66\u95F4\u9694\uFF08INT\uFF09"),
-                nullptr, {TEXT("G"), nullptr}, FVector2f(0.5f, 0.5f)
+                TEXT("Toggle gap-to-leader vs interval-to-car-ahead (L3 in Spectate)"), TEXT("\u5207\u6362\u8DDD\u5934\u8F66\u65F6\u5DEE\uFF08GAP\uFF09\u4E0E\u8DDD\u524D\u8F66\u95F4\u9694\uFF08INT\uFF09\uFF08\u89C2\u6218 L3\uFF09"),
+                TEXT("L3"), {TEXT("G"), nullptr}, PadAnchors::AnchorLS
             },
             {
                 EBindingGroup::SystemDebug, EBindingContext::All,
@@ -319,8 +319,8 @@ namespace TourBindings
                 TEXT("Switch Driving Camera"), TEXT("\u5207\u6362\u9A7E\u9A76\u89C6\u89D2"),
                 TEXT("Close \u00B7 Far \u00B7 Hood"), TEXT("\u8FD1\u666F\u8FFD\u5C3E \u00B7 \u8FDC\u666F\u8FFD\u5C3E \u00B7 \u673A\u76D6"),
                 ECalloutAccent::Brass,
-                TEXT("Switch Driving Camera"), TEXT("\u5207\u6362\u9A7E\u9A76\u89C6\u89D2"),
-                TEXT("Close \u00B7 Far \u00B7 Hood"), TEXT("\u8FD1\u666F\u8FFD\u5C3E \u00B7 \u8FDC\u666F\u8FFD\u5C3E \u00B7 \u673A\u76D6"),
+                TEXT("Switch Spectate Camera"), TEXT("\u5207\u6362\u89C2\u6218\u673A\u4F4D"),
+                TEXT("TV Broadcast \u00B7 Close \u00B7 Far \u00B7 Hood"), TEXT("TV \u8F6C\u64AD \u00B7 \u8FD1\u666F \u00B7 \u8FDC\u666F \u00B7 \u673A\u76D6"),
                 ECalloutAccent::Brass, false
             },
             {
@@ -357,9 +357,9 @@ namespace TourBindings
                 TEXT("Steer  \u00B7  Press L3 MFD Page"), TEXT("\u5DE6\u53F3\u8F6C\u5411  \u00B7  \u6309 L3 \u5207 MFD \u9875"),
                 TEXT("Tuned in Controls \u00B7 L3 cycles MFD"), TEXT("\u53D7\u64CD\u63A7\u9875\u66F2\u7EBF\u8C03\u8282 \u00B7 L3 \u5FAA\u73AF\u5207\u6362 MFD \u9875\u9762"),
                 ECalloutAccent::Crimson,
-                TEXT("Unbound in Spectate"), TEXT("\u89C2\u6218\u672A\u7ED1\u5B9A"),
-                TEXT("Steer in Drive \u00B7 Menu navigation"), TEXT("\u9A7E\u9A76\u6A21\u5F0F\u4E3A\u8F6C\u5411 \u00B7 \u83DC\u5355\u5185\u65B9\u5411\u5BFC\u822A"),
-                ECalloutAccent::Muted, true
+                TEXT("Press L3 Standings GAP / INT"), TEXT("\u6309 L3 \u5207\u6362 GAP / INT"),
+                TEXT("Leader gap vs interval \u00B7 Menu nav"), TEXT("\u5207\u6362\u8DDD\u5934\u8F66/\u524D\u8F66\u65F6\u5DEE \u00B7 \u83DC\u5355\u5BFC\u822A"),
+                ECalloutAccent::Brass, false
             },
             {
                 ECalloutZone::LeftCol, 3, TEXT("D-PAD"), nullptr, false, false, true, PadAnchors::AnchorDPad,
@@ -395,9 +395,9 @@ namespace TourBindings
                 TEXT("Recover to Track"), TEXT("\u590D\u4F4D\u653E\u56DE\u8D5B\u9053"),
                 TEXT("Off-track / flipped / stuck only"), TEXT("\u4EC5\u51FA\u754C / \u7FFB\u8F66 / \u5361\u4F4F\u65F6\u751F\u6548"),
                 ECalloutAccent::Brass,
-                TEXT("Unbound in Spectate"), TEXT("\u89C2\u6218\u672A\u7ED1\u5B9A"),
-                TEXT("Track recover \u00B7 Save in Settings"), TEXT("\u9A7E\u9A76\u590D\u4F4D\u952E \u00B7 \u8BBE\u7F6E\u5185\u5E94\u7528\u5E76\u4FDD\u5B58"),
-                ECalloutAccent::Muted, true
+                TEXT("Broadcast HUD Mode"), TEXT("\u8F6C\u64AD / \u9A7E\u9A76\u89C6\u56FE\u5207\u6362"),
+                TEXT("GTWC Lower-Third vs telemetry strip"), TEXT("GTWC \u8F6C\u64AD\u6761\u4E0E\u5B8C\u6574\u9065\u6D4B\u95F4\u5207\u6362"),
+                ECalloutAccent::Crimson, false
             },
             {
                 ECalloutZone::RightCol, 3, TEXT("B"), nullptr, true, false, false, PadAnchors::AnchorB,
@@ -414,7 +414,7 @@ namespace TourBindings
                 TEXT("0.8s after line \u00B7 X menu-only"), TEXT("\u51B2\u7EBF 0.8s \u540E\u53EF\u7528 \u00B7 X \u4EC5\u83DC\u5355\u529F\u80FD"),
                 ECalloutAccent::Brass,
                 TEXT("Open Race Results"), TEXT("\u6253\u5F00\u8D5B\u540E\u7ED3\u7B97\u699C\u5355"),
-                TEXT("Leader finish wait \u00B7 X menu-only"), TEXT("\u5934\u8F66\u5B8C\u8D5B\u7B49\u5F85\u65F6 \u00B7 X \u4EC5\u83DC\u5355\u529F\u80FD"),
+                TEXT("Leader finish wait \u00B7 X TV Auto-Battle"), TEXT("\u5934\u8F66\u5B8C\u8D5B\u7B49\u5F85 \u00B7 X TV \u81EA\u52A8\u5BF9\u51B3"),
                 ECalloutAccent::Crimson, false
             },
 

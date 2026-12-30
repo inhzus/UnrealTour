@@ -122,13 +122,12 @@ namespace
         const double HeaderTotalTimeS = RefRow ? RefRow->AdjustedTotalTimeS : 0.0;
         const bool bShowCleanBadge = (RefRow != nullptr) && RefRow->bCleanRace && (RefRow->TotalPenaltyS <= 0.05);
 
-        // 1. Full-viewport obsidian scrim covering the entire 9-anchor viewport (ZERO SBackgroundBlur).
+        // 1. Full-viewport obsidian scrim covering the entire 9-anchor viewport edge-to-edge (zero SafeMarginDesignX offset).
         if (ScrimAlpha > 0.002f)
         {
-            const FPanel ScrimP = P.WithHudAnchor(EHudAnchor::TopLeft);
-            const float FullW = FMath::Max(TourHudLayout::DesignRefW, P.HudLayout.DesignW);
-            const float FullH = FMath::Max(TourHudLayout::DesignRefH, P.HudLayout.DesignH);
-            ScrimP.HudBox(0.f, 0.f, FullW, FullH,
+            const FPanel ScrimP = P.WithHudLayout(P.HudLayout);
+            const FTourHudRect ScrimR = ComputeModalScrimRectDesign(P.HudLayout);
+            ScrimP.HudBox(ScrimR.X, ScrimR.Y, ScrimR.W, ScrimR.H,
                 RGB(0x06080d, FMath::Clamp(ScrimAlpha, 0.f, 1.f)), BaseDepth);
         }
         if (CardAlpha <= 0.002f)

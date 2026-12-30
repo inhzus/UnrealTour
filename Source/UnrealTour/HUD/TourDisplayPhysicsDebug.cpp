@@ -1196,9 +1196,9 @@ void DrawCompactPhysicsDebug(const FPanel& P, const TourPhysicsDebug::FSnapshot&
 {
     using namespace PhysicsDebugPalette;
     constexpr float PX = TourPhysicsDebug::CompactDesignX; // 1480
-    constexpr float PY = TourPhysicsDebug::CompactDesignY; // 384
+    constexpr float PY = TourPhysicsDebug::CompactDesignY; // 412
     constexpr float PW = TourPhysicsDebug::CompactDesignW; // 408
-    constexpr float PH = TourPhysicsDebug::CompactDesignH; // 500
+    constexpr float PH = TourPhysicsDebug::CompactDesignH; // 424 (16 px clear above MFD Y=852)
 
     FPanel::FScopedClip Clip(P, PX, PY, PW, PH);
     DrawPanelFrame(P, PX, PY, PW, PH, PanelBg, OuterBorder, 0);

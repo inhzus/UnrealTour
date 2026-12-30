@@ -219,7 +219,9 @@ namespace TourMinimapCacheInternal
         FVector2D MidPt = FVector2D::ZeroVector;
         double ScaleFit = 1.0;
         TArray<FVector2D> SlateLoop;
+        TArray<FVector2D> SectorLoops[TourCircuitSignals::SectorCount];
         TArray<FVector2D> OverpassBridgeSegment;
+        TArray<FVector2D> StartTick;
     };
 
     const FCachedInRaceMinimap& GetCachedInRaceMinimap(TourTrackRegistry::ETourCircuitId TrackId)
@@ -257,22 +259,52 @@ namespace TourMinimapCacheInternal
                 static_cast<double>(TourUI::MinimapWindHud::TrackCenterDesignX),
                 static_cast<double>(TourUI::MinimapWindHud::TrackCenterDesignY)};
 
-            // Split closed loop in two halves so RDP never sees coincident start/end endpoints.
+            const auto& Desc = TourTrackRegistry::ById(TrackId);
+            const double Sector1Frac = (Desc.SectorFractions[0] > 0.05 && Desc.SectorFractions[0] < 0.90)
+                ? Desc.SectorFractions[0]
+                : (double(FTourTelemetry::SplitOne) / double(FTourTelemetry::Bins));
+            const double Sector2Frac = (Desc.SectorFractions[1] > Sector1Frac + 0.05 && Desc.SectorFractions[1] < 0.98)
+                ? Desc.SectorFractions[1]
+                : (double(FTourTelemetry::SplitTwo) / double(FTourTelemetry::Bins));
+            const int32 Split1 = FMath::Clamp(int32(FMath::RoundToInt(Sector1Frac * Count)), 2, Count - 3);
+            const int32 Split2 = FMath::Clamp(int32(FMath::RoundToInt(Sector2Frac * Count)), Split1 + 2, Count - 1);
+
+            // Split closed loop along true FIA sector boundaries so RDP never sees coincident start/end
+            // endpoints AND sector yellow-flag highlights share bit-exact vertices with SlateLoop.
             // Guarantee < 0.12 px chord error at native 4K (2.0x over 1920x1080 design coords).
             const double NormTol = 0.12 / FMath::Max(100.0, Entry.ScaleFit * 2.0);
-            const int32 Half = Count / 2;
-            TArray<FVector2D> HalfA, HalfB;
-            DecimateRange(Pts, 0, Half, NormTol, HalfA);
-            DecimateRange(Pts, Half, Count, NormTol, HalfB);
+            TArray<FVector2D> NormS1, NormS2, NormS3;
+            DecimateRange(Pts, 0, Split1, NormTol, NormS1);
+            DecimateRange(Pts, Split1, Split2, NormTol, NormS2);
+            DecimateRange(Pts, Split2, Count, NormTol, NormS3);
 
             auto ToSlate = [&](const FVector2D& Q) -> FVector2D
             {
                 const FVector2D D = CenterDesign + (Q - Entry.MidPt) * Entry.ScaleFit;
                 return FVector2D(float(D.X) * K, float(D.Y) * K);
             };
-            Entry.SlateLoop.Reserve(HalfA.Num() + HalfB.Num());
-            for (const FVector2D& Q : HalfA) Entry.SlateLoop.Add(ToSlate(Q));
-            for (int32 I = 1; I < HalfB.Num(); ++I) Entry.SlateLoop.Add(ToSlate(HalfB[I]));
+            auto ConvertSector = [&](const TArray<FVector2D>& In, TArray<FVector2D>& Out)
+            {
+                Out.Reserve(In.Num());
+                for (const FVector2D& Q : In) Out.Add(ToSlate(Q));
+            };
+            ConvertSector(NormS1, Entry.SectorLoops[0]);
+            ConvertSector(NormS2, Entry.SectorLoops[1]);
+            ConvertSector(NormS3, Entry.SectorLoops[2]);
+
+            Entry.SlateLoop.Reserve(Entry.SectorLoops[0].Num() + Entry.SectorLoops[1].Num() + Entry.SectorLoops[2].Num());
+            Entry.SlateLoop.Append(Entry.SectorLoops[0]);
+            for (int32 I = 1; I < Entry.SectorLoops[1].Num(); ++I) Entry.SlateLoop.Add(Entry.SectorLoops[1][I]);
+            for (int32 I = 1; I < Entry.SectorLoops[2].Num(); ++I) Entry.SlateLoop.Add(Entry.SectorLoops[2][I]);
+
+            // Cached perpendicular Start/Finish gate tick at station index 0.
+            const FVector2D StartMid = ToSlate(Pts[0]);
+            const FVector2D PrevPt = ToSlate(Pts[(Count - 2) % Count]);
+            const FVector2D NextPt = ToSlate(Pts[2 % Count]);
+            const FVector2D Dir = (NextPt - PrevPt).GetSafeNormal();
+            const FVector2D Perp = Dir.IsNearlyZero() ? FVector2D(0.0, 1.0) : FVector2D(-Dir.Y, Dir.X);
+            const double TickHalfLen = 6.5 * double(K);
+            Entry.StartTick = { StartMid - Perp * TickHalfLen, StartMid + Perp * TickHalfLen };
 
             int32 BrgFirst = 0, BrgLast = 0;
             if (TourMenu::DiagramOverpassRange(TrackId, BrgFirst, BrgLast))
@@ -309,23 +341,23 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
     const float Casing=Stroke+3.2f;
     const C CasingColor=RGB(0x070a10,.92f);
 
-    // Pass 1: High-contrast dark backing casing.
-    Path(TArray<V>(Cached.ClosedLoop),CasingColor,Casing,0);
+    // Pass 1: High-contrast dark backing casing (zero-copy cached polyline).
+    Path(Cached.ClosedLoop,CasingColor,Casing,0);
 
     const bool bHasBridge = !Cached.OverpassBridgeSegment.IsEmpty();
     const int32 BridgeDepthBias = bHasBridge ? 2 : 0;
 
     // Pass 2: Scheme A2 3-sector color coding (S1 #E05A3A, S2 #ECEAE4, S3 #5AA9E6).
-    Path(TArray<V>(Cached.Sector1),MenuA2::Sector1,Stroke,1);
-    Path(TArray<V>(Cached.Sector2),MenuA2::Sector2,Stroke,1);
-    Path(TArray<V>(Cached.Sector3),MenuA2::Sector3,Stroke,1);
+    Path(Cached.Sector1,MenuA2::Sector1,Stroke,1);
+    Path(Cached.Sector2,MenuA2::Sector2,Stroke,1);
+    Path(Cached.Sector3,MenuA2::Sector3,Stroke,1);
 
     if (bHasBridge)
     {
         const C OverpassCol = (Cached.OverpassSectorIndex == 0) ? MenuA2::Sector1
             : ((Cached.OverpassSectorIndex == 1) ? MenuA2::Sector2 : MenuA2::Sector3);
-        Path(TArray<V>(Cached.OverpassBridgeSegment),CasingColor,Casing+2.0f,2);
-        Path(TArray<V>(Cached.OverpassBridgeSegment),OverpassCol,Stroke,3);
+        Path(Cached.OverpassBridgeSegment,CasingColor,Casing+2.0f,2);
+        Path(Cached.OverpassBridgeSegment,OverpassCol,Stroke,3);
     }
 
     if (bCircuitCard)
@@ -342,7 +374,7 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
 
         if (Cached.StartChevron.Num()==3)
         {
-            Path(TArray<V>(Cached.StartChevron),MenuA2::Brass,1.8f,2+BridgeDepthBias);
+            Path(Cached.StartChevron,MenuA2::Brass,1.8f,2+BridgeDepthBias);
         }
     }
 
@@ -641,15 +673,54 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
         }
     }
 
-    // Aspect-correct 4 px #DEDDD7 circuit ribbon on opaque #151517 charcoal backing.
-    Path(TArray<V>(Cached.SlateLoop), RaceHud::MapRibbon, 4.f * K, 1);
+    // Aspect-correct 4 px #DEDDD7 circuit ribbon on opaque #151517 charcoal backing (zero-copy).
+    Path(Cached.SlateLoop, RaceHud::MapRibbon, 4.f * K, 1);
+
+    // HUD 2.1 (B2.3): Highlight active FIA Yellow / Double-Yellow sector(s) on the in-race minimap.
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* ActiveSignalsPtr = &Car.GetLiveCircuitSignals();
+#if WITH_DEV_AUTOMATION_TESTS
+    TourCircuitSignals::FLiveCircuitSignalSnapshot PreviewSignals;
+    {
+        FString PreviewMode;
+        if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false)
+            && (PreviewMode.Equals(TEXT("yellow_flag"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("fia_yellow"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("double_yellow"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("fia_double_yellow"), ESearchCase::IgnoreCase)))
+        {
+            PreviewSignals.bValid = true;
+            PreviewSignals.SectorFlags[1] = (PreviewMode.Contains(TEXT("double")))
+                ? TourCircuitSignals::EFiaFlagState::DoubleYellow
+                : TourCircuitSignals::EFiaFlagState::Yellow;
+            PreviewSignals.BlinkPhase01 = 1.0f;
+            ActiveSignalsPtr = &PreviewSignals;
+        }
+    }
+#endif
+    const FMinimapSectorVisuals MinimapSectors = EvaluateMinimapSectorVisuals(ActiveSignalsPtr);
+    for (int32 S = 0; S < TourCircuitSignals::SectorCount; ++S)
+    {
+        if (MinimapSectors.bSectorYellow[S] && Cached.SectorLoops[S].Num() >= 2)
+        {
+            Path(Cached.SectorLoops[S],
+                ScaleAlpha(RaceHud::FiaYellow, MinimapSectors.YellowPulseAlpha),
+                5.f * K, 2);
+        }
+    }
 
     const bool bHasBridge = !Cached.OverpassBridgeSegment.IsEmpty();
     if (bHasBridge)
     {
         // Suzuka Figure-8 overpass depth: charcoal bridge separation casing + crisp #DEDDD7 overpass ribbon.
-        Path(TArray<V>(Cached.OverpassBridgeSegment), RaceHud::Surface, 10.f * K, 2);
-        Path(TArray<V>(Cached.OverpassBridgeSegment), RaceHud::MapRibbon, 4.f * K, 3);
+        Path(Cached.OverpassBridgeSegment, RaceHud::Surface, 10.f * K, 3);
+        Path(Cached.OverpassBridgeSegment, RaceHud::MapRibbon, 4.f * K, 4);
+    }
+
+    // HUD 2.1 (B2.3): Crisp perpendicular Start/Finish gate tick at station 0.
+    if (Cached.StartTick.Num() == 2)
+    {
+        Path(Cached.StartTick, RaceHud::Surface, 4.2f * K, 4);
+        Path(Cached.StartTick, RaceHud::Primary, 2.0f * K, 5);
     }
 
     auto SampleCarSlatePos = [&](const ATourDriver* Driver) -> V
@@ -660,13 +731,42 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
         return ToSlate(Pts[Idx]);
     };
 
-    // Rivals: white (#FAF9F5) with charcoal (#151517) outline; Focus: amber (#FFBD43) with charcoal outline drawn LAST.
+    // Identify P1 leader car for subtle amber ring when Focus is not P1.
+    const ATourDriver* LeaderCar = nullptr;
+    if (Car.IsMultiCarSession())
+    {
+        const auto& StandingsRows = Car.GetStandings();
+        if (StandingsRows.Num() > 0 && StandingsRows[0].Rank == 1)
+        {
+            LeaderCar = Car.GetRaceCar(StandingsRows[0].CarIndex);
+        }
+    }
+
+    // Rivals: white (#FAF9F5) with charcoal (#151517) outline; P1 Leader (when != Focus): subtle amber ring;
+    // Focus: solid amber (#FFBD43) with charcoal outline drawn LAST.
     constexpr float RivalOutR = 7.5f;
     constexpr float RivalInR  = 5.5f;
+    constexpr float LeaderRingR = 6.2f;
+    constexpr float LeaderCoreR = 4.2f;
     constexpr float FocusOutR = 11.0f;
     constexpr float FocusInR  = 9.0f;
 
-    int32 NextDepth = 4;
+    auto DrawRivalMarker = [&](const ATourDriver* Other, int32 BaseDepth)
+    {
+        const V Pos = SampleCarSlatePos(Other);
+        CircleFill(Pos.X, Pos.Y, RivalOutR * K, RaceHud::Surface, BaseDepth);
+        if (Other == LeaderCar)
+        {
+            CircleFill(Pos.X, Pos.Y, LeaderRingR * K, RaceHud::FocusAmber, BaseDepth + 1);
+            CircleFill(Pos.X, Pos.Y, LeaderCoreR * K, RaceHud::Primary, BaseDepth + 2);
+        }
+        else
+        {
+            CircleFill(Pos.X, Pos.Y, RivalInR * K, RaceHud::Primary, BaseDepth + 1);
+        }
+    };
+
+    int32 NextDepth = 6;
     if (bHasBridge)
     {
         struct FMinimapRivalDot
@@ -690,10 +790,8 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
         });
         for (const FMinimapRivalDot& Rival : Rivals)
         {
-            const V Pos = SampleCarSlatePos(Rival.Driver);
-            CircleFill(Pos.X, Pos.Y, RivalOutR * K, RaceHud::Surface, NextDepth);
-            CircleFill(Pos.X, Pos.Y, RivalInR * K, RaceHud::Primary, NextDepth + 1);
-            NextDepth += 2;
+            DrawRivalMarker(Rival.Driver, NextDepth);
+            NextDepth += 3;
         }
     }
     else if (Car.IsMultiCarSession())
@@ -705,9 +803,7 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
             {
                 const ATourDriver* Other = Car.GetRaceCar(Rows[I].CarIndex);
                 if (!Other || Other == View) continue;
-                const V Pos = SampleCarSlatePos(Other);
-                CircleFill(Pos.X, Pos.Y, RivalOutR * K, RaceHud::Surface, NextDepth);
-                CircleFill(Pos.X, Pos.Y, RivalInR * K, RaceHud::Primary, NextDepth + 1);
+                DrawRivalMarker(Other, NextDepth);
             }
         }
         else
@@ -716,12 +812,10 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
             {
                 const ATourDriver* Other = Car.GetRaceCar(I);
                 if (!Other || Other == View) continue;
-                const V Pos = SampleCarSlatePos(Other);
-                CircleFill(Pos.X, Pos.Y, RivalOutR * K, RaceHud::Surface, NextDepth);
-                CircleFill(Pos.X, Pos.Y, RivalInR * K, RaceHud::Primary, NextDepth + 1);
+                DrawRivalMarker(Other, NextDepth);
             }
         }
-        NextDepth += 2;
+        NextDepth += 3;
     }
 
     if (View)

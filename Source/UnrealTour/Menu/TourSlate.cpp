@@ -14,10 +14,8 @@
 #include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/SOverlay.h"
 #include "Animation/CurveSequence.h"
-#if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#endif
 
 namespace TourSlateInternal
 {
@@ -828,8 +826,18 @@ void ATourDisplay::DrawHUD()
         const bool bSpectate = Car->IsSpectatorSession();
         const bool bFooter = bSpectate || Car->bAutoDrive;
 
-        // Wave 2: Single-slot MFD page cycle (N / L3 in driving; conflict-free with M = Quick Return & D-Pad = BB/TC/ABS)
-        // and GTWC Spectate Broadcast toggle (K in spectate).
+        auto PersistHudToggleIfAllowed = [&]()
+        {
+            if (!GIsAutomationTesting
+                && !FParse::Param(FCommandLine::Get(), TEXT("TourIgnoreSettings"))
+                && !Car->SettingsPath.IsEmpty())
+            {
+                TourSettings::SaveToFile(Car->Settings, Car->SettingsPath);
+            }
+        };
+
+        // Wave 2 + HUD 2.1: Single-slot MFD page cycle (N / L3 in driving; conflict-free with M = Quick Return & D-Pad = BB/TC/ABS)
+        // and GTWC Spectate Broadcast toggle (K / Gamepad Y in spectate).
         if (PlayerOwner && !Car->bInspect && !Car->IsFinishSequenceActive())
         {
             if (!bSpectate && (PlayerOwner->WasInputKeyJustPressed(EKeys::N)
@@ -838,9 +846,11 @@ void ATourDisplay::DrawHUD()
                 CycleMfdPage(1);
                 Root->MarkDirty();
             }
-            else if (bSpectate && PlayerOwner->WasInputKeyJustPressed(EKeys::K))
+            else if (bSpectate && (PlayerOwner->WasInputKeyJustPressed(EKeys::K)
+                || PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top)))
             {
-                ToggleSpectateBroadcastHud();
+                Car->Settings.bSpectateBroadcastHud = ToggleSpectateBroadcastHud();
+                PersistHudToggleIfAllowed();
                 Root->MarkDirty();
             }
         }
@@ -875,12 +885,16 @@ void ATourDisplay::DrawHUD()
             }
         }
 
-        // Standings GAP / INT mode toggle via G key or clicking the GAP/INT header cell.
+        // Standings GAP / INT mode toggle via G key, Spectate Gamepad L3, or clicking the GAP/INT header cell.
         if (bMulti && Rows.Num() > 0)
         {
-            if (PlayerOwner && PlayerOwner->WasInputKeyJustPressed(EKeys::G))
+            const bool bGapHotkey = PlayerOwner && (PlayerOwner->WasInputKeyJustPressed(EKeys::G)
+                || (bSpectate && PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_LeftThumbstick)));
+            if (bGapHotkey)
             {
-                ToggleStandingsGapMode();
+                const EStandingsGapMode NewMode = ToggleStandingsGapMode();
+                Car->Settings.StandingsGapMode = (NewMode == EStandingsGapMode::IntervalToAhead) ? 1 : 0;
+                PersistHudToggleIfAllowed();
                 Root->MarkDirty();
             }
             constexpr float K = TourHudLayout::DesignToSlate;
@@ -896,7 +910,9 @@ void ATourDisplay::DrawHUD()
                 NextHover = ToggleArea;
                 if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
                 {
-                    ToggleStandingsGapMode();
+                    const EStandingsGapMode NewMode = ToggleStandingsGapMode();
+                    Car->Settings.StandingsGapMode = (NewMode == EStandingsGapMode::IntervalToAhead) ? 1 : 0;
+                    PersistHudToggleIfAllowed();
                     Root->MarkDirty();
                 }
             }

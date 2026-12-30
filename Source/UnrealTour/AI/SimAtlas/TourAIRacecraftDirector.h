@@ -99,6 +99,7 @@ namespace TourAI
 
         // Compute deterministic reciprocal n_divider and ego corridor bounds [OutMinLatM, OutMaxLatM]
         // when overlapped with Rival. Both cars evaluate the exact same midpoint and leave >= W_car + 0.55 m.
+        // Optional ExtraMarginM scales white-line & door clearance physically with reduced wet grip.
         static void ComputeReciprocalCorridor(
             int32 EgoCarIndex,
             double EgoLatM,
@@ -110,7 +111,8 @@ namespace TourAI
             double& OutDividerM,
             double& OutMinLatM,
             double& OutMaxLatM,
-            bool& bOutEgoIsLeft);
+            bool& bOutEgoIsLeft,
+            double ExtraMarginM = 0.0);
 
         // Pure-C++ zero-heap racecraft tick producing a standard TourRace::FRacecraftDecision
         // compatible with TourAILimitTracker, TourModeRace telemetry, and FIA steward logging.

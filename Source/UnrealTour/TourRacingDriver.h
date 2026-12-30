@@ -420,7 +420,7 @@ struct FRacingDriver
     void SetPhysics16Context(const TourAI::FPhysics16LiveContext& InCtx) { LivePhysics16 = InCtx; }
     const TourAI::FPhysics16LiveContext& GetPhysics16Context() const { return LivePhysics16; }
     void SetSimAtlasEnabled(bool bEnabled) { bUseSimAtlas = bEnabled; }
-    bool IsSimAtlasActive() const { return bUseSimAtlas && Car.bGT3 && SimAtlas.IsValid(); }
+    bool IsSimAtlasActive() const { return bUseSimAtlas && (Car.bGT3 || Car.bUltra) && SimAtlas.IsValid(); }
     // Wave 2B: Attach lock-free read-only 2048x64 wetness / dynamic dry-line view (zero heap alloc).
     void SetWetnessField(const TourWetness::FTrackWetnessFieldView& InWetnessField);
     const TourWetness::FTrackWetnessFieldView& GetWetnessField() const { return ActiveWetnessField; }

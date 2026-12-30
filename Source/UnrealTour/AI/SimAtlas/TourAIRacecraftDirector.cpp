@@ -62,9 +62,26 @@ namespace RacecraftDirectorDetail
             const double KinDecel = -(ClosingV * ClosingV) / (2.0 * SafeDistM) + FMath::Min(0.0, LeadAccelMps2 * 0.85);
             Cmd = FMath::Min(Cmd, KinDecel);
         }
+        // Close-gap bumper protection scaled by closing state so a trailing car that is ALREADY
+        // slower than a moving lead car never locks up to a 0 kph standstill inside slow hairpins!
         if (BumperGapM < 1.85)
         {
-            Cmd = FMath::Min(Cmd, -FMath::Clamp((1.85 - BumperGapM) * 9.0, 2.5, MaxBrakeDecelMps2));
+            const double CloseW = SmoothStepRange(-2.0, 0.4, EgoSpeedMps - LeadSpeedMps);
+            const double TightBrk = FMath::Clamp((1.85 - BumperGapM) * 9.0, 2.5, MaxBrakeDecelMps2) * CloseW;
+            if (TightBrk > 0.10)
+            {
+                Cmd = FMath::Min(Cmd, -TightBrk);
+            }
+            else if (BumperGapM < 0.85 && EgoSpeedMps > FMath::Max(3.5, LeadSpeedMps * 0.70))
+            {
+                Cmd = FMath::Min(Cmd, -1.8);
+            }
+        }
+        // Anti-stall floor: never command negative acceleration once rolling slower than walking pace
+        // behind a moving lead car (eliminates slow-corner traffic pinch deadlocks!).
+        if (LeadSpeedMps > 3.0 && EgoSpeedMps < FMath::Min(3.2, LeadSpeedMps * 0.65) && BumperGapM > 0.55)
+        {
+            Cmd = FMath::Max(Cmd, 0.0);
         }
         return FMath::Clamp(Cmd, -FMath::Max(8.0, MaxBrakeDecelMps2), 12.0);
     }
@@ -189,12 +206,14 @@ void FTourAIRacecraftDirector::ComputeReciprocalCorridor(
     double& OutDividerM,
     double& OutMinLatM,
     double& OutMaxLatM,
-    bool& bOutEgoIsLeft)
+    bool& bOutEgoIsLeft,
+    double ExtraMarginM)
 {
     const double EgoHW = FMath::Max(0.85, EgoHalfWM);
     const double RivHW = FMath::Max(0.85, RivalHalfWM);
-    const double Pad = 0.42;     // Clean 0.42 m white-line safety margin during wheel-to-wheel battles
-    const double HalfGap = 0.50; // >= 1.00 m clear air door-to-door between hulls -> zero side-by-side door rubs!
+    const double ClampedExtra = FMath::Clamp(ExtraMarginM, 0.0, 0.35);
+    const double Pad = 0.42 + ClampedExtra;             // Scales smoothly with wet braking margin
+    const double HalfGap = 0.50 + 0.35 * ClampedExtra;  // >= 1.00 m dry (up to 1.24 m storm) door-to-door air
 
     const double SafeRightEdge = FMath::Max(1.2, TrackHalfWidthM - EgoHW - Pad);
     const double SafeLeftEdge = -SafeRightEdge;
@@ -407,7 +426,7 @@ TourRace::FRacecraftDecision FTourAIRacecraftDirector::Evaluate(
             ComputeReciprocalCorridor(
                 Ego.CarIndex, Ego.LateralM, EgoHW,
                 Other.CarIndex, Other.LateralM, Other.HalfWidthM,
-                EffTrackHalfWM, DivM, MinL, MaxL, bEgoLeft);
+                EffTrackHalfWM, DivM, MinL, MaxL, bEgoLeft, WetMarginExtraM);
 
             if (bEgoLeft)
             {
@@ -451,25 +470,31 @@ TourRace::FRacecraftDecision FTourAIRacecraftDirector::Evaluate(
 
             // Upgrade 5 (SimAtlas v3): 3-point 2D swept-corridor conflict check scaled physically by available
             // braking deceleration (DecelHeadwayScale = 1.0 dry -> up to 1.85 wet -> zero wet T1 rear-ends!).
-            const double DecelScaleScan = FMath::Clamp(15.5 / FMath::Max(6.5, MaxBrakeDecel), 1.0, 1.85);
-            const double ScanHorizonS = (bInLaunchFunnel ? 0.45 : 0.70) * DecelScaleScan;
-            const double SweptTargetLatM = bInLaunchFunnel
-                ? ((Ego.GridLateralOffsetM <= 0.0) ? LeftLatM : RightLatM)
-                : FastLatM;
-            const double SweptMinLatM = ComputeSweptCorridorMinLatClearanceM(
-                Ego, Other, SweptTargetLatM, TrackLengthM, ScanHorizonS);
-            const double ConflictThreshM = CombW + 0.36 * FMath::Sqrt(DecelScaleScan);
-            const double MaxScanGapM = 55.0 * DecelScaleScan;
-            if (SweptMinLatM < ConflictThreshM && GapM < InlineLeadGapM && GapM < MaxScanGapM)
+            // Skip rivals that are ALREADY overlapped alongside AND strictly laterally clear of our nose
+            // (AbsLat >= CombW + 0.15 m, governed by reciprocal n_divider rather than rear-end CACC).
+            const bool bSideBySideClearOfNose = bActualOverlap && (AbsLat >= CombW + 0.15);
+            if (!bSideBySideClearOfNose)
             {
-                InlineLeadGapM = GapM;
-                InlineLeadIdx = J;
-                const double ClosingV = Ego.SpeedMps - Other.SpeedMps;
-                if (ClosingV > 0.2)
+                const double DecelScaleScan = FMath::Clamp(15.5 / FMath::Max(6.5, MaxBrakeDecel), 1.0, 1.85);
+                const double ScanHorizonS = (bInLaunchFunnel ? 0.45 : 0.70) * DecelScaleScan;
+                const double SweptTargetLatM = bInLaunchFunnel
+                    ? ((Ego.GridLateralOffsetM <= 0.0) ? LeftLatM : RightLatM)
+                    : FastLatM;
+                const double SweptMinLatM = ComputeSweptCorridorMinLatClearanceM(
+                    Ego, Other, SweptTargetLatM, TrackLengthM, ScanHorizonS);
+                const double ConflictThreshM = CombW + 0.36 * FMath::Sqrt(DecelScaleScan);
+                const double MaxScanGapM = 55.0 * DecelScaleScan;
+                if (SweptMinLatM < ConflictThreshM && GapM < InlineLeadGapM && GapM < MaxScanGapM)
                 {
-                    const double Ttc = FMath::Max(0.05, FMath::Max(0.1, GapM) / ClosingV);
-                    InlineTtcS = FMath::Min(InlineTtcS, Ttc);
-                    MinTtcS = FMath::Min(MinTtcS, Ttc);
+                    InlineLeadGapM = GapM;
+                    InlineLeadIdx = J;
+                    const double ClosingV = Ego.SpeedMps - Other.SpeedMps;
+                    if (ClosingV > 0.2)
+                    {
+                        const double Ttc = FMath::Max(0.05, FMath::Max(0.1, GapM) / ClosingV);
+                        InlineTtcS = FMath::Min(InlineTtcS, Ttc);
+                        MinTtcS = FMath::Min(MinTtcS, Ttc);
+                    }
                 }
             }
         }
@@ -813,7 +838,7 @@ TourRace::FRacecraftDecision FTourAIRacecraftDirector::Evaluate(
         double LaneW = 1.0 - SmoothStepRange(FullBandM, ClearBandM, SweptMinLatM);
 
         // When committed to an overtake AND already steering laterally away from the lead car with >= 4 m gap,
-        // taper inline follower aggressively so the attacker never hesitates mid-pull-out!
+        // taper inline follower along the swept corridor so attackers pull out cleanly without combined-slip lockup.
         if (Out.DriverInput.bCommittedAttack && InlineLeadGapM > 4.0)
         {
             const double TargetClear = FMath::Abs(DesiredLatM - InlineLead.LateralM);
@@ -843,22 +868,56 @@ TourRace::FRacecraftDecision FTourAIRacecraftDirector::Evaluate(
         }
     }
 
-    // Enforce gentle 3-wide pinch lift if sandwiched on both sides simultaneously.
-    if (bThreeWidePinched && Ego.SpeedMps > 20.0)
+    // Enforce gentle 3-wide pinch lift only above slow-corner speeds (never stall a pinched car to 0 kph!).
+    if (bThreeWidePinched && Ego.SpeedMps > 12.0)
     {
+        const double PinchW = SmoothStepRange(12.0, 22.0, Ego.SpeedMps);
+        const double PinchDecel = -2.2 * PinchW;
+        Out.DriverInput.FollowAccelCmdMps2 = Out.DriverInput.bHasContinuousFollow
+            ? FMath::Min(Out.DriverInput.FollowAccelCmdMps2, PinchDecel)
+            : PinchDecel;
         Out.DriverInput.bHasContinuousFollow = true;
-        Out.DriverInput.FollowLaneWeight = FMath::Max(Out.DriverInput.FollowLaneWeight, 0.85);
-        Out.DriverInput.FollowAccelCmdMps2 = FMath::Min(
-            Out.DriverInput.bHasContinuousFollow ? Out.DriverInput.FollowAccelCmdMps2 : 0.0,
-            -2.4);
+        Out.DriverInput.FollowLaneWeight = FMath::Max(Out.DriverInput.FollowLaneWeight, 0.85 * PinchW);
     }
 
-    // Final hard clamp of DesiredLatM strictly inside legal track & reciprocal n_divider bounds.
-    DesiredLatM = FMath::Clamp(DesiredLatM, CorridorMinLatM, CorridorMaxLatM);
+    // Slow-corner traffic pinch deadlock release (Surgical Fix 3):
+    // When two cars enter a tight slow hairpin side-by-side (< 14 m/s, |K| >= 0.010), assign deterministic
+    // priority so the slightly trailing / outside car yields gently (staying rolling >= 6 m/s) while the
+    // inside/leading car clears the apex cleanly instead of both deadlocking!
+    if (bHasActiveOverlap && PrimaryOverlapIdx != INDEX_NONE && !bInLaunchFunnel
+        && Ego.SpeedMps < 14.0 && Ego.SpeedMps > 6.0 && LocalAbsK >= 0.010)
+    {
+        const auto& Rival = AllCars[PrimaryOverlapIdx];
+        const double DsRival = TourRace::WrapStationDeltaM(Ego.StationM, Rival.StationM, TrackLengthM);
+        const double CornerSign = (QFast.SignedCurvatureInvM >= 0.0) ? 1.0 : -1.0; // + = right turn (inside is +Lat)
+        const bool bEgoOutside = (Ego.LateralM * CornerSign) < (Rival.LateralM * CornerSign);
+        const bool bEgoShouldYield = (DsRival > 0.35) || (FMath::Abs(DsRival) <= 0.35 && bEgoOutside);
+        if (bEgoShouldYield && Ego.SpeedMps > FMath::Max(6.0, Rival.SpeedMps - 2.0))
+        {
+            const double YieldCmd = -1.6;
+            Out.DriverInput.FollowAccelCmdMps2 = Out.DriverInput.bHasContinuousFollow
+                ? FMath::Min(Out.DriverInput.FollowAccelCmdMps2, YieldCmd)
+                : YieldCmd;
+            Out.DriverInput.bHasContinuousFollow = true;
+            Out.DriverInput.FollowLaneWeight = FMath::Max(Out.DriverInput.FollowLaneWeight, 0.70);
+        }
+    }
+
+    // Final clamp of DesiredLatM strictly inside legal track & reciprocal n_divider bounds ONLY when
+    // centerline racecraft or a reciprocal rival wall is active; in clean air preserve Atlas.Fast verbatim
+    // (fixes clean-air +2.3-5.3 s/lap pace deficit & mid-apex corridor-snap steering chatter!).
+    if (bUseCenterline || bHasLeftWall || bHasRightWall)
+    {
+        DesiredLatM = FMath::Clamp(DesiredLatM, CorridorMinLatM, CorridorMaxLatM);
+    }
+    else
+    {
+        DesiredLatM = FastLatM;
+    }
     Out.DriverInput.bActive = bUseCenterline || Out.DriverInput.bHasContinuousFollow || Out.bSideBySide || PeakDraft > 0.02;
     Out.DriverInput.bUseTrackCenterlineLat = bUseCenterline;
     Out.DriverInput.TargetTrackLateralM = DesiredLatM;
-    Out.DriverInput.LateralOffsetM = DesiredLatM - FastLatM;
+    Out.DriverInput.LateralOffsetM = bUseCenterline || bHasLeftWall || bHasRightWall ? (DesiredLatM - FastLatM) : 0.0;
     Out.DriverInput.BlendRateMps = BlendRateMps;
     Out.DriverInput.bSideBySide = Out.bSideBySide;
     Out.DriverInput.bActiveInsideDefense = bInsideDefend;

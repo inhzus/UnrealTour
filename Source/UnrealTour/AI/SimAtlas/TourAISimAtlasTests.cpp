@@ -540,6 +540,166 @@ bool FTourAISimAtlasTests::RunTest(const FString&)
             && C0 == 0.0 && C1 > 0.2 && C1 <= 2.5 && C2 >= 25.0 && C3 >= 1000.0);
     }
 
+    // 11. Integration Surgical Fixes 1-4 Unit Proofs:
+    //     (a) Surgical Fix 1: High-speed dry sweeper predictive CBF stays brake-free (0.00 brake, lift+steer only).
+    //     (b) Surgical Fix 2: Clean-air straight-line target speed is NOT penalized by tire thermal grip scaling.
+    //     (c) Surgical Fix 3: Slow-corner side-by-side car does NOT trigger dead-stop longitudinal CACC braking.
+    //     (d) Surgical Fix 4: Extra wet margin widens reciprocal corridor safety pad + SU7 Ultra activates SimAtlas.
+    {
+        // (a) High-speed dry sweeper zero-brake proof (synthetic 65 m/s flat-out sweeper with outward velocity).
+        {
+            const int32 N = 240;
+            const double RadiusM = 240.0;
+            TArray<FVector2D> CPts;
+            TArray<double> CStations, HWs, FastOffs, FastK;
+            CPts.SetNum(N);
+            CStations.SetNum(N + 1);
+            HWs.Init(7.5, N);
+            FastOffs.Init(0.0, N);
+            FastK.Init(1.0 / RadiusM, N);
+            double AccS = 0.0;
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double Th = 2.0 * UE_DOUBLE_PI * double(I) / double(N);
+                CPts[I] = FVector2D(RadiusM * FMath::Cos(Th), RadiusM * FMath::Sin(Th));
+                CStations[I] = AccS;
+                AccS += 2.0 * UE_DOUBLE_PI * RadiusM / double(N);
+            }
+            CStations[N] = AccS;
+            const FTourAIMultiLaneAtlas SweeperAtlas = FTourAIMultiLaneAtlas::Build(
+                CPts, CStations, HWs, CPts, FastOffs, FastK, nullptr, nullptr, nullptr,
+                AmgEnv, DriverHigh.Profile, 76.0, 0.35, 0.25);
+            TestTrue(TEXT("SweeperAtlas valid"), SweeperAtlas.IsValid());
+
+            const auto& S0 = SweeperAtlas.GetLane(ESimAtlasLaneId::Fast).Samples[0];
+            const auto& S1 = SweeperAtlas.GetLane(ESimAtlasLaneId::Fast).Samples[1];
+            const FVector2D Fwd = (S1.PointM - S0.PointM).GetSafeNormal();
+            const FVector2D RightV(-Fwd.Y, Fwd.X);
+            FSimAtlasTrackerState StSw;
+            FSimAtlasTrackerInput InSw;
+            InSw.Dt = 1.0 / 60.0;
+            InSw.RoadEdge = 0;
+            InSw.CenterStationM = S0.CenterStationM;
+            InSw.CenterLatM = 5.45; // Inside legal white line (HW 7.5 - CarHW ~1.0 = 6.5), moving outward
+            InSw.PositionCm = (S0.PointM + RightV * 5.45) * 100.0;
+            InSw.Forward = Fwd;
+            InSw.VelocityMps = Fwd * 62.0 + RightV * 2.4; // Predictive barrier trips while still on asphalt
+            InSw.RoadTangent = Fwd;
+            InSw.YawRateRadS = 62.0 / RadiusM;
+            InSw.Atlas = &SweeperAtlas;
+            InSw.Car = &AmgEnv;
+            InSw.Profile = &DriverHigh.Profile;
+            const FSimAtlasTrackerOutput OutSw = FTourAILimitTracker::Step(InSw, StSw);
+            TestTrue(FString::Printf(TEXT("Surgical Fix 1: High-speed dry sweeper predictive CBF uses steer+lift with 0.00 brake (brk=%.3f)"), OutSw.Brake),
+                OutSw.Brake <= 0.001f);
+        }
+
+        // (b) Clean-air straight-line speed parity under live tire thermal snapshot.
+        {
+            int32 StraightIdx = INDEX_NONE;
+            const auto& FastLane = DriverHigh.SimAtlas.GetLane(ESimAtlasLaneId::Fast);
+            for (int32 I = 0; I < FastLane.Samples.Num(); ++I)
+            {
+                if (FastLane.Samples[I].CurvatureInvM < 0.0004 && FastLane.Samples[I].TargetSpeedMps > 68.0
+                    && !FastLane.Samples[I].bBrakingZone && FastLane.Samples[(I + 25) % FastLane.Samples.Num()].TargetSpeedMps > 68.0)
+                {
+                    StraightIdx = I;
+                    break;
+                }
+            }
+            if (StraightIdx != INDEX_NONE)
+            {
+                const auto& S0 = FastLane.Samples[StraightIdx];
+                const auto& S1 = FastLane.Samples[(StraightIdx + 1) % FastLane.Samples.Num()];
+                const FVector2D Fwd = (S1.PointM - S0.PointM).GetSafeNormal();
+                FAITireThermalSnapshot WarmTherm;
+                WarmTherm.bValid = true;
+                WarmTherm.FrontGripScale = 0.91;
+                WarmTherm.RearGripScale = 0.95;
+                WarmTherm.FrontMeanTreadC = 94.0;
+                WarmTherm.RearMeanTreadC = 96.0;
+
+                FSimAtlasTrackerState StNoTh, StWarmTh;
+                FSimAtlasTrackerInput InSt;
+                InSt.Dt = 1.0 / 60.0;
+                InSt.RoadEdge = StraightIdx;
+                InSt.CenterStationM = S0.CenterStationM;
+                InSt.CenterLatM = S0.LateralOffsetM;
+                InSt.PositionCm = S0.PointM * 100.0;
+                InSt.Forward = Fwd;
+                InSt.VelocityMps = Fwd * 65.0;
+                InSt.RoadTangent = Fwd;
+                InSt.Atlas = &DriverHigh.SimAtlas;
+                InSt.Car = &AmgEnv;
+                InSt.Profile = &DriverHigh.Profile;
+                const auto OutSolo = FTourAILimitTracker::Step(InSt, StNoTh);
+                InSt.Thermal = &WarmTherm;
+                const auto OutRace = FTourAILimitTracker::Step(InSt, StWarmTh);
+                TestTrue(FString::Printf(TEXT("Surgical Fix 2: Clean-air straight goal speed unaffected by thermal (race=%.2f vs solo=%.2f m/s)"),
+                    OutRace.GoalSpeedMps, OutSolo.GoalSpeedMps),
+                    FMath::Abs(OutRace.GoalSpeedMps - OutSolo.GoalSpeedMps) <= 0.15);
+            }
+        }
+
+        // (c) Slow-corner side-by-side car must NOT trigger dead-stop CACC braking.
+        {
+            TourRace::FCarTrackState Ego, Rival;
+            Ego.CarIndex = 0; Ego.StationM = 500.0; Ego.LateralM = -1.2; Ego.SpeedMps = 11.0; Ego.HalfWidthM = 1.0; Ego.HalfLengthM = 2.3; Ego.LapCount = 1; Ego.TotalProgressM = 6000.0;
+            Rival.CarIndex = 1; Rival.StationM = 504.9; Rival.LateralM = +1.0; Rival.SpeedMps = 11.0; Rival.HalfWidthM = 1.0; Rival.HalfLengthM = 2.3; Rival.LapCount = 1; Rival.TotalProgressM = 6004.9;
+            TArray<TourRace::FCarTrackState> Cars = { Ego, Rival };
+            TourRace::FRacecraftMemory Mem;
+            const auto Dec = FTourAIRacecraftDirector::Evaluate(
+                Ego, Cars, DriverHigh.SimAtlas, Road.Length * 0.01, 7.5, 0.0, 0.015,
+                DriverHigh.PersonalityProfile, 1.0 / 60.0, Mem, nullptr, &DriverHigh.DriverDNA);
+            TestTrue(FString::Printf(TEXT("Surgical Fix 3: Side-by-side slow-corner rival does not slam CACC emergency brake (follow=%d cmd=%.2f)"),
+                Dec.DriverInput.bHasContinuousFollow ? 1 : 0, Dec.DriverInput.FollowAccelCmdMps2),
+                !Dec.DriverInput.bHasContinuousFollow || Dec.DriverInput.FollowAccelCmdMps2 >= -2.5);
+
+            // Clean-air apex test: when no rival is nearby, LateralOffsetM must stay 0.0 even where FastLatM uses legal kerb!
+            TourRace::FCarTrackState SoloApex;
+            SoloApex.CarIndex = 0; SoloApex.StationM = 200.0; SoloApex.LateralM = 0.0; SoloApex.SpeedMps = 45.0;
+            SoloApex.HalfWidthM = 1.0; SoloApex.HalfLengthM = 2.3; SoloApex.LapCount = 1; SoloApex.TotalProgressM = 6000.0;
+            const auto& FastLaneRef = DriverHigh.SimAtlas.GetLane(ESimAtlasLaneId::Fast);
+            double MaxAbsFastLat = 0.0;
+            for (const auto& Smp : FastLaneRef.Samples)
+            {
+                if (FMath::Abs(Smp.LateralOffsetM) > MaxAbsFastLat)
+                {
+                    MaxAbsFastLat = FMath::Abs(Smp.LateralOffsetM);
+                    SoloApex.StationM = Smp.CenterStationM;
+                    SoloApex.LateralM = Smp.LateralOffsetM;
+                }
+            }
+            TArray<TourRace::FCarTrackState> Alone = { SoloApex };
+            TourRace::FRacecraftMemory SoloMem;
+            const auto CleanDec = FTourAIRacecraftDirector::Evaluate(
+                SoloApex, Alone, DriverHigh.SimAtlas, Road.Length * 0.01, 7.5, SoloApex.LateralM, 0.012,
+                DriverHigh.PersonalityProfile, 1.0 / 60.0, SoloMem, nullptr, &DriverHigh.DriverDNA);
+            TestTrue(FString::Printf(TEXT("Surgical Fix 2b: Clean-air apex preserves Atlas.Fast without corridor clamp (off=%.4f)"),
+                CleanDec.DriverInput.LateralOffsetM),
+                FMath::Abs(CleanDec.DriverInput.LateralOffsetM) < 1.e-4 && !CleanDec.DriverInput.bUseTrackCenterlineLat);
+        }
+
+        // (d) Wet extra margin widens reciprocal corridor + SU7 Ultra activates SimAtlas cleanly.
+        {
+            double DivDry = 0.0, MinDry = 0.0, MaxDry = 0.0;
+            double DivWet = 0.0, MinWet = 0.0, MaxWet = 0.0;
+            bool bLeftDry = false, bLeftWet = false;
+            FTourAIRacecraftDirector::ComputeReciprocalCorridor(0, -1.5, 1.0, 1, +1.5, 1.0, 7.5, DivDry, MinDry, MaxDry, bLeftDry, 0.0);
+            FTourAIRacecraftDirector::ComputeReciprocalCorridor(0, -1.5, 1.0, 1, +1.5, 1.0, 7.5, DivWet, MinWet, MaxWet, bLeftWet, 0.20);
+            TestTrue(FString::Printf(TEXT("Surgical Fix 4a: Wet reciprocal margin stays further inside edge (minWet=%.2f > minDry=%.2f)"), MinWet, MinDry),
+                MinWet > MinDry + 0.15);
+
+            FVehicleEnvelope Su7Env;
+            Su7Env.UseUltra(1.0, false, TEXT("race"));
+            FRacingDriver Su7Driver;
+            Su7Driver.SetSimAtlasEnabled(true);
+            Su7Driver.Plan(Road, Su7Env, 0.0, EAIDifficulty::High);
+            TestTrue(TEXT("Surgical Fix 4b: SU7 Ultra activates SimAtlas cleanly"),
+                Su7Driver.IsSimAtlasActive() && Su7Driver.SimAtlas.IsValid());
+        }
+    }
+
     return true;
 }
 #endif

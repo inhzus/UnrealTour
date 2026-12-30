@@ -247,9 +247,11 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
         State.PrevSpeedMps = V;
         State.CurrentTrackLatM = In.CenterLatM;
         State.CurrentLateralOffsetM = 0.0;
+        State.FilteredYawRateRadS = In.YawRateRadS;
         State.bInitialized = true;
     }
     State.TotalDistanceM += V * SafeDt;
+    State.FilteredYawRateRadS += SimAtlasTrackerDetail::ExpAlpha(SafeDt, 0.022) * (In.YawRateRadS - State.FilteredYawRateRadS);
 
     // ------------------------------------------------------------------------
     // 1. O(1) Live Physics 1.6 Perturbation Factors (Wind, Damage, Fade, Fuel)
@@ -261,21 +263,26 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
     Out.DamageSteerFfRad = P16.DamageSteerFfRad;
     Out.LiveCornerSpeedScale = P16.CornerSpeedScale;
 
-    // Upgrade 3 (SimAtlas v3): Limiting-Axle Thermal Grip + Direct Spatial Wetness Field Lookahead!
-    // Uses 0.80*Min(Front, Rear) + 0.20*Mean so cold wet fronts (59 C) & hot mid-engine fronts (140 C)
-    // immediately cap speed by the actual limiting axle. ZERO empirical wet multipliers!
+    // Limiting-Axle Thermal Grip + Direct Spatial Wetness Field Lookahead:
+    // Dry races use balanced 50/50 (min/mean) thermal grip bounded to [0.88, 1.02] so brief single-tire
+    // flash spikes do not penalize clean-air race pace vs Solo; wet conditions weight the limiting axle
+    // 75/25 down to 0.76 to protect cold wet front carcasses.
     const bool bHasThermal = In.Thermal && In.Thermal->bValid;
+    const bool bHasWetField = (In.WetnessField != nullptr && In.WetnessField->IsWetActive());
+    const bool bWetActiveNow = Car.bWetMode || bHasWetField;
     const double ThermalMinAxle = bHasThermal
         ? FMath::Min(In.Thermal->FrontGripScale, In.Thermal->RearGripScale) : 1.0;
     const double ThermalMeanAxle = bHasThermal
         ? 0.5 * (In.Thermal->FrontGripScale + In.Thermal->RearGripScale) : 1.0;
     const double ThermalGripScale = bHasThermal
-        ? FMath::Clamp(0.80 * ThermalMinAxle + 0.20 * ThermalMeanAxle, 0.72, 1.04) : 1.0;
+        ? (bWetActiveNow
+            ? FMath::Clamp(0.75 * ThermalMinAxle + 0.25 * ThermalMeanAxle, 0.76, 1.02)
+            : FMath::Clamp(0.50 * ThermalMinAxle + 0.50 * ThermalMeanAxle, 0.88, 1.02))
+        : 1.0;
     const double RearTempC = bHasThermal
         ? FMath::Max(In.Thermal->RearMeanTreadC, In.Thermal->RearMaxFlashC) : 85.0;
     const double CombinedWetGrip = FMath::Clamp(In.LocalWetMuRatio * In.LocalHydroScale, 0.16, 1.00);
     const double WetSpeedScale = FMath::Sqrt(CombinedWetGrip);
-    const bool bHasWetField = (In.WetnessField != nullptr && In.WetnessField->IsWetActive());
     const double DirtyTireScale = (In.ActiveMaxTireDebris > TourDrive::AiSurfaceActiveThreshold)
         ? (1.0 - TourDrive::AiDirtyTireCornerSpeedMargin * FMath::Clamp(In.ActiveMaxTireDebris, 0.0, 1.0)) : 1.0;
 
@@ -392,13 +399,22 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
 
     const FSimAtlasQuery QHere = SampleActivePathAt(In.CenterStationM);
 
-    const double LiveSpeedMult = FMath::Clamp(
-        P16.CornerSpeedScale * FMath::Sqrt(ThermalGripScale) * WetSpeedScale * DirtyTireScale * In.Confidence * State.OnlineGripTrim,
-        0.35, 1.08);
+    // Separate lateral/thermal cornering grip scaling from straight-line terminal velocity:
+    // lateral tire grip (thermal/online/damage downforce) limits cornering speed sqrt(ay/|kappa|),
+    // NOT straight-line top speed (|kappa| == 0). Wet hydroplaning applies everywhere.
+    const double CornerGripMult = FMath::Clamp(
+        P16.CornerSpeedScale * FMath::Sqrt(ThermalGripScale) * DirtyTireScale * In.Confidence * State.OnlineGripTrim,
+        0.55, 1.08);
+    auto ScaleTargetSpeedForCurvature = [&](double BaseSpeedMps, double CurvAbsInvM, double LocalWetVScale) -> double
+    {
+        const double CornerW = SmoothStepRange(0.0008, 0.0035, CurvAbsInvM);
+        const double EffCornerScale = FMath::Lerp(1.0, CornerGripMult, CornerW);
+        return BaseSpeedMps * FMath::Clamp(EffCornerScale * LocalWetVScale, 0.35, 1.08);
+    };
 
     const double DirtyCornerScaleHere = TourDrive::FRacingDriver::ComputeDirtyAirCornerSpeedScale(
         LiveDraft, V, QHere.CurvatureInvM, QHere.VerticalCurvInvM);
-    const double PlanSpeedHere = QHere.TargetSpeedMps * LiveSpeedMult * DirtyCornerScaleHere;
+    const double PlanSpeedHere = ScaleTargetSpeedForCurvature(QHere.TargetSpeedMps, QHere.CurvatureInvM, WetSpeedScale) * DirtyCornerScaleHere;
     Out.PlannedSpeedMps = QHere.TargetSpeedMps;
     Out.LateralOffsetM = State.CurrentLateralOffsetM;
     Out.CurvatureInvM = QHere.CurvatureInvM;
@@ -428,6 +444,7 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
 
     double VBrakeCapMinMps = PlanSpeedHere;
     double LimitingAheadSpeedMps = PlanSpeedHere;
+    double VMinNext120M = PlanSpeedHere;
     double WorstEnergyAccelMps2 = FMath::Min(0.0, QHere.PlannedAccelMps2);
 
     for (int32 K = 0; K < SimAtlasTrackerDetail::NumLookaheadStations; ++K)
@@ -462,10 +479,11 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
             AheadWetSpeedScale = FMath::Sqrt(AheadWetGrip);
         }
 
-        const double AheadLiveMult = FMath::Clamp(
-            P16.CornerSpeedScale * FMath::Sqrt(ThermalGripScale) * AheadWetSpeedScale * DirtyTireScale * In.Confidence * State.OnlineGripTrim,
-            0.35, 1.08);
-        const double VAhead = QAhead.TargetSpeedMps * AheadLiveMult * DirtyAhead;
+        const double VAhead = ScaleTargetSpeedForCurvature(QAhead.TargetSpeedMps, QAhead.CurvatureInvM, AheadWetSpeedScale) * DirtyAhead;
+        if (Ds <= 120.5)
+        {
+            VMinNext120M = FMath::Min(VMinNext120M, VAhead);
+        }
 
         const double DsEff = FMath::Max(1.5, Ds - HydLeadM);
         const double VMid = FMath::Max(12.0, 0.5 * (V + VAhead));
@@ -592,18 +610,18 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
     const double CurvFfInvM = 0.50 * QHere.SignedCurvatureInvM + 0.50 * QPrev.SignedCurvatureInvM;
 
     // Exact local lane heading:
-    //   - Always compute centered 6 m tangent stencil directly from the smooth active Atlas lane
-    //     (smooth Left<->Right blend in bCenterlineMode; Fast lane otherwise) so turn-in for sharp
-    //     chicanes like Monza T1 & Roggia NEVER lags behind centerline!
+    //   - Compute centered 9 m tangent stencil (+/-4.5 m) directly from the smooth active Atlas lane
+    //     so turn-in stays crisp while eliminating discrete polyline chord chatter in steerRms.
     FVector2D DesiredTangent = In.RoadTangent.IsNearlyZero() ? In.Forward : In.RoadTangent;
     {
         FVector2D LineTan = FVector2D::ZeroVector;
+        constexpr double TanHalfSpanM = 4.5;
         if (bCenterlineMode)
         {
-            const FSimAtlasQuery QLB = In.Atlas->SampleLane(ESimAtlasLaneId::Left, In.CenterStationM - 3.0, In.RoadEdge);
-            const FSimAtlasQuery QLF = In.Atlas->SampleLane(ESimAtlasLaneId::Left, In.CenterStationM + 3.0, In.RoadEdge);
-            const FSimAtlasQuery QRB = In.Atlas->SampleLane(ESimAtlasLaneId::Right, In.CenterStationM - 3.0, In.RoadEdge);
-            const FSimAtlasQuery QRF = In.Atlas->SampleLane(ESimAtlasLaneId::Right, In.CenterStationM + 3.0, In.RoadEdge);
+            const FSimAtlasQuery QLB = In.Atlas->SampleLane(ESimAtlasLaneId::Left, In.CenterStationM - TanHalfSpanM, In.RoadEdge);
+            const FSimAtlasQuery QLF = In.Atlas->SampleLane(ESimAtlasLaneId::Left, In.CenterStationM + TanHalfSpanM, In.RoadEdge);
+            const FSimAtlasQuery QRB = In.Atlas->SampleLane(ESimAtlasLaneId::Right, In.CenterStationM - TanHalfSpanM, In.RoadEdge);
+            const FSimAtlasQuery QRF = In.Atlas->SampleLane(ESimAtlasLaneId::Right, In.CenterStationM + TanHalfSpanM, In.RoadEdge);
             const double SpanLR = FMath::Max(0.5, QRB.LateralOffsetM - QLB.LateralOffsetM);
             const double WRight = FMath::Clamp((TargetCenterLatM - QLB.LateralOffsetM) / SpanLR, 0.0, 1.0);
             const FVector2D PtBack = FMath::Lerp(QLB.PointM, QRB.PointM, WRight);
@@ -612,8 +630,8 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
         }
         else
         {
-            const FSimAtlasQuery QTanBack = SampleActivePathAt(In.CenterStationM - 3.0);
-            const FSimAtlasQuery QTanFwd = SampleActivePathAt(In.CenterStationM + 3.0);
+            const FSimAtlasQuery QTanBack = SampleActivePathAt(In.CenterStationM - TanHalfSpanM);
+            const FSimAtlasQuery QTanFwd = SampleActivePathAt(In.CenterStationM + TanHalfSpanM);
             LineTan = (QTanFwd.PointM - QTanBack.PointM).GetSafeNormal();
         }
         if (!LineTan.IsNearlyZero())
@@ -660,35 +678,35 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
     }
     Out.CountersteerRad = CountersteerRad;
 
-    // 30 fps / 60 fps invariant 2-DOF Butterworth-damped Frenet preview control (zeta = 0.75)
-    // with internal 2-substep integration at 30 Hz and calm standing-start lookahead.
+    // 30 fps / 60 fps invariant 2-DOF Butterworth-damped Frenet preview control (zeta = 0.77)
+    // with smooth steering actuator bandwidth (<= 11.5 Hz, tau >= 13.8 ms) and 2-substep @ 30 Hz.
     const int32 LatSubsteps = (SafeDt > 0.020) ? 2 : 1;
     const double SubDt = SafeDt / double(LatSubsteps);
-    const double SteerTauS = 1.0 / FMath::Max(2.0, Profile.SteerBandwidthHz * 2.0 * UE_DOUBLE_PI);
+    const double EffSteerBwHz = FMath::Clamp(Profile.SteerBandwidthHz, 3.0, 11.5);
+    const double SteerTauS = 1.0 / (EffSteerBwHz * 2.0 * UE_DOUBLE_PI);
     const double SteerAlpha = SimAtlasTrackerDetail::ExpAlpha(SubDt, SteerTauS);
 
     const double EffSteerPerCurvM = WheelbaseM + FMath::Clamp(Kus * V * V, -0.5, 2.5);
-    // Crisp 2-DOF Butterworth-damped Frenet preview control (zeta = 0.75):
-    // Cap LookM at 18.5 m so cross-track stiffness Ky = 1.78 * EffSteer / LookM^2 stays tight
-    // enough at 170-250 km/h to track Eau Rouge & Suzuka Spoon within +/-0.25 m without apex overshoot!
     const double CalLookTimeS = (Car.CalibratedLookaheadTimeS > 0.05)
-        ? FMath::Min(Car.CalibratedLookaheadTimeS, 0.28) : FMath::Min(Profile.LookaheadTimeS, 0.28);
-    const double BaseLookM = FMath::Clamp(V * CalLookTimeS, FMath::Max(6.5, Profile.MinLookaheadM * 0.85), 18.5);
+        ? FMath::Min(Car.CalibratedLookaheadTimeS, 0.29) : FMath::Min(Profile.LookaheadTimeS, 0.29);
+    const double BaseLookM = FMath::Clamp(V * CalLookTimeS, FMath::Max(6.5, Profile.MinLookaheadM * 0.85), 19.5);
     const double LaunchCalmW = 1.0 - SmoothStepRange(8.0, 55.0, State.TotalDistanceM);
     const double LookM = FMath::Lerp(BaseLookM, FMath::Max(BaseLookM, 28.0), LaunchCalmW);
     const double InvLd = 1.0 / FMath::Max(5.5, LookM);
-    constexpr double ButterworthInvZetaSq = 1.78; // 1 / zeta^2 for zeta = 0.75
+    constexpr double ButterworthInvZetaSq = 1.68; // 1 / zeta^2 for crisp critically-damped zeta = 0.77
     const double KyRadPerM = EffSteerPerCurvM * ButterworthInvZetaSq * (InvLd * InvLd);
     const double KpsiRadPerRad = EffSteerPerCurvM * (2.0 * InvLd);
 
-    // Upgrade 4 (SimAtlas v3) + 3-Tier Track-Limit Feedback Hierarchy:
+    // 3-Tier Track-Limit Feedback Hierarchy + Front-Slip-Capped Smooth-CBF Discipline:
     //   Tier 0 (OnAsphalt):       zero feedback
     //   Tier 1 (KerbRiding):      weak corrective feedback (gentle inward steer poise, zero hard braking)
-    //   Tier 2 (PartialOffTrack): clear negative feedback (anticipatory 2-DOF MF6.2 CBF steer + lift + brake + mild grip trim)
-    //   Tier 3 (AllFourOffTrack): very strong hard deterrence (0.00 throttle, emergency MF6.2 braking, strong inward recovery & grip trim)
+    //   Tier 2 (PartialOffTrack): clear negative feedback (front-slip-capped inward steer + lift; high-speed
+    //                             dry sweepers modulate via steer + throttle lift only unless physically past edge)
+    //   Tier 3 (AllFourOffTrack): very strong hard deterrence (0.00 throttle, emergency MF6.2 braking, NEVER bypassed)
     const double EffectiveHalfWForEdge = bEffectiveCenterlineMode ? LookHalfWM : HalfWM;
     const double WhiteLineEdgeM = FMath::Max(1.0, EffectiveHalfWForEdge - Car.HalfWidth);
-    const double HardEdgeM = FMath::Max(1.0, WhiteLineEdgeM + KerbAllowHere - 0.16);
+    const double WetTrafficEdgePadM = (bWetActiveNow && bEffectiveCenterlineMode) ? 0.12 : 0.0;
+    const double HardEdgeM = FMath::Max(1.0, WhiteLineEdgeM + KerbAllowHere - 0.16 - WetTrafficEdgePadM);
     const double BendCurvCheck = (FMath::Abs(CurvFfInvM) > FMath::Abs(QHere.SignedCurvatureInvM))
         ? CurvFfInvM : QHere.SignedCurvatureInvM;
     const bool bRightIsInsideApex = !bEffectiveCenterlineMode && (BendCurvCheck > 0.0012);
@@ -702,6 +720,19 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
     const double LiveRLatCbf = FMath::Clamp(State.FilteredLatAccelMps2 / FMath::Max(6.0, PeakLatHereMps2), 0.0, 0.98);
     const double EllipLongBudget = FMath::Sqrt(FMath::Max(0.0, 1.0 - LiveRLatCbf * LiveRLatCbf));
     const double RearSafeW = 1.0 - SmoothStepRange(0.080, 0.140, AbsRearSlip);
+
+    // Pure high-speed dry sweeper gate (physics-general, 0 per-track rules):
+    // Above 52 m/s (187 kph) with minimum Atlas speed >= 53 m/s over the next 120 m (no heavy braking zone
+    // ahead), aerodynamic drag (~4.4 m/s^2) + throttle lift modulates speed without slamming hydraulic brakes
+    // on unloaded crests or >85% lateral-G tires (e.g. Eau Rouge, 130R, Blanchimont).
+    const bool bEmergencyRacecraftBrake = bHasRacecraft
+        && (In.Racecraft->InlineTtcS < 0.85 || In.Racecraft->bYellowFlagBlocked
+            || (In.Racecraft->bHasContinuousFollow && In.Racecraft->FollowLaneWeight > 0.25 && In.Racecraft->FollowAccelCmdMps2 < -2.5));
+    const bool bHighSpeedDrySweeper = !bWetActiveNow && !bEmergencyRacecraftBrake
+        && (V >= 52.0)
+        && (GoalSpeedMps >= 52.0)
+        && (VMinNext120M >= 53.0)
+        && ((V - GoalSpeedMps) < 15.0);
 
     double OutwardEdgeBreachM = 0.0;
     double PastHardEdgeOutM = 0.0;
@@ -722,8 +753,6 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
             : 99.0;
 
         // Exact 2-DOF dynamic bicycle steer sensitivity: d(delta)/d(ay) = L/V^2 + m_front / C_alpha_F
-        // (includes real front tire slip compliance so high-speed 180 kph corrections generate real inward force,
-        // while ALWAYS staying bounded strictly inside MF6.2 alpha_peak(Fz)!).
         const double FrontCornerStiff = FMath::Max(45000.0, Car.FrontCorneringStiffNPerRad);
         const double FrontComplianceRadPerMps2 = (EffMassKg * Car.StaticFrontShare) / FrontCornerStiff;
         const double DynSteerPerAy = (WheelbaseM / FMath::Max(100.0, V * V)) + FrontComplianceRadPerMps2;
@@ -736,49 +765,67 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
             if (LiveTrackLimitTier == ESimAtlasTrackLimitTier::AllFourOffTrack)
             {
                 ActiveTrackLimitTier = ESimAtlasTrackLimitTier::AllFourOffTrack;
-                // Tier 3 (All 4 Wheels Off-Track): VERY STRONG negative feedback / hard deterrence!
+                // Tier 3 (All 4 Wheels Off-Track): VERY STRONG hard deterrence (NEVER bypassed!).
                 const double ReqAyMps2 = FMath::Clamp(ViolM * 22.0 + 6.0, 0.0, PeakLatHereMps2 * 0.78);
                 const double PhysSteerRad = ReqAyMps2 * DynSteerPerAy;
                 CbfSteerBiasRad += InwardSign * FMath::Clamp(PhysSteerRad, 0.04, 0.16);
-                CbfThrottleScale = 0.0; // Immediate hard throttle cutoff!
+                CbfThrottleScale = 0.0;
                 const double HardDecel = BaseBrakeDecel * FMath::Max(0.75, EllipLongBudget) * RearSafeW;
                 CbfAccelCapMps2 = FMath::Min(CbfAccelCapMps2, -HardDecel);
                 State.OnlineGripTrim = FMath::Clamp(State.OnlineGripTrim - 0.75 * SafeDt, 0.85, 1.02);
             }
-            else if (LiveTrackLimitTier == ESimAtlasTrackLimitTier::PartialOffTrack || ViolM > 0.14)
+            else
             {
-                if (static_cast<uint8>(ActiveTrackLimitTier) < static_cast<uint8>(ESimAtlasTrackLimitTier::PartialOffTrack))
+                const bool bPhysPartialOff = (LiveTrackLimitTier == ESimAtlasTrackLimitTier::PartialOffTrack);
+                // Smooth C^1 Tier 1 -> Tier 2 blend eliminates step-function steering & brake chatter!
+                const double Tier2W = bPhysPartialOff ? 1.0 : SmoothStepRange(0.10, 0.28, ViolM);
+                if (bPhysPartialOff || Tier2W > 0.35)
                 {
-                    ActiveTrackLimitTier = ESimAtlasTrackLimitTier::PartialOffTrack;
+                    if (static_cast<uint8>(ActiveTrackLimitTier) < static_cast<uint8>(ESimAtlasTrackLimitTier::PartialOffTrack))
+                    {
+                        ActiveTrackLimitTier = ESimAtlasTrackLimitTier::PartialOffTrack;
+                    }
                 }
-                // Tier 2 (Partial Off-Track): CLEAR negative feedback (2-DOF dynamic bicycle steer + lift + real ABS brake + grip trim).
-                const double WetSteerCalm = Car.bWetMode ? 0.68 : 1.0;
-                const double ReqAyMps2 = FMath::Clamp((ViolM * 16.0 + 1.5) * WetSteerCalm, 0.0, PeakLatHereMps2 * 0.65);
-                const double PhysSteerRad = ReqAyMps2 * DynSteerPerAy;
-                CbfSteerBiasRad += InwardSign * FMath::Clamp(PhysSteerRad, 0.0, Car.bWetMode ? 0.10 : 0.14);
-                CbfThrottleScale = FMath::Min(CbfThrottleScale, 1.0 - SmoothStepRange(0.02, 0.30, ViolM));
-                if (V > 12.0)
+                else if (ActiveTrackLimitTier == ESimAtlasTrackLimitTier::OnAsphalt)
                 {
-                    const double MaxFeasDecel = BaseBrakeDecel * FMath::Max(Car.bWetMode ? 0.38 : 0.55, EllipLongBudget) * RearSafeW;
-                    const double ReqDecel = FMath::Clamp((ViolM - 0.10) * (Car.bWetMode ? 12.0 : 18.0) + (Car.bWetMode ? 1.5 : 3.5), 0.0, MaxFeasDecel);
-                    CbfAccelCapMps2 = FMath::Min(CbfAccelCapMps2, -ReqDecel);
+                    ActiveTrackLimitTier = ESimAtlasTrackLimitTier::KerbRiding;
+                }
+
+                // Smooth inward steering proportional to barrier penetration (later strictly capped by MF6.2 alpha_peak!).
+                const double WetSteerCalm = bWetActiveNow ? 0.72 : 1.0;
+                const double Tier1Ay = FMath::Clamp(ViolM * 2.5, 0.0, PeakLatHereMps2 * 0.14);
+                const double Tier2Ay = FMath::Clamp((ViolM * 14.0 + 1.2) * WetSteerCalm, 0.0, PeakLatHereMps2 * 0.62);
+                const double ReqAyMps2 = FMath::Lerp(Tier1Ay, Tier2Ay, Tier2W);
+                const double PhysSteerRad = ReqAyMps2 * DynSteerPerAy;
+                CbfSteerBiasRad += InwardSign * FMath::Clamp(PhysSteerRad, 0.0, bWetActiveNow ? 0.10 : 0.13);
+
+                // Smooth throttle lift (restores front pitch load + aero drag before touching hydraulic brakes).
+                const double Tier1ThrScale = 1.0 - 0.08 * SmoothStepRange(0.02, 0.14, ViolM);
+                const double Tier2ThrScale = 1.0 - SmoothStepRange(0.02, 0.32, ViolM);
+                CbfThrottleScale = FMath::Min(CbfThrottleScale, FMath::Lerp(Tier1ThrScale, Tier2ThrScale, Tier2W));
+
+                // High-speed dry sweeper / high-lat-G zero-brake discipline:
+                // Never fire predictive CBF hydraulic braking while still inside legal kerb during a fast
+                // dry sweeper or high-lat-G sweep (> 48 m/s & RLat > 0.72); only apply hydraulic brake if
+                // genuinely past the legal kerb edge (PastEdgeM > 0.10) or below sweeper speeds / in wet!
+                const bool bSuppressSweeperCbfBrake = !bWetActiveNow
+                    && (bHighSpeedDrySweeper || (V >= 48.0 && LiveRLatCbf > 0.72))
+                    && (!bPhysPartialOff || PastEdgeM <= 0.10);
+                if (V > 12.0 && Tier2W > 0.05 && !bSuppressSweeperCbfBrake)
+                {
+                    const double MaxFeasDecel = BaseBrakeDecel * FMath::Max(bWetActiveNow ? 0.42 : 0.55, EllipLongBudget) * RearSafeW;
+                    const double ReqDecel = FMath::Clamp(
+                        ((ViolM - 0.10) * (bWetActiveNow ? 12.5 : 16.0) + (bWetActiveNow ? 1.8 : 2.8)) * Tier2W,
+                        0.0, MaxFeasDecel);
+                    if (ReqDecel > 0.15)
+                    {
+                        CbfAccelCapMps2 = FMath::Min(CbfAccelCapMps2, -ReqDecel);
+                    }
                 }
                 if (PastEdgeM > 0.04)
                 {
                     State.OnlineGripTrim = FMath::Clamp(State.OnlineGripTrim - 0.25 * SafeDt, 0.90, 1.02);
                 }
-            }
-            else
-            {
-                // Tier 1 (Kerb Riding): WEAK corrective feedback (gentle inward steer poise, mild throttle poise, ZERO hard brake).
-                if (ActiveTrackLimitTier == ESimAtlasTrackLimitTier::OnAsphalt)
-                {
-                    ActiveTrackLimitTier = ESimAtlasTrackLimitTier::KerbRiding;
-                }
-                const double ReqAyMps2 = FMath::Clamp(ViolM * 2.5, 0.0, PeakLatHereMps2 * 0.14);
-                const double PhysSteerRad = ReqAyMps2 * DynSteerPerAy;
-                CbfSteerBiasRad += InwardSign * FMath::Clamp(PhysSteerRad, 0.0, 0.025);
-                CbfThrottleScale = FMath::Min(CbfThrottleScale, 1.0 - 0.08 * SmoothStepRange(0.02, 0.14, ViolM));
             }
         };
 
@@ -822,12 +869,14 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
 
     double SimLatErrM = CrossTrackErrM;
     double SimHeadErrRad = HeadingErrRad;
+    double UnfulfilledFrontSteerRad = 0.0;
     for (int32 Sub = 0; Sub < LatSubsteps; ++Sub)
     {
         const double SteerEyRad = FMath::Clamp(KyRadPerM * SimLatErrM, -0.18, 0.18);
         const double SteerPsiRad = FMath::Clamp(KpsiRadPerRad * SimHeadErrRad, -0.16, 0.16);
         const double YawTargetRadS = V * CurvFfInvM;
-        const double YawDampTerm = Profile.YawDampGain * (YawTargetRadS - In.YawRateRadS) * FMath::Clamp(V / 32.0, 0.15, 1.0);
+        // Filtered yaw rate eliminates 60 Hz Chaos kerb/suspension jitter in steerRms.
+        const double YawDampTerm = Profile.YawDampGain * (YawTargetRadS - State.FilteredYawRateRadS) * FMath::Clamp(V / 32.0, 0.15, 1.0);
         double RawSteerRad = SteerFfRad + SteerEyRad + SteerPsiRad + YawDampTerm + CountersteerRad + SplitMuSteerRad + CbfSteerBiasRad;
         // Gentle C^1 inside-edge grass protection: only if car actually crosses past HardEdgeM on an inside apex,
         // nudge smoothly back inside the white line without violent countersteer or braking!
@@ -838,22 +887,21 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
             RawSteerRad += InwardNudgeSign * FMath::Clamp(PastAnyEdgeM * 0.12, 0.0, 0.06);
         }
 
-        // Dynamic MF6.2 alpha_peak(Fz) front-slip ceiling active from 8 m/s (29 kph) upward!
-        // NEVER bypass this ceiling during white-line rescue: cranking front slip past 1.18*alpha_peak
-        // drops MF6.2 lateral force and overheats fronts to 145 C, causing worse understeer washout!
-        if (V > 8.0 && Profile.FrontWashoutLimitGain > 0.05)
+        // Front-slip-capped Smooth-CBF allocation (surgical borrow from Contender C):
+        // Smoothly relaxes from 1.28*alpha_peak in slow chicanes (12..18 m/s) to 1.12*alpha_peak at
+        // high speed (>32 m/s) while preserving SteerFfRad turn-in authority. Any unfulfilled inward
+        // curvature near the outer edge converts directly into throttle lift (pitching load onto front tires!).
+        if (V > 12.0 && Profile.FrontWashoutLimitGain > 0.05)
         {
-            const double MaxFrontSlipAllowed = AlphaPeakFrontRad * ((OutwardEdgeBreachM > 0.05) ? 1.16 : 1.11);
-            const double SlipExcessPos = (RawSteerRad - FrontVelAngle) - MaxFrontSlipAllowed;
-            const double SlipExcessNeg = (-MaxFrontSlipAllowed) - (RawSteerRad - FrontVelAngle);
-            if (SlipExcessPos > 0.0)
-            {
-                RawSteerRad -= SlipExcessPos * Profile.FrontWashoutLimitGain;
-            }
-            else if (SlipExcessNeg > 0.0)
-            {
-                RawSteerRad += SlipExcessNeg * Profile.FrontWashoutLimitGain;
-            }
+            const double HighSpeedW = SmoothStepRange(18.0, 32.0, V);
+            const double SlipMult = FMath::Lerp(1.28, (OutwardEdgeBreachM > 0.05) ? 1.14 : 1.12, HighSpeedW);
+            const double MaxFrontSlipAllowed = AlphaPeakFrontRad * SlipMult;
+            const double ClampLo = FMath::Min(SteerFfRad, FrontVelAngle - MaxFrontSlipAllowed);
+            const double ClampHi = FMath::Max(SteerFfRad, FrontVelAngle + MaxFrontSlipAllowed);
+            const double ClampedFrontSteer = FMath::Clamp(RawSteerRad, ClampLo, ClampHi);
+            const double SteerClipMag = FMath::Abs(RawSteerRad - ClampedFrontSteer);
+            UnfulfilledFrontSteerRad = FMath::Max(UnfulfilledFrontSteerRad, SteerClipMag);
+            RawSteerRad = FMath::Lerp(RawSteerRad, ClampedFrontSteer, FMath::Clamp(Profile.FrontWashoutLimitGain, 0.0, 1.0));
         }
 
         if (bOnGravel && !(bHasRacecraft && In.Racecraft->bReleaseGravelSteerClamp))
@@ -864,10 +912,19 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
         RawSteerRad = FMath::Clamp(RawSteerRad, -LimitRad, LimitRad);
         State.FilteredSteerRad += SteerAlpha * (RawSteerRad - State.FilteredSteerRad);
 
-        // Kinematic error prediction for 2nd substep at 30 fps (HeadingErr = DesiredYaw - EgoYaw:
-        // +HeadingErr means ego points LEFT of desired -> moves left -> CrossTrackErrM = Target - Ego increases!).
+        // Kinematic error prediction for 2nd substep at 30 fps.
         SimLatErrM += (V * FMath::Sin(SimHeadErrRad)) * SubDt;
-        SimHeadErrRad += (YawTargetRadS - In.YawRateRadS) * SubDt;
+        SimHeadErrRad += (YawTargetRadS - State.FilteredYawRateRadS) * SubDt;
+    }
+
+    // Coupled front-slip-capped Smooth-CBF speed-trim law: if front tires hit their MF6.2 peak slip ceiling
+    // while near the outer edge, release throttle proportionally (dv/v = -0.5 * dkappa / kappa) to transfer
+    // front pitch load and tighten turn radius without slamming hydraulic brakes!
+    if (UnfulfilledFrontSteerRad > 1.e-3 && OutwardEdgeBreachM > 0.04 && V > 16.0)
+    {
+        const double UnfulfilledCurv = UnfulfilledFrontSteerRad / WheelbaseM;
+        const double SpeedTrimFrac = FMath::Clamp(0.5 * UnfulfilledCurv / FMath::Max(FMath::Abs(CurvFfInvM), 0.004), 0.0, 0.85);
+        CbfThrottleScale = FMath::Min(CbfThrottleScale, 1.0 - SpeedTrimFrac);
     }
 
     Out.SteeringNorm = float(FMath::Clamp(State.FilteredSteerRad / LimitRad, -1.0, 1.0));
@@ -904,15 +961,23 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
     double TargetBrake = 0.0;
     double TargetThrottle = 0.0;
 
-    if (RequiredForceN < -45.0)
+    // High-speed dry sweeper lift-before-brake gate: inside pure >187 kph sweepers (VMinNext120M >= 53 m/s)
+    // without emergency / Tier 3 all-4-off / deep physical off-track, shed mild overspeed via aero drag +
+    // throttle lift ONLY (TargetBrake = 0.0) instead of slamming hydraulic brakes on unloaded crests!
+    const bool bSweeperLiftOnly = bHighSpeedDrySweeper
+        && (ActiveTrackLimitTier != ESimAtlasTrackLimitTier::AllFourOffTrack)
+        && !(LiveTrackLimitTier == ESimAtlasTrackLimitTier::PartialOffTrack && PastHardEdgeOutM > 0.10);
+
+    if (RequiredForceN < -45.0 && !bSweeperLiftOnly)
     {
         const double BrakeForceReqN = -RequiredForceN;
-        // Exact caliper-torque maximum force (2 front + 2 rear wheels), accounting for front/rear balance
-        // and realistic warm sintered pad bite (~0.90 of peak hot optimum), then Bosch M5 slip-trim closes the loop!
+        // Exact caliper-torque maximum force for GT3 (2 front + 2 rear wheels), accounting for front/rear balance
+        // and realistic warm sintered pad bite (~0.86 of peak hot optimum); for EV / SU7 Ultra (regen + hydraulic),
+        // use BrakeCapacityN directly. Bosch M5 slip-trim closes the loop on both!
         const double WheelR = FMath::Max(0.15, Car.WheelRadiusM);
-        const double CaliperMaxN = (Car.BrakeTorqueFrontNm > 100.0 && Car.BrakeTorqueRearNm > 50.0)
+        const double CaliperMaxN = (Car.bGT3 && Car.BrakeTorqueFrontNm > 100.0 && Car.BrakeTorqueRearNm > 50.0)
             ? (2.0 * (Car.BrakeTorqueFrontNm + Car.BrakeTorqueRearNm) / WheelR) * 0.86 * FMath::Clamp(Phys16.BrakeFadeScale, 0.45, 1.0)
-            : FMath::Max(5000.0, Car.BrakeCapacityN(V));
+            : FMath::Max(5000.0, Car.BrakeCapacityN(V) * FMath::Clamp(Phys16.BrakeFadeScale, 0.45, 1.0));
 
         double DesiredEffPedal = FMath::Clamp(BrakeForceReqN / FMath::Max(4000.0, CaliperMaxN), 0.0, 1.0);
 
@@ -945,11 +1010,9 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
 
         // Apply physical friction-ellipse braking cap in LINEAR force space BEFORE InvertBrakePedalMap!
         // Never apply TrailBrakeShare after pedal gamma inversion (0.50^1.65 = 0.31 would starve 70% of brakes!).
-        // During heavy braking (CmdAccel < -4 m/s^2) or emergency/overspeed, honor true friction ellipse sqrt(1 - RLat^2)
-        // so Bosch M5 ABS delivers full stopping power even through slight entry kinks (e.g. Curva Grande -> Roggia).
         const bool bEmergencyBrake = (bHasRacecraft && (In.Racecraft->InlineTtcS < 0.85 || In.Racecraft->bYellowFlagBlocked))
             || (ActiveTrackLimitTier == ESimAtlasTrackLimitTier::AllFourOffTrack)
-            || (!Car.bWetMode && ActiveTrackLimitTier == ESimAtlasTrackLimitTier::PartialOffTrack && OutwardEdgeBreachM > 0.20);
+            || (!bWetActiveNow && LiveTrackLimitTier == ESimAtlasTrackLimitTier::PartialOffTrack && PastHardEdgeOutM > 0.10);
         const double PhysEllipseShare = FMath::Sqrt(FMath::Max(0.20, 1.0 - RLat * RLat));
         const double HeavyBrkW = SmoothStepRange(-2.5, -6.5, CmdAccelMps2);
         const double EffTrailCap = bEmergencyBrake
@@ -967,18 +1030,17 @@ FSimAtlasTrackerOutput FTourAILimitTracker::Step(
         State.BrakeSlipTrim = 0.0;
         if (RequiredForceN > 15.0)
         {
-            // Single-envelope friction-ellipse rear traction limit:
-            // On straights & corner exits (RLat < 0.45), allows immediate 1.00 WOT (letting Bosch/GT3 TC
-            // & rear slip guard handle low-gear torque cleanly instead of capping 1st/2nd gear at 0.65!).
-            // Under heavy mid-corner lateral load (RLat >= 0.45), shapes throttle cleanly along friction ellipse.
+            // Single-envelope friction-ellipse driven-axle traction limit (RWD for GT3, AWD for SU7 Ultra):
             const double EngineMaxN = FMath::Max(500.0, FTourAIMultiLaneAtlas::EvalRealDriveForceN(Car, V));
             const double RearLatEllip = FMath::Sqrt(FMath::Max(0.10, 1.0 - RLat * RLat));
-            const double RearFzAxle = 2.0 * FzRearWheelN;
-            const double RearTractionMaxN = FMath::Max(
+            const double DrivenFzAxle = (Car.DrivenGripFraction > 0.85)
+                ? (2.0 * (FzFrontWheelN + FzRearWheelN))
+                : (2.0 * FzRearWheelN);
+            const double DrivenTractionMaxN = FMath::Max(
                 1000.0,
-                RearFzAxle * Car.DriveGrip * ThermalGripScale * CombinedWetGrip * Profile.ThrottleGripUse * RearLatEllip);
+                DrivenFzAxle * Car.DriveGrip * ThermalGripScale * CombinedWetGrip * Profile.ThrottleGripUse * RearLatEllip);
             const double CornerTractionW = SmoothStepRange(0.45, 0.85, RLat);
-            const double EffectiveCapN = FMath::Lerp(EngineMaxN, FMath::Min(EngineMaxN, RearTractionMaxN), CornerTractionW);
+            const double EffectiveCapN = FMath::Lerp(EngineMaxN, FMath::Min(EngineMaxN, DrivenTractionMaxN), CornerTractionW);
             const double DesiredForce = FMath::Min(RequiredForceN, EffectiveCapN);
 
             // On straights & corner exits (RLat < 0.50), whenever SpeedErrMps > 0.15 m/s and not capped

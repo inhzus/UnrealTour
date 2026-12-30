@@ -1559,6 +1559,8 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
     BrakeTorqueFrontNm = TourBrakeHardware::FullPedalTorqueNm(Profile.Hardware, true);
     BrakeTorqueRearNm = TourBrakeHardware::FullPedalTorqueNm(Profile.Hardware, false);
     BrakeAttackTauS = Profile.Hardware.Master.AttackTauS;
+    BrakePedalDeadzone = Profile.Controller.Pedal.AnalogDeadzone;
+    BrakePedalExponent = Profile.Controller.Pedal.AnalogExponent;
 
     // AI 4.0 Layer 1 physics self-calibration from real SI chassis, tire, aero & ABS hardware specs.
     TourAI::FVehiclePhysicsInput PhysIn;
@@ -2107,12 +2109,12 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
         Profile.ThrottleGripUse = SharedPlan.SpeedConfig.ThrottleGripUse;
     }
 
-    // AI 5.0 SimAtlas v3 Layer 0: Build 4-lane Physics 1.6-exact Atlas for GT3 vehicles
-    // with owner-approved slight legal FIA kerb usage (DefaultApexKerbAllowanceM / DefaultExitKerbAllowanceM)
-    // while keeping legacy non-SimAtlas plans & TourRacingDriverTests.cpp 100% untouched!
+    // AI 5.0 SimAtlas Layer 0: Build 4-lane Physics-exact Atlas for GT3 & Ultra (SU7 Ultra) vehicles
+    // with owner-approved slight legal FIA kerb usage on Dry GT3 High while keeping legacy non-SimAtlas
+    // plans & TourRacingDriverTests.cpp 100% untouched!
     SimAtlas = TourAI::FTourAIMultiLaneAtlas();
     SimAtlasState.Reset();
-    if (bUseSimAtlas && Car.bGT3 && SharedPlan.IsValid() && LinePointsM.Num() == CenterPointsM.Num())
+    if (bUseSimAtlas && (Car.bGT3 || Car.bUltra) && SharedPlan.IsValid() && LinePointsM.Num() == CenterPointsM.Num())
     {
         const int32 N = CenterPointsM.Num();
         const double MaxSpeedMps = SolveTopSpeedMps(Car, SpeedCapKph);
@@ -2129,11 +2131,11 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
             FastOffsetsM[I] = SharedPlan.Samples[I].LateralOffsetM;
         }
 
-        // Solve legal kerb-riding Fast geometry once per (RouteHash, KerbAllowance, Difficulty) on DRY tracks only!
-        // Real GT3 racecraft: stay strictly off slippery painted kerbs in Wet weather (0.00 m kerb allowance when bWetMode).
-        const double EffApexKerbM = (!Car.bWetMode && Profile.Tier == EAIDifficulty::High)
+        // Solve legal kerb-riding Fast geometry once per (RouteHash, KerbAllowance, Difficulty) on DRY GT3 High only!
+        // Real GT3 racecraft: stay strictly off slippery painted kerbs in Wet weather; Ultra road cars stay inside white lines.
+        const double EffApexKerbM = (Car.bGT3 && !Car.bWetMode && Profile.Tier == EAIDifficulty::High)
             ? TourAI::SimAtlasCal::DefaultApexKerbAllowanceM : 0.0;
-        const double EffExitKerbM = (!Car.bWetMode && Profile.Tier == EAIDifficulty::High)
+        const double EffExitKerbM = (Car.bGT3 && !Car.bWetMode && Profile.Tier == EAIDifficulty::High)
             ? TourAI::SimAtlasCal::DefaultExitKerbAllowanceM : 0.0;
         if (EffApexKerbM > 1.e-4 || EffExitKerbM > 1.e-4)
         {
@@ -2743,8 +2745,8 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double CapWaterMm = bLiveWetActive ? LastLocalWaterDepthMm : -1.0;
     CachedCapability = BuildCapabilityView(V, ThermalGripScale, DirtyDfScale, CapWaterMm, LocalWetMuRatio);
 
-    // AI 5.0 SimAtlas Layer 2: Physics-matched energy/caliper-inverse Limit-Tracker for GT3.
-    if (bUseSimAtlas && Car.bGT3 && SimAtlas.IsValid())
+    // AI 5.0 SimAtlas Layer 2: Physics-matched energy/caliper-inverse Limit-Tracker for GT3 & Ultra.
+    if (bUseSimAtlas && (Car.bGT3 || Car.bUltra) && SimAtlas.IsValid())
     {
         // Project directly onto CenterLine so CenterStationM & CenterLatM match SimAtlas knots 1:1 (0 m drift!).
         const bool bHasCenter = CenterLine.Points.Num() >= 4;

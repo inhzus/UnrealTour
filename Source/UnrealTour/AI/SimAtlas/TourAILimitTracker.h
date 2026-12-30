@@ -64,6 +64,7 @@ namespace TourAI
         double SteadyBrakeTimeS = 0.0;
         double BrakeSlipTrim = 0.0;
         double FilteredLatAccelMps2 = 0.0;
+        double FilteredYawRateRadS = 0.0;
         double OnlineGripTrim = 1.0; // Bounded [0.92..1.03] online model-vs-960Hz grip adaptation
         bool bInitialized = false;
 
@@ -80,6 +81,7 @@ namespace TourAI
             SteadyBrakeTimeS = 0.0;
             BrakeSlipTrim = 0.0;
             FilteredLatAccelMps2 = 0.0;
+            FilteredYawRateRadS = 0.0;
             OnlineGripTrim = 1.0;
             bInitialized = false;
         }

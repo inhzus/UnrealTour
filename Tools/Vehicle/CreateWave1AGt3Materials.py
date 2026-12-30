@@ -218,72 +218,31 @@ def import_textures(prefix, dest, tex_list):
 
 
 def build_coachwork_opaque_impl(dest, name, tex, two_sided):
-    """Opaque single-UV PBR with MinRoughness floor, SpinSpeed motion sheen, and optional
-    forged-wheel metallic/specular calibration."""
+    """Opaque single-UV PBR with MinRoughness floor, SpinSpeed/BlurAlpha azimuthal sidewall blur &
+    static-spoke handover (Visuals 3.1B), and forged-wheel metallic/specular calibration."""
     mat = get_material(dest, name)
     mat.set_editor_property("two_sided", two_sided)
     mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
     mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
-    base = tex_param(mat, "BaseColorTex", tex[("WHEEL", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
+    uv0 = expression(mat, "TextureCoordinate", -980, -480, coordinate_index=0)
+    base_obj = expression(
+        mat, "TextureObjectParameter", -980, -340,
+        parameter_name="BaseColorTex",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_COLOR,
+        texture=tex[("WHEEL", "BaseColor")],
+    )
     mr = tex_param(mat, "MRTex", tex[("WHEEL", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
     nrm = tex_param(mat, "NormalTex", tex[("WHEEL", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
 
     b_scale = scalar(mat, "BaseColorScale", 1.0, -540, -560)
     b_lift = scalar(mat, "BaseColorLift", 0.0, -540, -460)
-    brake_dust = scalar(mat, "BrakeDust01", 0.0, -540, 740)
+    floor = scalar(mat, "MinRoughness", 0.16, -540, 520)
+    spin = scalar(mat, "SpinSpeed", 0.0, -540, 620)
+    blur_alpha = scalar(mat, "BlurAlpha", 0.0, -540, 690)
+    brake_dust = scalar(mat, "BrakeDust01", 0.0, -540, 760)
     disc_norm = scalar(mat, "BrakeDiscTempNorm", 0.0, -980, 740)
     disc_enable = scalar(mat, "BrakeDiscGlowEnable", 0.0, -980, 840)
-    b_inputs = []
-    for pname in ("BaseRGB", "Scale", "Lift", "Dust", "GlowEnable"):
-        pin = u.CustomInput()
-        pin.set_editor_property("input_name", pname)
-        b_inputs.append(pin)
-    base_cal = expression(
-        mat, "Custom", -220, -400,
-        description="Forged wheel albedo calibration + Wave 4 progressive brake dust",
-        inputs=b_inputs,
-        output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
-        code="float d = saturate(Dust) * step(0.5, GlowEnable); float3 cal = saturate(BaseRGB * Scale + Lift); return saturate(cal * lerp(float3(1.0, 1.0, 1.0), float3(0.74, 0.72, 0.70), d));",
-    )
-    wire(base, base_cal, "BaseRGB", "RGB")
-    wire(b_scale, base_cal, "Scale")
-    wire(b_lift, base_cal, "Lift")
-    wire(brake_dust, base_cal, "Dust")
-    wire(disc_enable, base_cal, "GlowEnable")
-    output(base_cal, "BASE_COLOR")
 
-    floor = scalar(mat, "MinRoughness", 0.16, -540, 520)
-    spin = scalar(mat, "SpinSpeed", 0.0, -540, 660)
-    # High-RPM wheel radial sheen & Wave 4 brake dust roughness lift
-    r_inputs = []
-    for pname in ("Rough", "Floor", "Spin", "Dust", "GlowEnable"):
-        pin = u.CustomInput()
-        pin.set_editor_property("input_name", pname)
-        r_inputs.append(pin)
-    rough = expression(
-        mat, "Custom", -220, 60,
-        description="Roughness floor with high-RPM wheel radial sheen & Wave 4 brake dust",
-        inputs=r_inputs,
-        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
-        code="float baseR = max(Rough, Floor); float rSpin = lerp(baseR, max(baseR, 0.36), saturate(Spin) * 0.38); return clamp(rSpin + saturate(Dust) * step(0.5, GlowEnable) * 0.14, 0.04, 0.98);",
-    )
-    wire(mr, rough, "Rough", "G")
-    wire(floor, rough, "Floor")
-    wire(spin, rough, "Spin")
-    wire(brake_dust, rough, "Dust")
-    wire(disc_enable, rough, "GlowEnable")
-    output(rough, "ROUGHNESS")
-
-    m_scale = scalar(mat, "MetallicScale", 1.0, -540, -240)
-    metal_scaled = wire(mul(mat, mr, m_scale, -340, -180, a_pin="B", b_pin=""),
-                        expression(mat, "Saturate", -200, -180), "Input")
-    output(metal_scaled, "METALLIC")
-    output(scalar(mat, "SpecularLevel", 0.5, -220, -280), "SPECULAR")
-    output(mr, "AMBIENT_OCCLUSION", "R")
-    output(nrm, "NORMAL", "RGB")
-
-    # Visuals 2.2B Wave 2 + Visuals 3.0 Wave 4: Physical brake-disc thermal blackbody glow
-    # + analytic warm crimson-orange reflection/bounce inside wheel rim barrel & inner spokes.
     wpos = expression(mat, "WorldPosition", -1240, 960)
     local_pos = expression(
         mat, "TransformPosition", -980, 960,
@@ -298,6 +257,151 @@ def build_coachwork_opaque_impl(dest, name, tex, two_sided):
         transform_type=u.MaterialVectorCoordTransform.TRANSFORM_LOCAL,
     )
     wire(norm_ws, local_nrm, "")
+
+    b_inputs = []
+    for pname in ("BaseTex", "UV0", "LP", "LN", "Spin", "BlurA", "Scale", "Lift", "Dust", "GlowEnable"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        b_inputs.append(pin)
+    base_cal = expression(
+        mat, "Custom", -220, -400,
+        description="Visuals 3.1B Tire sidewall azimuthal speed blur, static-spoke blur handover & brake dust",
+        inputs=b_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+        code="""
+float3 col = Texture2DSample(BaseTex, BaseTexSampler, UV0).rgb;
+float r = length(LP.xz);
+float spinBlur = smoothstep(0.16, 0.78, saturate(Spin));
+float blurA = saturate(BlurA);
+
+if (GlowEnable < 0.5 && spinBlur > 1e-3)
+{
+    float3 nLoc = normalize(LN + float3(0.0, 1e-5, 0.0));
+    float sidewallMask = smoothstep(0.45, 0.72, abs(nLoc.y)) * smoothstep(20.5, 22.8, r) * (1.0 - smoothstep(32.0, 35.0, r));
+    if (sidewallMask > 1e-3)
+    {
+        float3 tSpin = float3(-LP.z, 0.0, LP.x) / max(r, 1e-3);
+        float3 dPdx = ddx(LP);
+        float3 dPdy = ddy(LP);
+        float a = dot(dPdx, dPdx);
+        float b = dot(dPdx, dPdy);
+        float c = dot(dPdy, dPdy);
+        float det = a * c - b * b;
+        float2 dUV = float2(0.0, 0.0);
+        if (abs(det) > 1e-6)
+        {
+            float invDet = 1.0 / det;
+            float sx = (c * dot(tSpin, dPdx) - b * dot(tSpin, dPdy)) * invDet;
+            float sy = (a * dot(tSpin, dPdy) - b * dot(tSpin, dPdx)) * invDet;
+            dUV = ddx(UV0) * sx + ddy(UV0) * sy;
+            float dLen = length(dUV);
+            if (dLen > 0.032) dUV *= (0.032 / dLen);
+        }
+        float mipB = spinBlur * 3.8;
+        float span = lerp(1.5, 6.0, spinBlur);
+        float3 acc = Texture2DSampleBias(BaseTex, BaseTexSampler, UV0 + dUV * (-1.5 * span), mipB).rgb
+                   + Texture2DSampleBias(BaseTex, BaseTexSampler, UV0 + dUV * (-0.5 * span), mipB).rgb
+                   + Texture2DSampleBias(BaseTex, BaseTexSampler, UV0 + dUV * ( 0.5 * span), mipB).rgb
+                   + Texture2DSampleBias(BaseTex, BaseTexSampler, UV0 + dUV * ( 1.5 * span), mipB).rgb;
+        float3 mipAvg = Texture2DSampleBias(BaseTex, BaseTexSampler, UV0, 5.2).rgb;
+        float3 blurred = lerp(acc * 0.25, mipAvg, 0.48 * spinBlur);
+        float chroma = max(blurred.r, max(blurred.g, blurred.b)) - min(blurred.r, min(blurred.g, blurred.b));
+        float3 neutralTire = float3(0.022, 0.023, 0.025);
+        float ringBand = smoothstep(23.5, 25.2, r) * (1.0 - smoothstep(28.8, 30.8, r));
+        float3 pirelliRing = lerp(neutralTire, blurred * 0.72 + float3(0.038, 0.028, 0.004) * saturate(chroma * 6.0) * ringBand, 0.65);
+        col = lerp(col, lerp(blurred, pirelliRing, spinBlur * 0.75), spinBlur * sidewallMask);
+    }
+}
+
+float3 cal = saturate(col * Scale + Lift);
+if (GlowEnable >= 0.5 && blurA > 1e-3)
+{
+    float spokeMask = smoothstep(7.5, 10.5, r) * (1.0 - smoothstep(22.2, 24.8, r)) * smoothstep(3.2, 7.2, abs(LP.y));
+    cal *= lerp(1.0, 0.24, blurA * spokeMask);
+}
+
+float d = saturate(Dust) * step(0.5, GlowEnable);
+return saturate(cal * lerp(float3(1.0, 1.0, 1.0), float3(0.74, 0.72, 0.70), d));
+""",
+    )
+    wire(base_obj, base_cal, "BaseTex")
+    wire(uv0, base_cal, "UV0")
+    wire(local_pos, base_cal, "LP")
+    wire(local_nrm, base_cal, "LN")
+    wire(spin, base_cal, "Spin")
+    wire(blur_alpha, base_cal, "BlurA")
+    wire(b_scale, base_cal, "Scale")
+    wire(b_lift, base_cal, "Lift")
+    wire(brake_dust, base_cal, "Dust")
+    wire(disc_enable, base_cal, "GlowEnable")
+    output(base_cal, "BASE_COLOR")
+
+    # High-RPM wheel radial sheen, static-spoke blur damping & Wave 4 brake dust roughness lift
+    r_inputs = []
+    for pname in ("Rough", "Floor", "Spin", "BlurA", "LP", "Dust", "GlowEnable"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        r_inputs.append(pin)
+    rough = expression(
+        mat, "Custom", -220, 60,
+        description="Roughness floor with high-RPM wheel radial sheen, spoke blur damping & Wave 4 brake dust",
+        inputs=r_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="""
+float baseR = max(Rough, Floor);
+float rSpin = lerp(baseR, max(baseR, 0.36), saturate(Spin) * 0.38);
+float r = length(LP.xz);
+if (GlowEnable >= 0.5 && BlurA > 1e-3)
+{
+    float spokeMask = smoothstep(7.5, 10.5, r) * (1.0 - smoothstep(22.2, 24.8, r)) * smoothstep(3.2, 7.2, abs(LP.y));
+    rSpin = lerp(rSpin, max(rSpin, 0.80), saturate(BlurA) * spokeMask);
+}
+return clamp(rSpin + saturate(Dust) * step(0.5, GlowEnable) * 0.14, 0.04, 0.98);
+""",
+    )
+    wire(mr, rough, "Rough", "G")
+    wire(floor, rough, "Floor")
+    wire(spin, rough, "Spin")
+    wire(blur_alpha, rough, "BlurA")
+    wire(local_pos, rough, "LP")
+    wire(brake_dust, rough, "Dust")
+    wire(disc_enable, rough, "GlowEnable")
+    output(rough, "ROUGHNESS")
+
+    m_scale = scalar(mat, "MetallicScale", 1.0, -540, -240)
+    m_inputs = []
+    for pname in ("Metal", "MScale", "BlurA", "LP", "GlowEnable"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        m_inputs.append(pin)
+    metal_scaled = expression(
+        mat, "Custom", -200, -180,
+        description="MetallicScale with static-spoke blur handover attenuation",
+        inputs=m_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="""
+float m = saturate(Metal * MScale);
+if (GlowEnable >= 0.5 && BlurA > 1e-3)
+{
+    float r = length(LP.xz);
+    float spokeMask = smoothstep(7.5, 10.5, r) * (1.0 - smoothstep(22.2, 24.8, r)) * smoothstep(3.2, 7.2, abs(LP.y));
+    m = lerp(m, m * 0.18, saturate(BlurA) * spokeMask);
+}
+return m;
+""",
+    )
+    wire(mr, metal_scaled, "Metal", "B")
+    wire(m_scale, metal_scaled, "MScale")
+    wire(blur_alpha, metal_scaled, "BlurA")
+    wire(local_pos, metal_scaled, "LP")
+    wire(disc_enable, metal_scaled, "GlowEnable")
+    output(metal_scaled, "METALLIC")
+    output(scalar(mat, "SpecularLevel", 0.5, -220, -280), "SPECULAR")
+    output(mr, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+
+    # Visuals 2.2B Wave 2 + Visuals 3.0 Wave 4: Physical brake-disc thermal blackbody glow
+    # + analytic warm crimson-orange reflection/bounce inside wheel rim barrel & inner spokes.
     disc_inputs = []
     for pname in ("LP", "LN", "BaseRGB", "TempNorm", "GlowEnable"):
         pin = u.CustomInput()
@@ -357,7 +461,7 @@ return directGlow + rimBounce;
     )
     wire(local_pos, disc_glow, "LP")
     wire(local_nrm, disc_glow, "LN")
-    wire(base, disc_glow, "BaseRGB", "RGB")
+    wire(base_cal, disc_glow, "BaseRGB")
     wire(disc_norm, disc_glow, "TempNorm")
     wire(disc_enable, disc_glow, "GlowEnable")
     output(disc_glow, "EMISSIVE_COLOR")

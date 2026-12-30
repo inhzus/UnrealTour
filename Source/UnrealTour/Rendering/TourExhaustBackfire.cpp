@@ -344,6 +344,34 @@ namespace TourExhaustBackfire
 		return 1.0f;
 	}
 
+	void ResolveBounceLightWetResponse(
+		const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos,
+		float& OutDiffuseScale,
+		float& OutSpecularScale,
+		float& OutSourceRadiusCm)
+	{
+		using TourAtmosphere::ETourResolvedWeatherState;
+		OutDiffuseScale = 1.0f;
+		OutSpecularScale = 1.0f;
+		OutSourceRadiusCm = Constants::BounceLightSourceRadiusCm;
+
+		const ETourResolvedWeatherState State =
+			TourAtmosphere::ResolveInitialWeatherState(ResolvedAtmos.Weather);
+		if (State == ETourResolvedWeatherState::HeavyRain)
+		{
+			// Damp diffuse tarmac wash while preserving full crisp wet specular backfire glint.
+			OutDiffuseScale = 0.58f;
+			OutSpecularScale = 1.00f;
+			OutSourceRadiusCm = 13.5f;
+		}
+		else if (State == ETourResolvedWeatherState::LightRain)
+		{
+			OutDiffuseScale = 0.72f;
+			OutSpecularScale = 1.00f;
+			OutSourceRadiusCm = 13.0f;
+		}
+	}
+
 	// ============================================================================
 	// FTourExhaustBackfireController (Pure Zero-Alloc State Machine & Thermal Curve)
 	// ============================================================================
@@ -1078,15 +1106,22 @@ void UTourExhaustBackfireComponent::ApplyEvalToComponents(
 	{
 		const TourAtmosphere::FTourResolvedAtmosphere ActiveAtmos = FTourLookDev::GetActiveAtmosphere();
 		const float AtmosBounceScale = TourExhaustBackfire::ResolveBounceLightAtmosphereScale(ActiveAtmos);
-		const TourAtmosphere::ETourResolvedWeatherState WeatherState =
-			TourAtmosphere::ResolveInitialWeatherState(ActiveAtmos.Weather);
-		const bool bWetRainSoften = TourAtmosphere::IsRainWeatherState(WeatherState);
-		const float TargetSourceRadiusCm = bWetRainSoften
-			? 18.0f
-			: TourExhaustBackfire::Constants::BounceLightSourceRadiusCm;
+		float TargetDiffuseScale = 1.0f;
+		float TargetSpecularScale = 1.0f;
+		float TargetSourceRadiusCm = TourExhaustBackfire::Constants::BounceLightSourceRadiusCm;
+		TourExhaustBackfire::ResolveBounceLightWetResponse(
+			ActiveAtmos, TargetDiffuseScale, TargetSpecularScale, TargetSourceRadiusCm);
 		if (!FMath::IsNearlyEqual(BounceLight->SourceRadius, TargetSourceRadiusCm, 0.25f))
 		{
 			BounceLight->SetSourceRadius(TargetSourceRadiusCm);
+		}
+		if (!FMath::IsNearlyEqual(BounceLight->DiffuseScale, TargetDiffuseScale, 0.01f))
+		{
+			BounceLight->DiffuseScale = TargetDiffuseScale;
+		}
+		if (!FMath::IsNearlyEqual(BounceLight->SpecularScale, TargetSpecularScale, 0.01f))
+		{
+			BounceLight->SpecularScale = TargetSpecularScale;
 		}
 
 		const float AppliedBounceCd = Eval.BounceLightCandelas * AtmosBounceScale;

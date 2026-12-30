@@ -873,6 +873,25 @@ void ATourDriver::InitDrive()
         {
             bTvBroadcastCamera = true;
         }
+        FString CameraViewArg;
+        if (FParse::Value(CmdLine, TEXT("TourCameraView="), CameraViewArg, false))
+        {
+            if (CameraViewArg.Equals(TEXT("Hood"), ESearchCase::IgnoreCase))
+            {
+                Chase.View = FTourChaseCamera::EView::Hood;
+                bTvBroadcastCamera = false;
+            }
+            else if (CameraViewArg.Equals(TEXT("Far"), ESearchCase::IgnoreCase))
+            {
+                Chase.View = FTourChaseCamera::EView::Far;
+                bTvBroadcastCamera = false;
+            }
+            else if (CameraViewArg.Equals(TEXT("Close"), ESearchCase::IgnoreCase))
+            {
+                Chase.View = FTourChaseCamera::EView::Close;
+                bTvBroadcastCamera = false;
+            }
+        }
         if (bTvBroadcastCamera && FParse::Param(CmdLine, TEXT("TourTvAutoBattle")))
         {
             TvDirector.SetAutoBattleEnabled(true);

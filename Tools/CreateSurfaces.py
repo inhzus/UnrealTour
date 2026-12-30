@@ -364,20 +364,22 @@ output(base,"BASE_COLOR")
 output(node("Constant",-410,340,r=.44),"SPECULAR")
 save()
 
-# Dynamic tire skidmark ribbon material (Item 204 / RFC Item 198 Section 3.3).
-# Translucent Unlit dark-rubber / dirt-track ribbon driven by VertexColor RGBA:
+# Dynamic tire skidmark ribbon material (Item 204 / Visuals 3.1B Lit Shadow & Wet-Sheen Upgrade).
+# Translucent DefaultLit (TLM_SURFACE) dark-rubber / dirt-track ribbon driven by VertexColor RGBA:
 # - RGB: physical surface tint (jet-black carbon rubber on asphalt vs warm tan gravel/grass track-out)
 # - A:   physical slip-power / T_flash opacity
 # - UV0.x: [0..1] lateral across tire tread for soft feathered edges (never hard razor strips)
 # - UV0.y: cumulative distance (m) for subtle longitudinal tire-grain / rib texture
 # - UV1.x: monotonic ring-buffer quad serial for zero-CPU oldest-10% tail fade
 # - UV1.y: lateral drift-smear factor [0..1] (0 = longitudinal striations, 1 = wide smeared drift band)
-# Item 164 anti-ghosting & 4K hygiene: MSM_UNLIT, output_translucent_velocity=False,
-# zero Lumen GI/Reflections, zero shadow/DF overhead.
+# Visuals 3.1B: MSM_DEFAULT_LIT + TLM_SURFACE grounds skidmarks into directional shadows and bridges,
+# couples roughness/specular live to MPC_TourWeather.GlobalWetness, and preserves strict Item 164
+# anti-ghosting & RT-pool neutrality (output_translucent_velocity=False, no SSR, no FrontLayer).
 mat = material("M_DynamicSkidmark")
 mat.set_editor_property("two_sided", False)
 mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
-mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+mat.set_editor_property("translucency_lighting_mode", u.TranslucencyLightingMode.TLM_SURFACE)
 mat.set_editor_property("allow_front_layer_translucency", False)
 mat.set_editor_property("screen_space_reflections", False)
 mat.set_editor_property("output_translucent_velocity", False)
@@ -394,15 +396,36 @@ assert weather_mpc, "Missing /Game/Rendering/MPC_TourWeather (run CreateWeatherA
 skid_wet = node("CollectionParameter", -1040, 600, collection=weather_mpc, parameter_name="GlobalWetness")
 skid_showroom = node("CollectionParameter", -1040, 720, collection=weather_mpc, parameter_name="ShowroomMask")
 
-skid_color = custom(-520, -260, "Dynamic skidmark rubber and dirt tint", """
+skid_color = custom(-520, -260, "Visuals 3.1B Lit shadow & wet-aware skidmark rubber/dirt albedo", """
 float2 c = floor(float2(UV0.x * 18.0, UV0.y * 42.0));
 float h = frac(sin(dot(c, float2(127.1, 311.7))) * 43758.5453);
 float grain = 0.88 + 0.12 * h;
-return saturate(Col * grain * Exposure);
-""", 3, Col=(skid_vc, ""), UV0=skid_uv0, Exposure=skid_exposure)
-output(skid_color, "EMISSIVE_COLOR")
+float wet = saturate(GlobalWet) * saturate(Showroom);
+// Wet rubber & damp dirt darken subtly as water fills asphalt micro-pores
+float wetDark = lerp(1.0, 0.65, wet);
+return saturate(Col * grain * Exposure * wetDark);
+""", 3, Col=(skid_vc, ""), UV0=skid_uv0, Exposure=skid_exposure, GlobalWet=skid_wet, Showroom=skid_showroom)
+output(skid_color, "BASE_COLOR")
 
-skid_opacity = custom(-520, 60, "Dynamic skidmark lateral feather, tread grain, and ring tail fade", """
+skid_rough = custom(-520, -120, "Visuals 3.1B Wetness-coupled skidmark roughness (matte dry rubber -> glossy wet film)", """
+float wet = saturate(GlobalWet) * saturate(Showroom);
+// Gravel/grass dirt track-out has higher albedo than carbon-black rubber (0.005)
+float luma = dot(Col, float3(0.299, 0.587, 0.114));
+float dirtMask = smoothstep(0.03, 0.10, luma);
+float dryR = lerp(0.76, 0.88, dirtMask);
+float wetR = lerp(0.14, 0.34, dirtMask);
+return clamp(lerp(dryR, wetR, wet), 0.10, 0.94);
+""", 1, Col=(skid_vc, ""), GlobalWet=skid_wet, Showroom=skid_showroom)
+output(skid_rough, "ROUGHNESS")
+
+skid_spec = custom(-520, -10, "Visuals 3.1B Wetness-coupled skidmark dielectric specular", """
+float wet = saturate(GlobalWet) * saturate(Showroom);
+return lerp(0.32, 0.64, wet);
+""", 1, GlobalWet=skid_wet, Showroom=skid_showroom)
+output(skid_spec, "SPECULAR")
+output(node("Constant", -520, -340, r=0.0), "METALLIC")
+
+skid_opacity = custom(-520, 120, "Dynamic skidmark lateral feather, tread grain, and ring tail fade", """
 // Soft lateral feathering across UV0.x so ribbon edges blend seamlessly into asphalt
 float edge = smoothstep(0.0, 0.12, UV0.x) * smoothstep(0.0, 0.12, 1.0 - UV0.x);
 
@@ -433,14 +456,52 @@ float tailFade = (HeadSerial > 0.5 && age >= 0.0)
     ? saturate((Capacity - age) / max(FadeQuads, 1.0))
     : 1.0;
 
-// Damp dry-rubber skidmarks slightly on wet/puddled surfaces so black rubber doesn't float above water reflections
-float wetDamp = lerp(1.0, 0.58, saturate(GlobalWet) * saturate(Showroom));
+// Restrained wet attenuation so wet lit rubber ribbons integrate naturally with damp asphalt reflections
+float wetDamp = lerp(1.0, 0.68, saturate(GlobalWet) * saturate(Showroom));
 
 return saturate(Alpha * edge * pattern * tailFade * wetDamp);
 """, 1, Alpha=(skid_vc, "A"), UV0=skid_uv0, UV1=skid_uv1,
     HeadSerial=skid_head, Capacity=skid_cap, FadeQuads=skid_fade,
     GlobalWet=skid_wet, Showroom=skid_showroom)
 output(skid_opacity, "OPACITY")
+save()
+
+# Visuals 3.1B: Single-draw-call dry-track titanium undertray bottoming sparks material.
+# Additive Unlit velocity-aligned spark streaks (UV0.x = 0 tail -> 1 hot incandescent tip,
+# UV0.y = [0..1] streak cross-width, UV1.x = normalized age [0..1], VC.rgb = HDR color, VC.a = intensity).
+# Zero RT pool overhead, output_translucent_velocity=False, no SSR, no FrontLayer.
+mat = material("M_UndertraySparks")
+mat.set_editor_property("two_sided", True)
+mat.set_editor_property("blend_mode", u.BlendMode.BLEND_ADDITIVE)
+mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+mat.set_editor_property("allow_front_layer_translucency", False)
+mat.set_editor_property("screen_space_reflections", False)
+mat.set_editor_property("output_translucent_velocity", False)
+
+sp_vc = node("VertexColor", -960, -200)
+sp_uv0 = node("TextureCoordinate", -960, 0, coordinate_index=0)
+sp_uv1 = node("TextureCoordinate", -960, 140, coordinate_index=1)
+sp_show = node("CollectionParameter", -960, 280, collection=weather_mpc, parameter_name="ShowroomMask")
+
+sp_emissive = custom(-420, -60, "Visuals 3.1B Titanium skid-block incandescent white-gold -> amber spark streak", """
+float show = saturate(Showroom);
+if (show <= 1e-4) return float3(0.0, 0.0, 0.0);
+// UV0.x: 0 = cooling trailing tail, 1 = incandescent titanium spark head
+// UV0.y: 0.5 = streak centerline
+float vDist = abs(UV0.y - 0.5) * 2.0;
+float coreW = pow(saturate(1.0 - vDist), 2.6);
+float axialProfile = smoothstep(0.0, 0.25, UV0.x) * (1.0 - smoothstep(0.86, 1.0, UV0.x));
+float headHot = pow(saturate(UV0.x), 2.2) * (1.0 - smoothstep(0.88, 1.0, UV0.x));
+float age = saturate(UV1.x);
+// Titanium oxidation blackbody ramp: incandescent white-gold tip -> bright amber-orange tail
+float3 whiteGold = float3(1.00, 0.88, 0.52);
+float3 hotAmber  = float3(1.00, 0.36, 0.03);
+float3 coolEmber = float3(0.95, 0.14, 0.01);
+float3 bodyCol = lerp(lerp(hotAmber, whiteGold, headHot * (1.0 - 0.65 * age)), coolEmber, age * 0.85);
+float rad = lerp(2.2, 11.5, headHot * (1.0 - 0.55 * age)) * Alpha * coreW * axialProfile * show;
+return Col * bodyCol * rad;
+""", 3, Col=(sp_vc, ""), Alpha=(sp_vc, "A"), UV0=sp_uv0, UV1=sp_uv1, Showroom=sp_show)
+output(sp_emissive, "EMISSIVE_COLOR")
 save()
 
 # Single-draw-call tire smoke, gravel dust, and grass mist billboard material

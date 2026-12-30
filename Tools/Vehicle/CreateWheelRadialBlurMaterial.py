@@ -82,33 +82,41 @@ def main():
     spin_speed = node(mat, "ScalarParameter", -1100, 40, parameter_name="SpinSpeed", default_value=0.0)
     disc_temp = node(mat, "ScalarParameter", -1100, 160, parameter_name="BrakeDiscTempNorm", default_value=0.0)
     brake_dust = node(mat, "ScalarParameter", -1100, 280, parameter_name="BrakeDust01", default_value=0.0)
+    spoke_count = node(mat, "ScalarParameter", -1100, 380, parameter_name="SpokeCount", default_value=10.0)
+    rim_lip = node(mat, "ScalarParameter", -1100, 480, parameter_name="RimLipHighlight", default_value=0.28)
+    spoke_density = node(mat, "ScalarParameter", -1100, 580, parameter_name="SpokeDensity", default_value=0.44)
     rim_tint = node(
         mat,
         "VectorParameter",
         -1100,
-        420,
+        700,
         parameter_name="RimTint",
         default_value=u.LinearColor(0.14, 0.15, 0.17, 1.0),
     )
 
-    # Polar radial-blur spoke ring profile:
+    # Polar radial-blur spoke ring profile (Visuals 3.1B: per-car SpokeCount, RimTint & machined lip):
     # UV0.x = radial [0 = hub inner, 1 = outer rim lip], UV0.y = azimuth [0..1]
     base_col = custom(
         mat,
         -460,
         -260,
-        "Anisotropic radial motion-blurred forged rim albedo + brake dust",
+        "Visuals 3.1B Per-car spoke-matched anisotropic radial motion-blurred forged rim albedo + brake dust",
         """
 float r = saturate(UV0.x);
 float ang = UV0.y * 6.2831853;
-// Concentric machined spoke-shoulder rings + subtle high-speed azimuthal highlight sweep
-float innerHubRing = 1.0 - smoothstep(0.0, 0.18, r);
-float midSpokeBand = exp(-pow((r - 0.56) / 0.24, 2.0));
-float outerLipRing = smoothstep(0.84, 0.96, r);
-float anisoSheen = 0.84 + 0.30 * pow(abs(sin(ang * 2.0 + 0.35)), 1.6);
-// High-RPM blur flattens individual spoke beats into continuous concentric metallic rings
-float streakBeat = lerp(0.10, 0.02, saturate(Spin)) * sin(ang * 10.0 + r * 3.0);
-float bandLuma = saturate(0.58 + 0.26 * midSpokeBand + 0.34 * outerLipRing + 0.18 * innerHubRing + streakBeat);
+float spk = clamp(Spokes, 5.0, 16.0);
+float spin = saturate(Spin);
+// Concentric machined spoke-shoulder rings + anisotropic metallic highlight sweep
+float innerHubRing = 1.0 - smoothstep(0.0, 0.20, r);
+float midSpokeShoulder = exp(-pow((r - 0.50) / 0.22, 2.0));
+float outerSpokeFork = exp(-pow((r - 0.78) / 0.11, 2.0));
+float outerLipRing = smoothstep(0.84, 0.97, r);
+float anisoSheen = 0.82 + 0.34 * pow(abs(sin(ang * 2.0 + 0.35)), 1.65);
+// Per-car spoke cadence harmonics flatten smoothly as wheel RPM climbs from 30 -> 120+ km/h
+float beatAmp = lerp(0.14, 0.015, spin);
+float streakBeat = beatAmp * (0.68 * sin(ang * spk + r * 2.4) + 0.32 * cos(ang * spk * 2.0 - r * 3.6));
+float lipBoost = clamp(LipHi, 0.10, 0.60) * outerLipRing;
+float bandLuma = saturate(0.56 + 0.24 * midSpokeShoulder + 0.16 * outerSpokeFork + lipBoost + 0.20 * innerHubRing + streakBeat);
 float3 dustDark = lerp(float3(1.0, 1.0, 1.0), float3(0.68, 0.65, 0.63), saturate(Dust));
 return saturate(Tint * bandLuma * anisoSheen * dustDark);
 """,
@@ -117,6 +125,8 @@ return saturate(Tint * bandLuma * anisoSheen * dustDark);
         Spin=spin_speed,
         Dust=brake_dust,
         Tint=(rim_tint, ""),
+        Spokes=spoke_count,
+        LipHi=rim_lip,
     )
     out_prop(mat, base_col, "BASE_COLOR")
 
@@ -177,25 +187,33 @@ return bb * bounceInt;
     out_prop(mat, rim_glow, "EMISSIVE_COLOR")
 
     # Semi-transparent blurred spoke envelope:
-    # Dense near hub & outer lip, semi-transparent across mid-spokes so stationary caliper & glowing rotor shine through!
+    # Dense near hub & outer lip, cleanly semi-open across mid-spokes so stationary caliper & glowing rotor stay crisp
+    # while fully replacing the attenuated underlying static spokes (zero double-exposure).
     opacity = custom(
         mat,
         -460,
         420,
-        "Radial wheel-blur spoke opacity preserving stationary caliper & rotor legibility",
+        "Visuals 3.1B Per-car spoke-matched radial blur opacity preserving caliper & rotor legibility",
         """
 float a = saturate(BlurA);
 if (a <= 1e-4) return 0.0;
 float r = saturate(UV0.x);
-float innerFade = smoothstep(0.0, 0.10, r);
+float ang = UV0.y * 6.2831853;
+float spk = clamp(Spokes, 5.0, 16.0);
+float dens = clamp(Density, 0.32, 0.62);
+float innerFade = smoothstep(0.0, 0.09, r);
 float outerFade = 1.0 - smoothstep(0.92, 1.0, r);
-// Spoke coverage density is higher at hub/rim-lip shoulders and semi-open across mid-spokes (caliper window)
-float spokeCoverage = lerp(0.54, 0.36, sin(r * 3.14159265)) + 0.24 * smoothstep(0.80, 0.94, r);
-return saturate(a * 0.86 * spokeCoverage * innerFade * outerFade);
+float subtleWave = lerp(0.08, 0.01, saturate(Spin)) * sin(ang * spk);
+// Higher forged-metal coverage at hub/outer rim shoulder, semi-open mid-window for stationary caliper/rotor
+float spokeCoverage = lerp(dens + 0.24, dens, sin(r * 3.14159265)) + 0.26 * smoothstep(0.78, 0.94, r) + subtleWave;
+return saturate(a * 0.90 * spokeCoverage * innerFade * outerFade);
 """,
         1,
         UV0=uv0,
         BlurA=blur_alpha,
+        Spin=spin_speed,
+        Spokes=spoke_count,
+        Density=spoke_density,
     )
     out_prop(mat, opacity, "OPACITY")
 

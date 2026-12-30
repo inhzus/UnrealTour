@@ -624,11 +624,13 @@ def create_tire_wet_spray_material(mpc, noise_lut):
     )
 
     # Physical water-mist diffuse albedo fed into UE's directional + VSM shadow + SkyLight volumetric shading
+    # Visuals 3.1B: Cooler storm-shadowed DiffuserVortex albedo prevents milky-white center sightline washout
+    # while keeping ContactSplash crisply legible.
     base_col = make_custom(
         mat,
         -520,
         -680,
-        "Wave 4 volumetric lit/shadowed 3-layer wet spray diffuse albedo",
+        "Visuals 3.1B volumetric lit/shadowed 3-layer wet spray diffuse albedo",
         """
 float2 p = (UV0 - 0.5) * 2.0;
 float layerIdx = floor(max(UV1.x, 0.0) + 1e-4);
@@ -638,10 +640,10 @@ float2 lutUv = UV0 * 0.85 + float2(seed * 1.37 + age * 0.16, seed * 0.79 - age *
 float4 nSample = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, lutUv, 0.0);
 float wisp = ((nSample.r * 0.65 + nSample.b * 0.35) - 0.5) * 2.0;
 float bright = max(CamVel.a, 0.45);
-float selfOcc = lerp(0.68, 1.06, saturate(0.52 - p.y * 0.38 + wisp * 0.18));
-float layerLuma = (layerIdx < 0.5) ? 1.12 : ((layerIdx < 1.5) ? 0.96 : 0.86);
-// Optically thin translucent mist albedo (0.28..0.46) prevents double-lighting whiteout under 210 cd LED SpotLights
-float3 mistAlbedo = min(Col, float3(0.68, 0.68, 0.68)) * (0.48 * selfOcc * layerLuma * clamp(bright, 0.55, 1.05));
+float selfOcc = lerp(0.60, 1.04, saturate(0.50 - p.y * 0.40 + wisp * 0.22));
+float layerLuma = (layerIdx < 0.5) ? 1.14 : ((layerIdx < 1.5) ? 0.94 : 0.76);
+// Optically thin translucent mist albedo prevents double-lighting whiteout under 210 cd LED SpotLights
+float3 mistAlbedo = min(Col, float3(0.64, 0.65, 0.68)) * (0.42 * selfOcc * layerLuma * clamp(bright, 0.52, 1.02));
 return saturate(mistAlbedo) * saturate(Showroom);
 """,
         3,
@@ -676,7 +678,7 @@ float turb = 0.78 + 0.40 * saturate(wisp * 0.5 + 0.5);
 
 // 1. Subtle sky-ambient volumetric fill (keeps spray shadowed under bridges/trees without crushing black)
 float3 skyIrrad = max(SunSky.rgb, float3(0.16, 0.20, 0.26));
-float3 ambientFill = min(Col, float3(0.68, 0.68, 0.68)) * skyIrrad * 0.08 * turb;
+float3 ambientFill = min(Col, float3(0.64, 0.65, 0.68)) * skyIrrad * 0.07 * turb;
 
 // 2. Physical Henyey-Greenstein (g = 0.72) + Beer-Lambert (sigma_t = 0.00052 cm^-1) forward-scatter lobe
 //    (calibrated as a restrained anisotropic complement to TLM_VolumetricPerVertexDirectional SpotLight lighting)
@@ -704,17 +706,18 @@ if (headStrength > 1e-3)
         float hgPhase = (1.0 - g * g) / (4.0 * 3.14159265 * pow(denom, 1.5));
         float phaseGain = clamp(hgPhase * 1.45, 0.15, 1.35);
         float3 ledColor = float3(0.88, 0.93, 1.00); // 5800 K motorsport LED headlamp spectrum
-        headScatter = ledColor * (headStrength * coneMask * rangeTrans * phaseGain * turb * 0.24);
+        headScatter = ledColor * (headStrength * coneMask * rangeTrans * phaseGain * turb * 0.22);
     }
 }
 
-// 3. Real-time internal crimson taillight / brake-light / 4 Hz FIA rain-light volumetric backscatter
+// 3. Visuals 3.1B: Tightened internal crimson taillight / brake-light / 4 Hz FIA rain-light backscatter
+//    Hugs active rear lamps & central rain-light plume cleanly without wide pink diffuser fog halos.
 float redExcess = max(Col.r - 0.72, 0.0);
-float radialCore = exp(-dot(p, p) * lerp(2.6, 1.45, age));
-float ageFade = exp(-age * 3.4) * (1.0 - smoothstep(0.32, 0.72, age));
-float layerRedScale = (layerIdx > 1.5) ? 0.62 : 1.0;
-float3 crimsonCol = float3(1.0, 0.012, 0.018);
-float3 redBackscatter = crimsonCol * redExcess * ageFade * layerRedScale * (0.38 + 0.78 * radialCore) * turb * 1.15;
+float radialCore = exp(-dot(p, p) * lerp(3.4, 1.90, age));
+float ageFade = exp(-age * 4.6) * (1.0 - smoothstep(0.22, 0.54, age));
+float layerRedScale = (layerIdx > 1.5) ? 0.44 : 0.85;
+float3 crimsonCol = float3(1.0, 0.007, 0.011);
+float3 redBackscatter = crimsonCol * redExcess * ageFade * layerRedScale * (0.28 + 0.86 * radialCore) * turb * 0.88;
 
 return (ambientFill + headScatter + redBackscatter) * show;
 """,
@@ -759,33 +762,33 @@ float2 warpVec = (nWarp.rg * 2.0 - 1.0);
 
 if (layerIdx < 0.5)
 {
-    // Layer 0: Contact Splash Jet — domain-warped turbulent liquid spray & micro-droplet burst
-    float2 sp = rp + warpVec * (0.26 * (0.45 + 0.55 * age));
-    float sr = length(sp);
-    float2 detailUv = sp * 0.78 + seedOff * 1.31 + float2(-age * 0.15, age * 0.28);
+    // Layer 0 (Visuals 3.1B): Contact Splash Jet — sharper directional liquid spray filaments & micro-droplet burst
+    float2 anisoSp = float2(rp.x * 1.35, rp.y * 0.78) + warpVec * (0.24 * (0.40 + 0.55 * age));
+    float sr = length(anisoSp);
+    float2 detailUv = float2(anisoSp.x * 1.25, anisoSp.y * 0.68) + seedOff * 1.31 + float2(-age * 0.18, age * 0.34);
     float4 nDet = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, detailUv, 0.0);
-    float sprayFbm = (nDet.r * 0.48 + nDet.b * 0.34 + nDet.a * 0.18) * 2.0 - 1.0;
-    float fineMist = (1.0 - smoothstep(0.08, 0.86, sr + sprayFbm * 0.28)) * saturate(0.62 + 0.48 * sprayFbm);
-    float fineFlecks = pow(saturate(nDet.a), 2.8) * (1.0 - smoothstep(0.18, 0.82, sr)) * 0.55;
-    float splash = saturate(fineMist * 0.78 + fineFlecks) * quadSafe;
-    return min(0.38, saturate(Alpha * splash * saturate(Showroom)));
+    float sprayFbm = (nDet.r * 0.42 + nDet.b * 0.32 + nDet.a * 0.26) * 2.0 - 1.0;
+    float filamentMask = (1.0 - smoothstep(0.06, 0.80, sr + sprayFbm * 0.32)) * saturate(0.56 + 0.56 * sprayFbm);
+    float fineFlecks = pow(saturate(nDet.a), 2.3) * (1.0 - smoothstep(0.14, 0.84, sr)) * 0.78;
+    float splash = saturate(filamentMask * 0.72 + fineFlecks) * quadSafe;
+    return min(0.36, saturate(Alpha * splash * saturate(Showroom)));
 }
 
-// Layer 1 (RoosterTail) & Layer 2 (DiffuserVortex): 2-tap LUT swirling cloud volume
-float warpAmp = (layerIdx > 1.5) ? 0.30 : 0.24;
+// Layer 1 (RoosterTail) & Layer 2 (DiffuserVortex): 2-tap LUT sculpted swirling mist preserving lead-car legibility
+float warpAmp = (layerIdx > 1.5) ? 0.32 : 0.24;
 float2 wp = rp + warpVec * (warpAmp * (0.55 + 0.60 * age));
 float r = length(wp);
-float2 fbmUv = wp * 0.54 + seedOff * 1.17 + float2(age * 0.18, -age * 0.14);
+float2 fbmUv = wp * 0.56 + seedOff * 1.17 + float2(age * 0.18, -age * 0.14);
 float4 nFbm = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, fbmUv, 0.0);
 float fbm = (nFbm.r * 0.52 + nFbm.b * 0.32 + nFbm.a * 0.16) * 2.0 - 1.0;
 
-// Layer 2 (DiffuserVortex) has fuller volumetric fill for ACC-Intense visibility occlusion
-float edgeLo = (layerIdx > 1.5) ? 0.14 : 0.08;
-float edgeHi = (layerIdx > 1.5) ? 0.92 : 0.86;
-float body = 1.0 - smoothstep(edgeLo, edgeHi, r + fbm * (0.24 + 0.16 * age));
-float softPow = (layerIdx > 1.5) ? 1.18 : 1.35;
-float softMist = pow(saturate(body), softPow) * saturate(0.66 + 0.34 * fbm) * quadSafe;
-return min(0.42, saturate(Alpha * softMist * saturate(Showroom)));
+// Visuals 3.1B: Sculpted billowing turbulence on DiffuserVortex avoids flat milky whiteout in center sightline
+float edgeLo = (layerIdx > 1.5) ? 0.12 : 0.08;
+float edgeHi = (layerIdx > 1.5) ? 0.88 : 0.85;
+float body = 1.0 - smoothstep(edgeLo, edgeHi, r + fbm * (0.28 + 0.18 * age));
+float softPow = (layerIdx > 1.5) ? 1.32 : 1.38;
+float softMist = pow(saturate(body), softPow) * saturate(0.60 + 0.40 * fbm) * quadSafe;
+return min(0.38, saturate(Alpha * softMist * saturate(Showroom)));
 """,
         1,
         Alpha=(vc, "A"),

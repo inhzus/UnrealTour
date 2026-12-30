@@ -202,6 +202,12 @@ namespace TourExhaustBackfire
 	UNREALTOUR_API bool HasCombustionExhaust(ETourVehicleId VehicleId);
 	// Atmosphere-aware bounce light damping (0.85x under Dusk + Overcast to prevent asphalt blowout / flash ducking).
 	UNREALTOUR_API float ResolveBounceLightAtmosphereScale(const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos);
+	// Visuals 3.1B: Decouples wet-road backfire diffuse wash damping from crisp wet specular asphalt reflection flash (+0.00 ms).
+	UNREALTOUR_API void ResolveBounceLightWetResponse(
+		const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos,
+		float& OutDiffuseScale,
+		float& OutSpecularScale,
+		float& OutSourceRadiusCm);
 
 	// Pure, zero-allocation deterministic state machine & thermodynamic decay evaluator.
 	// Shared identically by live gameplay (Player + AI) and automated unit tests.

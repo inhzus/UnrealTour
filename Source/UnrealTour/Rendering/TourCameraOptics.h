@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "../TourAtmosphereTypes.h"
 #include "../TourSettings.h"
+#include "../Vehicle/TourVehicleTypes.h"
 
 /**
  * TourCameraOptics — Visuals 3.0 Wave 3 & Wave 4 Physical Camera Optics,
@@ -82,6 +83,41 @@ namespace TourCameraOptics
 	inline constexpr float WheelBlurMaxVisualStepDeg       = 3.5f;          // deg/frame cap at full blur (eliminates linear spoke smear!)
 	inline constexpr float WheelBlurFullMotionNormRadS     = 80.0f;         // rad/s normalization scale for SpinSpeed MID param
 	inline constexpr const TCHAR* WheelRadialBlurMatPath   = TEXT("/Game/Vehicle/M_WheelRadialBlur.M_WheelRadialBlur");
+
+	// Visuals 3.1B: Per-car forged wheel radial-blur profile (spoke count, rim finish tint, lip sheen & spoke density).
+	struct FWheelBlurProfile
+	{
+		FLinearColor RimTint  = FLinearColor(0.14f, 0.15f, 0.17f, 1.0f);
+		float SpokeCount      = 10.0f; // Physical forged spoke cadence driving radial blur harmonics
+		float RimLipHighlight = 0.28f; // Machined outer rim lip brightness boost
+		float SpokeDensity    = 0.44f; // Mid-spoke disc opacity weight preserving stationary caliper/rotor legibility
+	};
+
+	inline FWheelBlurProfile ResolveWheelBlurProfile(ETourVehicleId VehicleId)
+	{
+		switch (VehicleId)
+		{
+		case ETourVehicleId::HuracanGt3:
+			// 10-spoke center-lock satin anthracite forged race rim
+			return { FLinearColor(0.105f, 0.112f, 0.126f, 1.0f), 10.0f, 0.25f, 0.45f };
+		case ETourVehicleId::Porsche992Gt3R:
+			// 5-Y (10-spoke) BBS satin dark titanium-bronze forged rim
+			return { FLinearColor(0.155f, 0.145f, 0.128f, 1.0f), 10.0f, 0.30f, 0.43f };
+		case ETourVehicleId::MercedesAmgGt3Evo:
+			// 6-twin (12-spoke) machined forged silver-anthracite AMG race rim
+			return { FLinearColor(0.240f, 0.250f, 0.268f, 1.0f), 12.0f, 0.36f, 0.47f };
+		case ETourVehicleId::BmwM4Gt3:
+			// 5-Y (10-spoke) motorsport satin black forged M4 GT3 rim
+			return { FLinearColor(0.068f, 0.072f, 0.082f, 1.0f), 10.0f, 0.22f, 0.42f };
+		case ETourVehicleId::McLaren720SGt3:
+			// 10-spoke lightweight matte graphite McLaren motorsport rim
+			return { FLinearColor(0.122f, 0.130f, 0.145f, 1.0f), 10.0f, 0.27f, 0.44f };
+		case ETourVehicleId::Su7Ultra:
+		default:
+			// 5-double (10-spoke) machined diamond-cut gunmetal SU7 Ultra forged rim
+			return { FLinearColor(0.185f, 0.195f, 0.215f, 1.0f), 10.0f, 0.42f, 0.48f };
+		}
+	}
 
 	// =========================================================================
 	// 5. Wave 4 Volumetric Spray Headlight Scattering & Race-Stint Micro-Details

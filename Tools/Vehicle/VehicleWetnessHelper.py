@@ -283,24 +283,62 @@ float3 gradLS = float3(0.0, 0.0, 0.0);
 float beadMask = 0.0;
 
 // -----------------------------------------------------------------------------
-// Domain 1: Top-facing surfaces (hood, roof, trunk, wing plane: N.z > 0.6)
-//   2 L1-cached LUT fetches replace live 3x3 Voronoi loops!
+// Domain 1: Top-facing surfaces (hood, roof, trunk, wing plane, sloped windscreen: N.z > 0.52)
+//   Visuals 3.1B: Speed-coupled rearward/outward aerodynamic bead deformation & streaming
+//   micro-rivulets driven by live CarSpeedMps (0..280 km/h), blending cleanly from static
+//   spherical droplets at rest into crisp streaming airflow streaks at racing speed!
 // -----------------------------------------------------------------------------
 if (topMask > 0.01 && macroAA > 0.01)
 {
-    // 1 tile = 48 cm (14 cells -> ~3.4 cm spacing -> crisp 6-12 mm beads)
-    float2 topUV1 = LP.xy * (1.0 / 48.0);
-    float4 lut1 = Texture2DSample(DropLut, DropLutSampler, topUV1);
-    float2 slope1 = (lut1.rg * 2.0 - 1.0) * (lut1.b * 0.46 * macroAA);
-    float topB = max(lut1.b * macroAA, lut1.a * 0.45 * microAA);
+    float hoodFlowT = smoothstep(4.5, 46.0, speedMps);
+    float staticWeight = 1.0 - 0.72 * hoodFlowT;
 
-    if (microAA > 0.01)
+    float2 topSlope = float2(0.0, 0.0);
+    float topB = 0.0;
+
+    // Low-speed static jittered beads + pinned surface-tension micro-drops
+    if (staticWeight > 0.02)
     {
-        float2 topUV2 = float2(0.80 * LP.x - 0.60 * LP.y, 0.60 * LP.x + 0.80 * LP.y) * (1.0 / 24.0) + float2(0.37, 0.61);
-        float4 lut2 = Texture2DSample(DropLut, DropLutSampler, topUV2);
-        float2 s2Local = (lut2.rg * 2.0 - 1.0) * (lut2.b * 0.24 * microAA);
-        slope1 += float2(0.80 * s2Local.x + 0.60 * s2Local.y, -0.60 * s2Local.x + 0.80 * s2Local.y);
-        topB = max(topB, lut2.b * 0.72 * microAA);
+        float2 topUV1 = LP.xy * (1.0 / 48.0);
+        float4 lut1 = Texture2DSample(DropLut, DropLutSampler, topUV1);
+        topSlope += (lut1.rg * 2.0 - 1.0) * (lut1.b * 0.46 * macroAA * staticWeight);
+        topB = max(lut1.b * macroAA * staticWeight, lut1.a * 0.45 * microAA * staticWeight);
+
+        if (microAA > 0.01)
+        {
+            float2 topUV2 = float2(0.80 * LP.x - 0.60 * LP.y, 0.60 * LP.x + 0.80 * LP.y) * (1.0 / 24.0) + float2(0.37, 0.61);
+            float4 lut2 = Texture2DSample(DropLut, DropLutSampler, topUV2);
+            float2 s2Local = (lut2.rg * 2.0 - 1.0) * (lut2.b * 0.24 * microAA * staticWeight);
+            topSlope += float2(0.80 * s2Local.x + 0.60 * s2Local.y, -0.60 * s2Local.x + 0.80 * s2Local.y);
+            topB = max(topB, lut2.b * 0.72 * microAA * staticWeight);
+        }
+    }
+
+    // Visuals 3.1B: High-speed rearward/outward aerodynamic hood raindrop advection & streaming rivulets
+    if (hoodFlowT > 0.01)
+    {
+        // Airflow over GT3 hood & cowl streams rearward (-X) with subtle outward fender sweep (+/-Y)
+        float2 hoodFlowDir = normalize(float2(-1.0, 0.18 * clamp(LP.y * 0.012, -1.0, 1.0)));
+        float2 hoodAcrossDir = float2(-hoodFlowDir.y, hoodFlowDir.x);
+        float alongH = dot(LP.xy, hoodFlowDir);
+        float acrossH = dot(LP.xy, hoodAcrossDir);
+
+        float hoodAdvSpeed = lerp(12.0, 94.0, hoodFlowT) * (0.65 + 0.55 * rain);
+        float hoodStretch1 = lerp(0.56, 0.16, hoodFlowT);
+        float hoodStretch2 = lerp(0.74, 0.28, hoodFlowT);
+
+        float2 hUV1 = float2(acrossH * (1.0 / 42.0), (alongH - WxTime * hoodAdvSpeed) * (1.0 / 42.0) * hoodStretch1);
+        float4 hRiv1 = Texture2DSample(DropLut, DropLutSampler, hUV1);
+
+        float2 hUV2 = float2(acrossH * (1.0 / 24.0) + 0.41, (alongH - WxTime * hoodAdvSpeed * 0.58) * (1.0 / 24.0) * hoodStretch2);
+        float4 hRiv2 = Texture2DSample(DropLut, DropLutSampler, hUV2);
+
+        float glassBoostH = lerp(1.0, 1.28, IsGlass);
+        float2 hSlope2D = ((hRiv1.rg * 2.0 - 1.0) * hRiv1.b * 0.52 + (hRiv2.rg * 2.0 - 1.0) * hRiv2.b * 0.28 * microAA) * glassBoostH * macroAA * hoodFlowT;
+        topSlope += hoodAcrossDir * hSlope2D.x + hoodFlowDir * hSlope2D.y;
+
+        float hStreakB = saturate(max(hRiv1.b * macroAA, max(hRiv2.b * 0.80 * microAA, hRiv1.a * 0.88 * macroAA))) * hoodFlowT;
+        topB = max(topB, hStreakB);
     }
 
     // Subtle animated raindrop impact pulse on wet horizontal panels during active rainfall
@@ -309,13 +347,13 @@ if (topMask > 0.01 && macroAA > 0.01)
         float2 ripUV = LP.xy * (1.0 / 34.0) + float2(floor(WxTime * 2.2) * 0.17, floor(WxTime * 2.2) * 0.29);
         float4 ripLut = Texture2DSample(DropLut, DropLutSampler, ripUV);
         float ph = frac(WxTime * 2.2);
-        float pulse = smoothstep(0.0, 0.15, ph) * (1.0 - ph) * rain * macroAA;
-        slope1 += (ripLut.rg * 2.0 - 1.0) * (ripLut.b * pulse * 0.30);
+        float pulse = smoothstep(0.0, 0.15, ph) * (1.0 - ph) * rain * macroAA * lerp(1.0, 0.45, hoodFlowT);
+        topSlope += (ripLut.rg * 2.0 - 1.0) * (ripLut.b * pulse * 0.30);
         topB = max(topB, ripLut.b * pulse * 0.55);
     }
 
     // Exact 3D local-space perturbation on XY plane (tangent to roof/hood)
-    gradLS += float3(slope1.x, slope1.y, 0.0) * topMask;
+    gradLS += float3(topSlope.x, topSlope.y, 0.0) * topMask;
     beadMask = max(beadMask, topB * topMask);
 }
 

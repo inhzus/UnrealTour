@@ -5,6 +5,7 @@
 #include "../TourMode.h"
 #include "../Track/TourTrack.h"
 #include "../Track/TourTrackWetnessTypes.h"
+#include "../Vehicle/Physics/TourContactSim.h"
 #include "../Vehicle/TourCarBody.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/DirectionalLightComponent.h"
@@ -34,6 +35,37 @@ namespace TourTireEffects
 	bool IsTireEffectsCVarEnabled()
 	{
 		return CVarTourTireEffects.GetValueOnAnyThread() != 0;
+	}
+
+	float EvaluateUndertrayBottomingIntensity(const FUndertrayBottomingSample& Sample)
+	{
+		using namespace Constants;
+		if (!Sample.bIsGt3 || Sample.bShowroomOrFrozen || !Sample.bOnDryHardSurface)
+		{
+			return 0.0f;
+		}
+		if (!FMath::IsFinite(Sample.GlobalWetness) || Sample.GlobalWetness > SparkMaxGlobalWetness)
+		{
+			return 0.0f;
+		}
+		if (!FMath::IsFinite(Sample.SpeedMps) || Sample.SpeedMps < SparkMinSpeedMps)
+		{
+			return 0.0f;
+		}
+
+		const float SpeedGate = TourSlip::SmoothStep(SparkMinSpeedMps, SparkFullSpeedMps, Sample.SpeedMps);
+		const float SafeFloorN = FMath::IsFinite(Sample.FloorContactForceN) ? FMath::Max(0.0f, Sample.FloorContactForceN) : 0.0f;
+		const float FloorDrive = TourSlip::SmoothStep(SparkFloorForceOnsetN, SparkFloorForceFullN, SafeFloorN);
+
+		float PackerDrive = 0.0f;
+		if (FMath::IsFinite(Sample.MaxCompressionTravelM) && Sample.MaxCompressionTravelM >= SparkMinTravelM
+			&& FMath::IsFinite(Sample.MaxBumpStopN))
+		{
+			PackerDrive = TourSlip::SmoothStep(SparkBumpStopOnsetN, SparkBumpStopFullN, FMath::Max(0.0f, Sample.MaxBumpStopN));
+		}
+
+		const float ContactDrive = FMath::Max(FloorDrive, PackerDrive * 0.85f);
+		return FMath::Clamp(SpeedGate * ContactDrive, 0.0f, 1.0f);
 	}
 
 	FQualityBudget ResolveQualityBudget(TourSettings::EQualityPreset Quality)
@@ -1857,25 +1889,25 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 		const float CloseFollowBoost = (!bIsFocusCar && DistanceToCameraCm < 3200.f)
 			? FMath::Lerp(1.22f, 1.0f, FMath::Clamp((DistanceToCameraCm - 600.f) / 2600.f, 0.f, 1.f))
 			: 1.0f;
-		// Visuals 2.2B Wave 1: Strictly decouple outer-wheel brake crimson backscatter from central
-		// 4 Hz FIA rain-light strobe so unbraked (BrakeDrive <= 0.05) outer tire plumes remain pure
-		// cool storm grey instead of persistent pink cotton candy.
-		const float BrakeRedDrive = (RearRedLightDrive > 0.05f) ? FMath::Clamp(RearRedLightDrive, 0.0f, 1.35f) : 0.0f;
+		// Visuals 2.2B Wave 1 + Visuals 3.1B: Strictly decouple outer-wheel brake crimson backscatter
+		// from central 4 Hz FIA rain-light strobe and tighten rear crimson spread so braking plumes stay
+		// deep crimson near lamps without painting a wide pink halo across the whole diffuser wake.
+		const float BrakeRedDrive = (RearRedLightDrive > 0.05f) ? FMath::Clamp(RearRedLightDrive, 0.0f, 1.25f) : 0.0f;
 		const float CenterRainStrobe = bRainLightTint ? FMath::Clamp(RainStrobeDrive, 0.0f, 1.0f) : 0.0f;
-		const float DiffuserRedDrive = FMath::Max(BrakeRedDrive * 1.05f, CenterRainStrobe * 0.85f);
+		const float DiffuserRedDrive = FMath::Max(BrakeRedDrive * 0.92f, CenterRainStrobe * 0.78f);
 		const float AlphaCap = bIsFocusCar ? WetSprayFocusPeakAlphaCap : WetSprayRivalPeakAlphaCap;
 
 		auto ComputeSprayRgb = [&](bool bAllowCrimson, float LayerRedDrive, float RedWeightScale, float RandVal) -> FLinearColor
 		{
-			FLinearColor MistRgb(0.58f, 0.63f, 0.70f, 1.f);
+			FLinearColor MistRgb(0.56f, 0.62f, 0.70f, 1.f);
 			if (bAllowCrimson && LayerRedDrive > 0.05f && RandVal > 0.14f)
 			{
-				const float ScatterWeight = FMath::Clamp((0.42f + 0.40f * Intensity01) * LayerRedDrive * RedWeightScale, 0.0f, 0.96f);
-				// Keep cool-grey baseMist (G/B restrained decay) while pushing Col.r > 0.72 so M_TireWetSpray
+				const float ScatterWeight = FMath::Clamp((0.42f + 0.40f * Intensity01) * LayerRedDrive * RedWeightScale, 0.0f, 0.94f);
+				// Keep cool-grey baseMist while pushing Col.r > 0.72 so M_TireWetSpray
 				// fires deep ACES-safe crimson backscatter near the lamps and decays cleanly to cool grey aloft.
-				MistRgb.R = 0.58f + 1.62f * ScatterWeight;
-				MistRgb.G = FMath::Lerp(0.63f, 0.48f, ScatterWeight);
-				MistRgb.B = FMath::Lerp(0.70f, 0.52f, ScatterWeight);
+				MistRgb.R = 0.56f + 1.56f * ScatterWeight;
+				MistRgb.G = FMath::Lerp(0.62f, 0.46f, ScatterWeight);
+				MistRgb.B = FMath::Lerp(0.70f, 0.50f, ScatterWeight);
 			}
 			return MistRgb;
 		};
@@ -1970,7 +2002,7 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 				Puff.RotationRad = R1 * UE_TWO_PI;
 				Puff.SpinRateRadS = SideSign * (0.9f + 1.4f * R2);
 				Puff.SeedPhase = R3 * 0.98f;
-				Puff.BaseRgb = ComputeSprayRgb(bRearWheel, BrakeRedDrive, 0.85f, R0);
+				Puff.BaseRgb = ComputeSprayRgb(bRearWheel, BrakeRedDrive, 0.78f, R0);
 
 				const float RawPeak = FMath::Lerp(0.14f, AlphaCap, Intensity01) * (bRearWheel ? 1.0f : 0.72f) * CloseFollowBoost;
 				Puff.PeakAlpha = FMath::Clamp(RawPeak, 0.06f, AlphaCap);
@@ -2015,14 +2047,14 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 					+ SideAxis * (SideSign * FMath::Lerp(12.f, 44.f, R0));
 				Puff.AgeS = 0.f;
 				Puff.LifetimeS = FMath::Lerp(0.95f, 1.65f, 0.55f * Intensity01 + 0.45f * R1);
-				Puff.StartRadiusCm = 44.f + R0 * 16.f;
-				Puff.EndRadiusCm = FMath::Lerp(215.f, 325.f, Intensity01) * (bIsFocusCar ? 0.90f : (1.08f * QuotaVortexRadiusScale));
+				Puff.StartRadiusCm = 42.f + R0 * 14.f;
+				Puff.EndRadiusCm = FMath::Lerp(195.f, 290.f, Intensity01) * (bIsFocusCar ? 0.88f : (1.04f * QuotaVortexRadiusScale));
 				Puff.BuoyancyCmS2 = 28.f;
 				Puff.RotationRad = R1 * UE_TWO_PI;
 				Puff.SpinRateRadS = SideSign * (1.5f + 1.8f * R2);
 				Puff.SeedPhase = R3 * 0.98f;
 				// Center diffuser wake sits directly behind taillights & central 4 Hz FIA rain light.
-				Puff.BaseRgb = ComputeSprayRgb(true, DiffuserRedDrive, 1.15f, R0);
+				Puff.BaseRgb = ComputeSprayRgb(true, DiffuserRedDrive, 0.92f, R0);
 
 				const float RawVortexAlpha = FMath::Lerp(0.18f, AlphaCap, Intensity01) * CloseFollowBoost;
 				Puff.PeakAlpha = FMath::Clamp(RawVortexAlpha, 0.08f, AlphaCap);
@@ -2297,6 +2329,338 @@ FLinearColor FTourWetSprayPool::GetMaxRedActiveBaseRgbByLayer(TourTireEffects::E
 }
 
 // ============================================================================
+// FTourUndertraySparksPool (Visuals 3.1B — Physically Gated Dry-Track Sparks)
+// ============================================================================
+
+void FTourUndertraySparksPool::Initialize()
+{
+	using namespace TourTireEffects::Constants;
+	if (bInitialized)
+	{
+		Reset();
+		return;
+	}
+
+	const int32 NumVerts = MaxSparkStreaks * 4;
+	const int32 NumIndices = MaxSparkStreaks * 6;
+	Vertices.SetNumZeroed(NumVerts);
+	Normals.Init(FVector::UpVector, NumVerts);
+	UV0.SetNumUninitialized(NumVerts);
+	UV1.SetNumZeroed(NumVerts);
+	Colors.Init(FLinearColor(1.f, 1.f, 1.f, 0.f), NumVerts);
+	Indices.SetNumUninitialized(NumIndices);
+
+	for (int32 S = 0; S < MaxSparkStreaks; ++S)
+	{
+		const int32 V = S * 4;
+		UV0[V + 0] = FVector2D(0.0, 0.0);
+		UV0[V + 1] = FVector2D(1.0, 0.0);
+		UV0[V + 2] = FVector2D(1.0, 1.0);
+		UV0[V + 3] = FVector2D(0.0, 1.0);
+
+		const int32 I = S * 6;
+		Indices[I + 0] = V + 0;
+		Indices[I + 1] = V + 1;
+		Indices[I + 2] = V + 2;
+		Indices[I + 3] = V + 0;
+		Indices[I + 4] = V + 2;
+		Indices[I + 5] = V + 3;
+	}
+
+	bInitialized = true;
+	bSectionCreated = false;
+	bMeshSectionVisible = false;
+	ActiveSparkCount = 0;
+	DenseSparkCount = 0;
+	TotalSparksSpawned = 0;
+	SimTimeS = 0.0;
+	for (FSpark& Sp : Sparks) { Sp = FSpark{}; }
+	for (FCarSparkEmitter& Em : CarSlots) { Em = FCarSparkEmitter{}; }
+}
+
+void FTourUndertraySparksPool::Reset()
+{
+	if (!bInitialized)
+	{
+		Initialize();
+		return;
+	}
+	ActiveSparkCount = 0;
+	DenseSparkCount = 0;
+	TotalSparksSpawned = 0;
+	SimTimeS = 0.0;
+	for (FSpark& Sp : Sparks) { Sp.bAlive = false; }
+	for (FCarSparkEmitter& Em : CarSlots) { Em = FCarSparkEmitter{}; }
+}
+
+float FTourUndertraySparksPool::NextRand01(uint32& State)
+{
+	uint32 X = State;
+	X ^= X << 13;
+	X ^= X >> 17;
+	X ^= X << 5;
+	State = (X == 0u) ? 0x517CC1B7u : X;
+	return static_cast<float>(State & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+}
+
+int32 FTourUndertraySparksPool::FindOrAllocateCarSlot(uint32 CarId)
+{
+	using namespace TourTireEffects::Constants;
+	int32 FreeIdx = INDEX_NONE;
+	int32 OldestIdx = 0;
+	double OldestTime = TNumericLimits<double>::Max();
+	for (int32 I = 0; I < MaxTrackedCars; ++I)
+	{
+		if (CarSlots[I].bUsed && CarSlots[I].CarId == CarId)
+		{
+			CarSlots[I].LastSeenTimeS = SimTimeS;
+			return I;
+		}
+		if (!CarSlots[I].bUsed && FreeIdx == INDEX_NONE)
+		{
+			FreeIdx = I;
+		}
+		if (CarSlots[I].LastSeenTimeS < OldestTime)
+		{
+			OldestTime = CarSlots[I].LastSeenTimeS;
+			OldestIdx = I;
+		}
+	}
+	const int32 Target = (FreeIdx != INDEX_NONE) ? FreeIdx : OldestIdx;
+	CarSlots[Target] = FCarSparkEmitter{};
+	CarSlots[Target].bUsed = true;
+	CarSlots[Target].CarId = CarId;
+	CarSlots[Target].LastSeenTimeS = SimTimeS;
+	CarSlots[Target].RngState = 0x517CC1B7u ^ (CarId * 2654435761u);
+	return Target;
+}
+
+int32 FTourUndertraySparksPool::AcquireSparkSlot()
+{
+	using namespace TourTireEffects::Constants;
+	if (DenseSparkCount < MaxSparkStreaks)
+	{
+		return DenseSparkCount++;
+	}
+	int32 OldestIdx = 0;
+	float BestFrac = -1.f;
+	for (int32 I = 0; I < MaxSparkStreaks; ++I)
+	{
+		const float Frac = Sparks[I].AgeS / FMath::Max(Sparks[I].LifetimeS, 0.04f);
+		if (Frac > BestFrac)
+		{
+			BestFrac = Frac;
+			OldestIdx = I;
+		}
+	}
+	return OldestIdx;
+}
+
+void FTourUndertraySparksPool::StepCar(uint32 CarId, const TourTireEffects::FUndertrayBottomingSample& Sample,
+	float DistanceToCameraCm, float DeltaSeconds)
+{
+	using namespace TourTireEffects::Constants;
+	if (!bInitialized)
+	{
+		Initialize();
+	}
+	const float SafeDt = (FMath::IsFinite(DeltaSeconds) && DeltaSeconds > 0.f) ? FMath::Clamp(DeltaSeconds, 0.f, 0.25f) : 0.f;
+	if (SafeDt <= 0.f || DistanceToCameraCm >= SparkCullDistCm)
+	{
+		return;
+	}
+
+	const float Intensity = TourTireEffects::EvaluateUndertrayBottomingIntensity(Sample);
+	if (Intensity <= 1.e-4f || !TourTireEffects::IsFiniteVec(Sample.OriginWorldCm))
+	{
+		return;
+	}
+
+	const int32 SlotIdx = FindOrAllocateCarSlot(CarId);
+	FCarSparkEmitter& Em = CarSlots[SlotIdx];
+	Em.SpawnAccum = FMath::Min(Em.SpawnAccum + SparkMaxSpawnRateHz * Intensity * SafeDt, 14.0f);
+
+	const FVector Fwd = Sample.CarForward.GetSafeNormal(1.e-4, FVector::ForwardVector);
+	const FVector Right = Sample.CarRight.GetSafeNormal(1.e-4, FVector::RightVector);
+	const FVector Up = Sample.SurfaceNormal.GetSafeNormal(1.e-4, FVector::UpVector);
+	const FVector CarVel = TourTireEffects::IsFiniteVec(Sample.CarVelocityCmS)
+		? Sample.CarVelocityCmS
+		: (Fwd * double(Sample.SpeedMps * 100.0f));
+
+	while (Em.SpawnAccum >= 1.0f)
+	{
+		Em.SpawnAccum -= 1.0f;
+		const int32 Idx = AcquireSparkSlot();
+		FSpark& Sp = Sparks[Idx];
+		const float R0 = NextRand01(Em.RngState);
+		const float R1 = NextRand01(Em.RngState);
+		const float R2 = NextRand01(Em.RngState);
+		const float R3 = NextRand01(Em.RngState);
+
+		// Spawn beneath the titanium skid-block span (+/- 52 cm across flat floor)
+		const double LatOffCm = (double(R0) - 0.5) * 104.0;
+		const double LongOffCm = (double(R1) - 0.5) * 45.0;
+		Sp.bAlive = true;
+		Sp.GroundZCm = float(Sample.OriginWorldCm.Z) - 2.5f;
+		Sp.PosCm = Sample.OriginWorldCm + Right * LatOffCm + Fwd * LongOffCm + Up * (2.5 + double(R2) * 3.0);
+
+		// High-velocity rearward spark ejection: drags behind car at 32..58% of car speed + slight lateral/upward fan
+		const double CarryFrac = FMath::Lerp(0.32, 0.58, double(R3));
+		const double LatKickCmS = ((double(R0) - 0.5) * 2.0) * FMath::Lerp(140.0, 420.0, double(Intensity));
+		const double UpKickCmS = FMath::Lerp(45.0, 210.0, double(R2)) * (0.65 + 0.55 * double(Intensity));
+		Sp.VelCmS = CarVel * CarryFrac + Right * LatKickCmS + Up * UpKickCmS;
+		Sp.AgeS = 0.0f;
+		Sp.LifetimeS = FMath::Lerp(0.11f, 0.28f, 0.45f * Intensity + 0.55f * R1);
+		Sp.HalfWidthCm = FMath::Lerp(0.95f, 1.65f, R3);
+		Sp.Brightness = FMath::Lerp(0.75f, 1.25f, Intensity * (0.65f + 0.35f * R2));
+		++TotalSparksSpawned;
+	}
+}
+
+void FTourUndertraySparksPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh, const FVector& CameraPosCm,
+	float DeltaSeconds, bool bVisible)
+{
+	using namespace TourTireEffects::Constants;
+	if (!bInitialized)
+	{
+		return;
+	}
+	const float SafeDt = FMath::Clamp(DeltaSeconds, 0.f, 0.25f);
+	SimTimeS += SafeDt;
+
+	const FVector SafeCamPos = TourTireEffects::IsFiniteVec(CameraPosCm) ? CameraPosCm : FVector::ZeroVector;
+	const int32 PrevDense = FMath::Clamp(DenseSparkCount, 0, MaxSparkStreaks);
+	const float AirDrag = (SafeDt > 0.f) ? FMath::Exp(-SafeDt * 3.2f) : 1.0f;
+
+	int32 WriteIdx = 0;
+	for (int32 I = 0; I < PrevDense; ++I)
+	{
+		FSpark& Sp = Sparks[I];
+		if (!Sp.bAlive)
+		{
+			continue;
+		}
+		Sp.AgeS += SafeDt;
+		if (Sp.AgeS >= Sp.LifetimeS)
+		{
+			Sp.bAlive = false;
+			continue;
+		}
+		Sp.VelCmS *= AirDrag;
+		Sp.VelCmS.Z -= 981.0 * double(SafeDt);
+		Sp.PosCm += Sp.VelCmS * double(SafeDt);
+		// Crisp ballistic bounce off dry asphalt surface
+		if (Sp.PosCm.Z < double(Sp.GroundZCm) + 1.5 && Sp.VelCmS.Z < 0.0)
+		{
+			Sp.PosCm.Z = double(Sp.GroundZCm) + 1.5;
+			Sp.VelCmS.Z = -Sp.VelCmS.Z * 0.42;
+			Sp.VelCmS.X *= 0.88;
+			Sp.VelCmS.Y *= 0.88;
+		}
+		if (!TourTireEffects::IsFiniteVec(Sp.PosCm) || !TourTireEffects::IsFiniteVec(Sp.VelCmS))
+		{
+			Sp.bAlive = false;
+			continue;
+		}
+		if (WriteIdx != I)
+		{
+			Sparks[WriteIdx] = Sp;
+		}
+		++WriteIdx;
+	}
+	for (int32 I = WriteIdx; I < PrevDense; ++I)
+	{
+		Sparks[I].bAlive = false;
+	}
+	DenseSparkCount = WriteIdx;
+	ActiveSparkCount = WriteIdx;
+
+	const bool bWantVisible = bVisible && (ActiveSparkCount > 0);
+	if (bWantVisible)
+	{
+		for (int32 I = 0; I < ActiveSparkCount; ++I)
+		{
+			const int32 BaseV = I * 4;
+			const FSpark& Sp = Sparks[I];
+			const float U = FMath::Clamp(Sp.AgeS / FMath::Max(Sp.LifetimeS, 0.04f), 0.f, 1.f);
+			const double SpeedCmS = Sp.VelCmS.Size();
+			const FVector VelDir = (SpeedCmS > 1.0) ? (Sp.VelCmS / SpeedCmS) : FVector::ForwardVector;
+			const double StreakLenCm = FMath::Clamp(SpeedCmS * 0.022, 14.0, 72.0);
+
+			const FVector ToCam = (SafeCamPos - Sp.PosCm).GetSafeNormal(1.e-4, FVector::UpVector);
+			FVector SideAxis = (VelDir ^ ToCam).GetSafeNormal(1.e-4, FVector::RightVector);
+			const double DistCm = FVector::Dist(SafeCamPos, Sp.PosCm);
+			const double HalfW = FMath::Max(double(Sp.HalfWidthCm), DistCm * 0.00055);
+
+			const FVector HeadPos = Sp.PosCm;
+			const FVector TailPos = Sp.PosCm - VelDir * StreakLenCm;
+			Vertices[BaseV + 0] = TailPos - SideAxis * HalfW;
+			Vertices[BaseV + 1] = HeadPos - SideAxis * HalfW;
+			Vertices[BaseV + 2] = HeadPos + SideAxis * HalfW;
+			Vertices[BaseV + 3] = TailPos + SideAxis * HalfW;
+
+			const FVector2D Meta(U, 0.0);
+			UV1[BaseV + 0] = Meta;
+			UV1[BaseV + 1] = Meta;
+			UV1[BaseV + 2] = Meta;
+			UV1[BaseV + 3] = Meta;
+
+			const float Fade = FMath::Pow(1.0f - U, 1.35f);
+			const FLinearColor C(1.0f, 1.0f, 1.0f, FMath::Clamp(Sp.Brightness * Fade, 0.0f, 1.5f));
+			Colors[BaseV + 0] = C;
+			Colors[BaseV + 1] = C;
+			Colors[BaseV + 2] = C;
+			Colors[BaseV + 3] = C;
+		}
+	}
+
+	if (Mesh)
+	{
+		if (bWantVisible)
+		{
+			if (!bSectionCreated)
+			{
+				Mesh->CreateMeshSection_LinearColor(
+					0, Vertices, Indices, Normals, UV0, UV1, Colors, false, ActiveSparkCount);
+				bSectionCreated = true;
+				bMeshSectionVisible = true;
+			}
+			else
+			{
+				Mesh->UpdateMeshSection_LinearColor(
+					0, Vertices, Normals, UV0, UV1, Colors, false, ActiveSparkCount);
+				if (!bMeshSectionVisible)
+				{
+					Mesh->SetMeshSectionVisible(0, true);
+					bMeshSectionVisible = true;
+				}
+			}
+		}
+		else if (bSectionCreated && bMeshSectionVisible)
+		{
+			Mesh->SetMeshSectionVisible(0, false);
+			bMeshSectionVisible = false;
+		}
+	}
+	else
+	{
+		bMeshSectionVisible = bWantVisible;
+	}
+}
+
+bool FTourUndertraySparksPool::HasFiniteVertices() const
+{
+	for (const FVector& V : Vertices)
+	{
+		if (!TourTireEffects::IsFiniteVec(V))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// ============================================================================
 // ATourTireEffectsManager
 // ============================================================================
 
@@ -2309,6 +2673,8 @@ ATourTireEffectsManager::ATourTireEffectsManager()
 	SkidmarkMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("DynamicSkidmarks"));
 	SetRootComponent(SkidmarkMesh);
 	ConfigureVfxMeshComponent(SkidmarkMesh);
+	// Visuals 3.1B: Lit M_DynamicSkidmark (MSM_DefaultLit / TLM_Surface) needs accurate per-quad road normals.
+	SkidmarkMesh->SetUnlitCompactVertexUpdate(false);
 
 	SmokeMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("TireSmokePlume"));
 	SmokeMesh->SetupAttachment(SkidmarkMesh);
@@ -2320,6 +2686,11 @@ ATourTireEffectsManager::ATourTireEffectsManager()
 	ConfigureVfxMeshComponent(WetSprayMesh);
 	// Strictly below TourExhaustBackfire::FlameMesh (2) so backfire flames punch through spray.
 	WetSprayMesh->TranslucencySortPriority = 1;
+
+	UndertraySparksMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("UndertraySparks"));
+	UndertraySparksMesh->SetupAttachment(SkidmarkMesh);
+	ConfigureVfxMeshComponent(UndertraySparksMesh);
+	UndertraySparksMesh->TranslucencySortPriority = 2;
 }
 
 void ATourTireEffectsManager::ConfigureVfxMeshComponent(UTourVfxQuadMeshComponent* Mesh)
@@ -2358,16 +2729,26 @@ void ATourTireEffectsManager::InitializeEffects()
 	}
 
 	ConfigureVfxMeshComponent(SkidmarkMesh);
+	if (SkidmarkMesh)
+	{
+		SkidmarkMesh->SetUnlitCompactVertexUpdate(false);
+	}
 	ConfigureVfxMeshComponent(SmokeMesh);
 	ConfigureVfxMeshComponent(WetSprayMesh);
+	ConfigureVfxMeshComponent(UndertraySparksMesh);
 	if (WetSprayMesh)
 	{
 		WetSprayMesh->TranslucencySortPriority = 1;
+	}
+	if (UndertraySparksMesh)
+	{
+		UndertraySparksMesh->TranslucencySortPriority = 2;
 	}
 
 	SkidmarkPool.Initialize();
 	SmokePool.Initialize();
 	WetSprayPool.Initialize();
+	UndertraySparksPool.Initialize();
 
 	if (UMaterialInterface* SkidMat = LoadObject<UMaterialInterface>(nullptr, SkidmarkMaterialPath))
 	{
@@ -2398,6 +2779,15 @@ void ATourTireEffectsManager::InitializeEffects()
 		if (WetSprayMID && WetSprayMesh)
 		{
 			WetSprayMesh->SetMaterial(0, WetSprayMID);
+		}
+	}
+
+	if (UMaterialInterface* SparkMat = LoadObject<UMaterialInterface>(nullptr, UndertraySparksMaterialPath))
+	{
+		UndertraySparksMID = UMaterialInstanceDynamic::Create(SparkMat, this);
+		if (UndertraySparksMID && UndertraySparksMesh)
+		{
+			UndertraySparksMesh->SetMaterial(0, UndertraySparksMID);
 		}
 	}
 
@@ -2469,9 +2859,11 @@ void ATourTireEffectsManager::ResetEffects()
 	SkidmarkPool.Reset();
 	SmokePool.Reset();
 	WetSprayPool.Reset();
+	UndertraySparksPool.Reset();
 	SkidmarkPool.CommitToMesh(SkidmarkMesh, SkidmarkMID, false);
 	SmokePool.StepSimulationAndCommit(SmokeMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
 	WetSprayPool.StepSimulationAndCommit(WetSprayMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
+	UndertraySparksPool.StepSimulationAndCommit(UndertraySparksMesh, FVector::ZeroVector, 0.f, false);
 }
 
 void ATourTireEffectsManager::SetEffectsEnabled(bool bEnabled)
@@ -2493,11 +2885,16 @@ void ATourTireEffectsManager::SetEffectsEnabled(bool bEnabled)
 	{
 		WetSprayMesh->SetVisibility(bEnabled, false);
 	}
+	if (UndertraySparksMesh)
+	{
+		UndertraySparksMesh->SetVisibility(bEnabled, false);
+	}
 	if (!bEnabled)
 	{
 		SkidmarkPool.CommitToMesh(SkidmarkMesh, SkidmarkMID, false);
 		SmokePool.StepSimulationAndCommit(SmokeMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
 		WetSprayPool.StepSimulationAndCommit(WetSprayMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
+		UndertraySparksPool.StepSimulationAndCommit(UndertraySparksMesh, FVector::ZeroVector, 0.f, false);
 	}
 }
 
@@ -2548,6 +2945,21 @@ void ATourTireEffectsManager::StepCarWetSpray(uint32 CarId, const TourSlip::FWhe
 		LocalWetness, LocalPuddleNorm, LocalDryLine, bRainLightTint, DeltaSeconds, RearRedLightDrive, PackQuota, RainStrobeDrive);
 }
 
+void ATourTireEffectsManager::StepCarUndertraySparks(uint32 CarId,
+	const TourTireEffects::FUndertrayBottomingSample& Sample,
+	float DistanceToCameraCm, float DeltaSeconds)
+{
+	if (!bInitialized)
+	{
+		InitializeEffects();
+	}
+	if (!bEffectsEnabled)
+	{
+		return;
+	}
+	UndertraySparksPool.StepCar(CarId, Sample, DistanceToCameraCm, DeltaSeconds);
+}
+
 void ATourTireEffectsManager::SetWetSprayAdaptivePackPoolCap(int32 PackPoolCap)
 {
 	WetSprayPool.SetAdaptivePackPoolCap(PackPoolCap);
@@ -2568,9 +2980,14 @@ void ATourTireEffectsManager::CommitFrame(const FVector& CameraPosCm, const FRot
 	{
 		WetSprayMesh->SetMaterial(0, WetSprayMID);
 	}
+	if (UndertraySparksMID && UndertraySparksMesh && UndertraySparksMesh->GetMaterial(0) != UndertraySparksMID)
+	{
+		UndertraySparksMesh->SetMaterial(0, UndertraySparksMID);
+	}
 	SkidmarkPool.CommitToMesh(SkidmarkMesh, SkidmarkMID, bEffectsEnabled);
 	SmokePool.StepSimulationAndCommit(SmokeMesh, CameraPosCm, CameraRot, DeltaSeconds, bEffectsEnabled);
 	WetSprayPool.StepSimulationAndCommit(WetSprayMesh, CameraPosCm, CameraRot, DeltaSeconds, bEffectsEnabled, WindVelocityMps);
+	UndertraySparksPool.StepSimulationAndCommit(UndertraySparksMesh, CameraPosCm, DeltaSeconds, bEffectsEnabled);
 }
 
 // ============================================================================
@@ -2899,6 +3316,84 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 		if (bHasWheelOmegaTelemetry && AttachedCarBody)
 		{
 			AttachedCarBody->SetWheelSpinSpeeds(Omegas);
+		}
+
+		// Visuals 3.1B: Physically gated dry-tarmac FIA GT3 titanium undertray sparks (read-only physics consumption,
+		// zero physics modification, strictly 0 in Showroom / Rain / SU7 / < 35 m/s / normal flat driving).
+		if (D->IsGT3() && GlobalWet <= TourTireEffects::Constants::SparkMaxGlobalWetness)
+		{
+			if (const FTourContactSim* Sim = D->GetContactSimReadOnly())
+			{
+				const float SpeedMps = float(FMath::Abs(D->Speed) / 3.6);
+				if (SpeedMps >= TourTireEffects::Constants::SparkMinSpeedMps)
+				{
+					TourTireEffects::FUndertrayBottomingSample SparkSample;
+					SparkSample.bIsGt3 = true;
+					SparkSample.bShowroomOrFrozen = false;
+					SparkSample.SpeedMps = SpeedMps;
+					SparkSample.GlobalWetness = GlobalWet;
+					SparkSample.FloorContactForceN = float(FMath::Max(0.0, Sim->Ledger.Floor.Z));
+					SparkSample.CarForward = D->GetActorForwardVector();
+					SparkSample.CarRight = D->GetActorRightVector();
+
+					FVector BestOrigin = D->GetActorLocation() + FVector(0.0, 0.0, -45.0);
+					FVector BestNormal = FVector::UpVector;
+					FVector VelCmS = SparkSample.CarForward * double(SpeedMps * 100.0f);
+					int32 DryHardCount = 0;
+					double BestBumpN = 0.0;
+					double BestTravelM = -1.0;
+					FVector OriginSum = FVector::ZeroVector;
+					for (int32 C = 0; C < 4; ++C)
+					{
+						const TourSlip::FWheelSlipVfxAudioState& W = D->WheelSlipState[C];
+						const bool bHardDry = (W.bSupported != 0) &&
+							(W.SurfaceKind == TourSlip::ESurfaceKind::DryAsphalt
+								|| W.SurfaceKind == TourSlip::ESurfaceKind::Kerb
+								|| W.SurfaceKind == TourSlip::ESurfaceKind::PavedRunoff
+								|| W.SurfaceKind == TourSlip::ESurfaceKind::PaintedLine);
+						if (!bHardDry) continue;
+						++DryHardCount;
+						const FVector WPos(W.ContactPointCm);
+						if (TourTireEffects::IsFiniteVec(WPos))
+						{
+							OriginSum += WPos;
+						}
+						if (TourTireEffects::IsFiniteVec(FVector(W.WheelVelWorldMps)))
+						{
+							VelCmS = FVector(W.WheelVelWorldMps) * 100.0;
+						}
+						const double BumpN = Sim->Patches[C].BumpStopN;
+						const double TravM = Sim->Patches[C].TravelM;
+						if (BumpN > BestBumpN)
+						{
+							BestBumpN = BumpN;
+							if (TourTireEffects::IsFiniteVec(WPos))
+							{
+								BestOrigin = WPos;
+								BestNormal = FVector(W.ContactNormal).GetSafeNormal(1.e-4, FVector::UpVector);
+							}
+						}
+						if (TravM > BestTravelM)
+						{
+							BestTravelM = TravM;
+						}
+					}
+					if (DryHardCount > 0)
+					{
+						SparkSample.bOnDryHardSurface = true;
+						SparkSample.MaxBumpStopN = float(BestBumpN);
+						SparkSample.MaxCompressionTravelM = float(BestTravelM);
+						if (SparkSample.FloorContactForceN >= TourTireEffects::Constants::SparkFloorForceOnsetN && !OriginSum.IsNearlyZero())
+						{
+							BestOrigin = OriginSum / double(DryHardCount);
+						}
+						SparkSample.OriginWorldCm = BestOrigin + BestNormal * 3.5;
+						SparkSample.SurfaceNormal = BestNormal;
+						SparkSample.CarVelocityCmS = VelCmS;
+						Mgr->StepCarUndertraySparks(D->GetUniqueID(), SparkSample, DistCm, DeltaTime);
+					}
+				}
+			}
 		}
 	}
 

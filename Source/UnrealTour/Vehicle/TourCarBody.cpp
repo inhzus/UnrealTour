@@ -3403,10 +3403,16 @@ void ATourCarBody::InitializeWheelBlurDiscs()
 			UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BlurMat, this);
 			if (MID)
 			{
+				const TourCameraOptics::FWheelBlurProfile BlurProfile =
+					TourCameraOptics::ResolveWheelBlurProfile(Vehicle().Model);
 				MID->SetScalarParameterValue(TEXT("BlurAlpha"), 0.0f);
 				MID->SetScalarParameterValue(TEXT("SpinSpeed"), 0.0f);
 				MID->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), 0.0f);
 				MID->SetScalarParameterValue(TEXT("BrakeDust01"), 0.0f);
+				MID->SetVectorParameterValue(TEXT("RimTint"), BlurProfile.RimTint);
+				MID->SetScalarParameterValue(TEXT("SpokeCount"), BlurProfile.SpokeCount);
+				MID->SetScalarParameterValue(TEXT("RimLipHighlight"), BlurProfile.RimLipHighlight);
+				MID->SetScalarParameterValue(TEXT("SpokeDensity"), BlurProfile.SpokeDensity);
 				Disc->SetMaterial(0, MID);
 				WheelBlurDiscMIDs[Corner] = MID;
 			}
@@ -3429,6 +3435,7 @@ void ATourCarBody::SetWheelSpinSpeed(int32 Corner, float RadiansPerSecond)
 		if (WheelSpinMaterialCorners[Idx] == Corner && WheelSpinMaterials[Idx])
 		{
 			WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+			WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("BlurAlpha"), Blur);
 		}
 	}
 	if (WheelBlurDiscMIDs[Corner])

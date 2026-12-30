@@ -79,6 +79,7 @@ carbon_weave = scalar("CarbonWeave", 0.0, -1450, 360)
 brushed_metal = scalar("BrushedMetal", 0.0, -1450, 460)
 rubber_grain = scalar("RubberGrain", 0.0, -1450, 560)
 spin_speed = scalar("SpinSpeed", 0.0, -1450, 660)
+blur_alpha = scalar("BlurAlpha", 0.0, -1450, 710)
 brake_disc_temp_norm = scalar("BrakeDiscTempNorm", 0.0, -1450, 760)
 brake_disc_glow_enable = scalar("BrakeDiscGlowEnable", 0.0, -1450, 860)
 stint_grime = scalar("StintGrime01", 0.0, -1450, 960)
@@ -250,11 +251,18 @@ if (Dust > 1e-4 && Brushed > 0.05 && Glow < 0.5)
 {
     col *= lerp(float3(1.0, 1.0, 1.0), float3(0.74, 0.72, 0.70), saturate(Dust));
 }
+if (BlurA > 1e-3 && Brushed > 0.05 && GlowEnable < 0.5 && Glow < 0.5)
+{
+    float r = length(LP.xz);
+    float spokeMask = smoothstep(7.5, 10.5, r) * (1.0 - smoothstep(23.0, 25.6, r)) * smoothstep(3.2, 7.2, abs(LP.y));
+    col *= lerp(1.0, 0.24, saturate(BlurA) * spokeMask);
+}
 return col;
 """,
     3, Paint=(paint, ""), Coat=coat, Metal=metallic, N=normal_ws, V=cam_vec, Detail=surface_detail,
     Wet=veh_wet, Carbon=carbon_weave, Rubber=rubber_grain, Glow=glow_param,
     LP=local_pos, Grime=stint_grime, Dust=brake_dust, Brushed=brushed_metal,
+    BlurA=blur_alpha, GlowEnable=brake_disc_glow_enable,
 )
 output(base_color, "BASE_COLOR")
 
@@ -309,10 +317,17 @@ if (Dust > 1e-4 && Brushed > 0.05 && Glow < 0.5)
 {
     r = clamp(r + saturate(Dust) * 0.14, 0.04, 0.96);
 }
+if (BlurA > 1e-3 && Brushed > 0.05 && GlowEnable < 0.5 && Glow < 0.5)
+{
+    float rad = length(LP.xz);
+    float spokeMask = smoothstep(7.5, 10.5, rad) * (1.0 - smoothstep(23.0, 25.6, rad)) * smoothstep(3.2, 7.2, abs(LP.y));
+    r = lerp(r, max(r, 0.80), saturate(BlurA) * spokeMask);
+}
 return sqrt(saturate(r * r + SpecAA));
 """,
     1, Rough=roughness, Coat=coat, Metal=metallic, PaintMask=paint_mask, Detail=surface_detail, SpecAA=spec_aa_var,
     Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param, LP=local_pos, Grime=stint_grime, Dust=brake_dust, Brushed=brushed_metal,
+    BlurA=blur_alpha, GlowEnable=brake_disc_glow_enable,
 )
 output(base_rough, "ROUGHNESS")
 

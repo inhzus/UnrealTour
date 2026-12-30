@@ -279,8 +279,10 @@ bool FTourTireEffectsMaterialAndSheenTest::RunTest(const FString&)
 	{
 		TestEqual(TEXT("M_DynamicSkidmark uses BLEND_Translucent"),
 			int32(SkidMat->GetBlendMode()), int32(BLEND_Translucent));
-		TestTrue(TEXT("M_DynamicSkidmark uses MSM_Unlit (zero Lumen GI/Reflections cost)"),
-			SkidMat->GetShadingModels().HasShadingModel(MSM_Unlit));
+		TestTrue(TEXT("Visuals 3.1B: M_DynamicSkidmark uses MSM_DefaultLit for shadow & wet-sheen integration"),
+			SkidMat->GetShadingModels().HasShadingModel(MSM_DefaultLit));
+		TestEqual(TEXT("Visuals 3.1B: M_DynamicSkidmark uses TLM_Surface"),
+			int32(SkidMat->TranslucencyLightingMode), int32(TLM_Surface));
 		TestFalse(TEXT("M_DynamicSkidmark disables OutputTranslucentVelocity"),
 			SkidMat->bOutputTranslucentVelocity != 0);
 		TestFalse(TEXT("M_DynamicSkidmark disables ScreenSpaceReflections"),

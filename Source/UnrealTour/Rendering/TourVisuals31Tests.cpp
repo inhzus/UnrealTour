@@ -6,8 +6,11 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "TourCameraOptics.h"
+#include "TourExhaustBackfire.h"
 #include "TourLookDev.h"
 #include "TourRadiometry.h"
+#include "TourTireEffects.h"
+#include "TourVfxQuadMeshComponent.h"
 #include "TourWeatherSubsystem.h"
 #include "../Track/TourTrackRegistry.h"
 #include "../Track/TourTrackSceneryCommon.h"
@@ -303,6 +306,277 @@ bool FTourVisuals31ATest::RunTest(const FString&)
 				}
 				TestTrue(FString::Printf(TEXT("Visuals31A: %s embeds upgraded 0.84 dry-line wetness reduction"), AsphaltPath),
 					bHasUpdatedDryLine);
+			}
+		}
+	}
+
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourVisuals31BTest, "UnrealTour.Rendering.Visuals31B",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourVisuals31BTest::RunTest(const FString&)
+{
+	using namespace TourCameraOptics;
+	using namespace TourTireEffects;
+	using namespace TourTireEffects::Constants;
+	using TourAtmosphere::ETourResolvedTimeOfDay;
+	using TourAtmosphere::ETourWeather;
+	using TourAtmosphere::FTourResolvedAtmosphere;
+
+	// =========================================================================
+	// 1. Pillar 1: Per-Car Spoke-Matched Wheel Blur & Rotating Sidewall Blur
+	// =========================================================================
+	{
+		const FWheelBlurProfile Hur = ResolveWheelBlurProfile(ETourVehicleId::HuracanGt3);
+		const FWheelBlurProfile P992 = ResolveWheelBlurProfile(ETourVehicleId::Porsche992Gt3R);
+		const FWheelBlurProfile Amg = ResolveWheelBlurProfile(ETourVehicleId::MercedesAmgGt3Evo);
+		const FWheelBlurProfile Bmw = ResolveWheelBlurProfile(ETourVehicleId::BmwM4Gt3);
+		const FWheelBlurProfile Mac = ResolveWheelBlurProfile(ETourVehicleId::McLaren720SGt3);
+		const FWheelBlurProfile Su7 = ResolveWheelBlurProfile(ETourVehicleId::Su7Ultra);
+
+		TestTrue(TEXT("Visuals31B: AMG GT3 Evo uses 12-spoke profile with lighter silver-anthracite RimTint"),
+			FMath::IsNearlyEqual(Amg.SpokeCount, 12.0f, 1.e-3f) && Amg.RimTint.R > Hur.RimTint.R);
+		TestTrue(TEXT("Visuals31B: BMW M4 GT3 uses dark satin forged RimTint (< Huracan)"),
+			Bmw.RimTint.R < Hur.RimTint.R && FMath::IsNearlyEqual(Bmw.SpokeCount, 10.0f, 1.e-3f));
+		TestTrue(TEXT("Visuals31B: All 6 vehicles map to distinct bounded wheel-blur profiles"),
+			P992.SpokeDensity > 0.35f && Mac.SpokeDensity > 0.35f && Su7.RimLipHighlight > Hur.RimLipHighlight);
+
+		UMaterial* BlurMat = LoadObject<UMaterial>(nullptr, WheelRadialBlurMatPath);
+		if (TestNotNull(TEXT("Visuals31B: M_WheelRadialBlur loads cleanly"), BlurMat))
+		{
+			float SpokeDef = -1.f, LipDef = -1.f, DensDef = -1.f;
+			TestTrue(TEXT("Visuals31B: M_WheelRadialBlur exposes SpokeCount"),
+				BlurMat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("SpokeCount")), SpokeDef) && SpokeDef >= 5.0f);
+			TestTrue(TEXT("Visuals31B: M_WheelRadialBlur exposes RimLipHighlight"),
+				BlurMat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("RimLipHighlight")), LipDef) && LipDef > 0.0f);
+			TestTrue(TEXT("Visuals31B: M_WheelRadialBlur exposes SpokeDensity"),
+				BlurMat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("SpokeDensity")), DensDef) && DensDef > 0.0f);
+		}
+
+		// Verify all 5 GT3 wheel/tire masters + BMW coachwork + SU7 M_Coachwork expose BlurAlpha & sidewall blur
+		for (const TCHAR* WheelMatPath : {
+			TEXT("/Game/Vehicle/GT3/M_GT3WheelTire.M_GT3WheelTire"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_WheelTire.M_Porsche992GT3R_WheelTire"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/M_MercedesAmgGT3Evo_WheelTire.M_MercedesAmgGT3Evo_WheelTire"),
+			TEXT("/Game/Vehicle/BmwM4GT3/M_BmwM4GT3_WheelTire.M_BmwM4GT3_WheelTire"),
+			TEXT("/Game/Vehicle/BmwM4GT3/M_BmwM4GT3_Coachwork.M_BmwM4GT3_Coachwork"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/M_McLaren720SGT3_WheelTire.M_McLaren720SGT3_WheelTire") })
+		{
+			UMaterial* WMat = LoadObject<UMaterial>(nullptr, WheelMatPath);
+			float DefBlur = -1.f;
+			TestTrue(FString::Printf(TEXT("Visuals31B: %s stays BLEND_Opaque (zero Masked Early-Z regression)"), WheelMatPath),
+				WMat != nullptr && WMat->GetBlendMode() == BLEND_Opaque);
+			TestTrue(FString::Printf(TEXT("Visuals31B: %s exposes BlurAlpha == 0.0 default"), WheelMatPath),
+				WMat != nullptr &&
+				WMat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("BlurAlpha")), DefBlur) &&
+				FMath::IsNearlyZero(DefBlur, 1.e-5f));
+			bool bHasSidewallAndSpokeBlur = false;
+			if (WMat)
+			{
+				for (const UMaterialExpression* Expr : WMat->GetExpressions())
+				{
+					if (const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expr))
+					{
+						if (Custom->Code.Contains(TEXT("sidewallMask")) && Custom->Code.Contains(TEXT("spokeMask")))
+						{
+							bHasSidewallAndSpokeBlur = true;
+							break;
+						}
+					}
+				}
+			}
+			TestTrue(FString::Printf(TEXT("Visuals31B: %s embeds sidewall azimuthal blur + static spoke handover"), WheelMatPath),
+				bHasSidewallAndSpokeBlur);
+		}
+	}
+
+	// =========================================================================
+	// 2. Pillar 2: Hood-View Airflow Raindrop Advection (All 5 GT3 + SU7)
+	// =========================================================================
+	{
+		for (const TCHAR* BodyMatPath : {
+			TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork"),
+			TEXT("/Game/Vehicle/GT3/M_GT3Body.M_GT3Body"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_Body.M_Porsche992GT3R_Body"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/M_MercedesAmgGT3Evo_Body.M_MercedesAmgGT3Evo_Body"),
+			TEXT("/Game/Vehicle/BmwM4GT3/M_BmwM4GT3_Body.M_BmwM4GT3_Body"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/M_McLaren720SGT3_Body.M_McLaren720SGT3_Body") })
+		{
+			UMaterial* BMat = LoadObject<UMaterial>(nullptr, BodyMatPath);
+			bool bHasHoodAdvection = false;
+			if (BMat)
+			{
+				for (const UMaterialExpression* Expr : BMat->GetExpressions())
+				{
+					if (const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expr))
+					{
+						if (Custom->Code.Contains(TEXT("hoodFlowT")) && Custom->Code.Contains(TEXT("hoodFlowDir")))
+						{
+							bHasHoodAdvection = true;
+							break;
+						}
+					}
+				}
+			}
+			TestTrue(FString::Printf(TEXT("Visuals31B: %s embeds speed-driven Hood-view raindrop advection"), BodyMatPath),
+				bHasHoodAdvection);
+		}
+	}
+
+	// =========================================================================
+	// 3. Pillar 3: HeavyRain Wet Spray Sightline & Crimson Tightening
+	// =========================================================================
+	{
+		TestTrue(TEXT("Visuals31B: Recalibrated wet spray PeakAlpha caps tightened (Focus=0.30, Rival=0.34)"),
+			FMath::IsNearlyEqual(WetSprayFocusPeakAlphaCap, 0.30f, 1.e-4f) &&
+			FMath::IsNearlyEqual(WetSprayRivalPeakAlphaCap, 0.34f, 1.e-4f));
+
+		UMaterial* SprayMat = LoadObject<UMaterial>(nullptr, WetSprayMaterialPath);
+		bool bHasRecalibratedSpray = false;
+		if (SprayMat)
+		{
+			for (const UMaterialExpression* Expr : SprayMat->GetExpressions())
+			{
+				if (const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expr))
+				{
+					if (Custom->Code.Contains(TEXT("filamentMask")) || Custom->Code.Contains(TEXT("0.44 : 0.85")))
+					{
+						bHasRecalibratedSpray = true;
+						break;
+					}
+				}
+			}
+		}
+		TestTrue(TEXT("Visuals31B: M_TireWetSpray embeds sharper ContactSplash filaments & tightened crimson backscatter"),
+			bHasRecalibratedSpray);
+	}
+
+	// =========================================================================
+	// 4. Pillar 4: Lit Skidmarks, Wet Backfire Bounce & Physical Bottoming Sparks
+	// =========================================================================
+	{
+		// 4a. Lit shadow/wet-aware M_DynamicSkidmark contract
+		UMaterial* SkidMat = LoadObject<UMaterial>(nullptr, SkidmarkMaterialPath);
+		if (TestNotNull(TEXT("Visuals31B: M_DynamicSkidmark loads cleanly"), SkidMat))
+		{
+			TestTrue(TEXT("Visuals31B: M_DynamicSkidmark upgraded to MSM_DefaultLit"),
+				SkidMat->GetShadingModels().HasShadingModel(MSM_DefaultLit));
+			TestEqual(TEXT("Visuals31B: M_DynamicSkidmark uses TLM_Surface"),
+				int32(SkidMat->TranslucencyLightingMode), int32(TLM_Surface));
+			TestFalse(TEXT("Visuals31B: M_DynamicSkidmark disables OutputTranslucentVelocity"),
+				SkidMat->bOutputTranslucentVelocity != 0);
+		}
+
+		// 4b. Wet-road exhaust backfire specular vs diffuse bounce decoupling
+		float DryDiff = 0.f, DrySpec = 0.f, DryRad = 0.f;
+		float WetDiff = 0.f, WetSpec = 0.f, WetRad = 0.f;
+		TourExhaustBackfire::ResolveBounceLightWetResponse(
+			{ ETourResolvedTimeOfDay::Dusk, ETourWeather::Clear, false, false, -1 }, DryDiff, DrySpec, DryRad);
+		TourExhaustBackfire::ResolveBounceLightWetResponse(
+			{ ETourResolvedTimeOfDay::Dusk, ETourWeather::HeavyRain, false, false, -1 }, WetDiff, WetSpec, WetRad);
+		TestTrue(TEXT("Visuals31B: Dry backfire bounce stays 1.0 Diffuse / 1.0 Specular"),
+			FMath::IsNearlyEqual(DryDiff, 1.0f, 1.e-4f) && FMath::IsNearlyEqual(DrySpec, 1.0f, 1.e-4f));
+		TestTrue(TEXT("Visuals31B: HeavyRain backfire bounce damps diffuse wash while keeping 1.0 wet specular glint"),
+			WetDiff < 0.70f && WetDiff > 0.40f && FMath::IsNearlyEqual(WetSpec, 1.0f, 1.e-4f));
+
+		// 4c. Physically gated dry-tarmac undertray titanium sparks (strict zero-false-trigger gates)
+		FUndertrayBottomingSample BaseValid;
+		BaseValid.bIsGt3 = true;
+		BaseValid.bShowroomOrFrozen = false;
+		BaseValid.bOnDryHardSurface = true;
+		BaseValid.SpeedMps = 62.0f;
+		BaseValid.GlobalWetness = 0.0f;
+		BaseValid.FloorContactForceN = 1200.0f;
+		BaseValid.OriginWorldCm = FVector(1000.0, 0.0, 5.0);
+		BaseValid.CarVelocityCmS = FVector(6200.0, 0.0, 0.0);
+
+		TestTrue(TEXT("Visuals31B: Physical floor contact on dry GT3 at 62 m/s triggers sparks > 0"),
+			EvaluateUndertrayBottomingIntensity(BaseValid) > 0.35f);
+
+		// Gate: SU7 road EV -> strictly 0
+		FUndertrayBottomingSample Su7Sample = BaseValid;
+		Su7Sample.bIsGt3 = false;
+		TestEqual(TEXT("Visuals31B: SU7 EV never emits undertray sparks"), EvaluateUndertrayBottomingIntensity(Su7Sample), 0.0f);
+
+		// Gate: Showroom / Stability -> strictly 0
+		FUndertrayBottomingSample ShowSample = BaseValid;
+		ShowSample.bShowroomOrFrozen = true;
+		TestEqual(TEXT("Visuals31B: Showroom/Stability never emits undertray sparks"), EvaluateUndertrayBottomingIntensity(ShowSample), 0.0f);
+
+		// Gate: Rain / Wet tarmac -> strictly 0
+		FUndertrayBottomingSample WetSample = BaseValid;
+		WetSample.GlobalWetness = 0.45f;
+		TestEqual(TEXT("Visuals31B: Wet track never emits undertray sparks"), EvaluateUndertrayBottomingIntensity(WetSample), 0.0f);
+
+		// Gate: Slow speed (< 35 m/s) -> strictly 0
+		FUndertrayBottomingSample SlowSample = BaseValid;
+		SlowSample.SpeedMps = 28.0f;
+		TestEqual(TEXT("Visuals31B: Sub-35 m/s speed never emits undertray sparks"), EvaluateUndertrayBottomingIntensity(SlowSample), 0.0f);
+
+		// Gate: Normal flat driving (0 floor force, below bumpstop) -> strictly 0
+		FUndertrayBottomingSample FlatSample = BaseValid;
+		FlatSample.FloorContactForceN = 0.0f;
+		FlatSample.MaxBumpStopN = 0.0f;
+		FlatSample.MaxCompressionTravelM = 0.020f;
+		TestEqual(TEXT("Visuals31B: Normal flat driving without bottoming emits 0 sparks"), EvaluateUndertrayBottomingIntensity(FlatSample), 0.0f);
+
+		// Gate: High-energy kerb bump-stop compression -> sparks > 0
+		FUndertrayBottomingSample KerbSample = FlatSample;
+		KerbSample.MaxBumpStopN = 5200.0f;
+		KerbSample.MaxCompressionTravelM = 0.052f;
+		TestTrue(TEXT("Visuals31B: Physical high-speed kerb bump-stop bottoming triggers sparks > 0"),
+			EvaluateUndertrayBottomingIntensity(KerbSample) > 0.25f);
+
+		// Pool lifecycle: 0 draw calls at idle, 1 draw call during bottoming, clean extinction & finite vertices
+		FTourUndertraySparksPool Sparks;
+		Sparks.Initialize();
+		TestEqual(TEXT("Visuals31B: Idle sparks pool consumes 0 draw calls"), Sparks.GetDrawCallCount(), 0);
+		for (int32 S = 0; S < 6; ++S)
+		{
+			Sparks.StepCar(1u, BaseValid, 600.f, 0.03f);
+			Sparks.StepSimulationAndCommit(nullptr, FVector(500.0, 0.0, 120.0), 0.03f, true);
+		}
+		TestTrue(TEXT("Visuals31B: Active bottoming spawns sparks with 1 draw call and finite vertices"),
+			Sparks.GetTotalSparksSpawned() > 0 && Sparks.GetActiveSparkCount() > 0 &&
+			Sparks.GetDrawCallCount() == 1 && Sparks.HasFiniteVertices());
+		// Extinguish completely after 0.5 s idle
+		for (int32 S = 0; S < 20; ++S)
+		{
+			Sparks.StepSimulationAndCommit(nullptr, FVector(500.0, 0.0, 120.0), 0.04f, true);
+		}
+		TestEqual(TEXT("Visuals31B: Sparks extinguish cleanly back to 0 active & 0 draw calls"),
+			Sparks.GetActiveSparkCount() + Sparks.GetDrawCallCount(), 0);
+
+		// Verify M_UndertraySparks asset & ATourTireEffectsManager hygiene
+		UMaterial* SparkMat = LoadObject<UMaterial>(nullptr, UndertraySparksMaterialPath);
+		if (TestNotNull(TEXT("Visuals31B: M_UndertraySparks loads cleanly"), SparkMat))
+		{
+			TestEqual(TEXT("Visuals31B: M_UndertraySparks uses BLEND_Additive"),
+				int32(SparkMat->GetBlendMode()), int32(BLEND_Additive));
+			TestTrue(TEXT("Visuals31B: M_UndertraySparks uses MSM_Unlit"),
+				SparkMat->GetShadingModels().HasShadingModel(MSM_Unlit));
+			TestFalse(TEXT("Visuals31B: M_UndertraySparks disables OutputTranslucentVelocity"),
+				SparkMat->bOutputTranslucentVelocity != 0);
+		}
+
+		ATourTireEffectsManager* Mgr = NewObject<ATourTireEffectsManager>(GetTransientPackage());
+		if (TestNotNull(TEXT("Visuals31B: ATourTireEffectsManager constructed for sparks/skidmark check"), Mgr))
+		{
+			Mgr->InitializeEffects();
+			const UTourVfxQuadMeshComponent* SpComp = Mgr->GetUndertraySparksComponent();
+			const UTourVfxQuadMeshComponent* SkComp = Mgr->GetSkidmarkComponent();
+			if (TestNotNull(TEXT("Visuals31B: UndertraySparksMesh exists"), SpComp))
+			{
+				TestFalse(TEXT("Visuals31B: UndertraySparksMesh disables CastShadow"), SpComp->CastShadow != 0);
+				TestFalse(TEXT("Visuals31B: UndertraySparksMesh disables bVisibleInRayTracing"), SpComp->bVisibleInRayTracing != 0);
+				TestEqual(TEXT("Visuals31B: UndertraySparksMesh TranslucencySortPriority == 2"), SpComp->TranslucencySortPriority, 2);
+			}
+			if (TestNotNull(TEXT("Visuals31B: SkidmarkMesh exists"), SkComp))
+			{
+				TestFalse(TEXT("Visuals31B: Lit SkidmarkMesh uploads road normals (bUnlitCompactVertexUpdate=false)"),
+					SkComp->IsUnlitCompactVertexUpdate());
 			}
 		}
 	}

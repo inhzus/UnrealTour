@@ -43,8 +43,8 @@ namespace TourTireEffects
 		inline constexpr float WetSprayMaxCullDistCm      = 16000.f; // 160 m hard ceiling
 		inline constexpr float WetSprayMinSpeedMps        = 10.0f;   // m/s (~36 km/h) minimum speed for aerodynamic spray lift
 		inline constexpr float WetSprayMinWetness         = 0.12f;   // minimum effective wetness after dry-line suppression
-		inline constexpr float WetSprayFocusPeakAlphaCap  = 0.34f;   // ACC-Intense focus car plume ceiling
-		inline constexpr float WetSprayRivalPeakAlphaCap  = 0.38f;   // ACC-Intense dense following-visibility occlusion ceiling
+		inline constexpr float WetSprayFocusPeakAlphaCap  = 0.30f;   // Visuals 3.1B: sculpted mist ceiling (eliminates flat milky halo)
+		inline constexpr float WetSprayRivalPeakAlphaCap  = 0.34f;   // Visuals 3.1B: dense wake while preserving lead-car silhouette legibility
 		inline constexpr float WetSprayMaxSpawnRateHz     = 34.0f;   // high-density multi-layer emission rate
 		inline constexpr float WetSprayMinCooldownS       = 0.016f;
 		inline constexpr float WetSprayMinSpacingCm       = 44.0f;
@@ -108,10 +108,24 @@ namespace TourTireEffects
 		inline constexpr float PuffWakeDragTauS      = 0.65f;
 		inline constexpr float MaxScreenRadiusRatio  = 0.22f;  // Caps billboard diameter <= ~26% viewport height at 4K
 
-		inline constexpr const TCHAR* SkidmarkMaterialPath = TEXT("/Game/Surface/M_DynamicSkidmark.M_DynamicSkidmark");
-		inline constexpr const TCHAR* SmokeMaterialPath    = TEXT("/Game/Surface/M_TireSmokePlume.M_TireSmokePlume");
-		inline constexpr const TCHAR* WetSprayMaterialPath = TEXT("/Game/Rendering/M_TireWetSpray.M_TireWetSpray");
-		inline constexpr const TCHAR* WetSprayNoiseLutPath = TEXT("/Game/Rendering/T_TireWetSpray_NoiseLUT.T_TireWetSpray_NoiseLUT");
+		inline constexpr const TCHAR* SkidmarkMaterialPath       = TEXT("/Game/Surface/M_DynamicSkidmark.M_DynamicSkidmark");
+		inline constexpr const TCHAR* SmokeMaterialPath          = TEXT("/Game/Surface/M_TireSmokePlume.M_TireSmokePlume");
+		inline constexpr const TCHAR* WetSprayMaterialPath       = TEXT("/Game/Rendering/M_TireWetSpray.M_TireWetSpray");
+		inline constexpr const TCHAR* WetSprayNoiseLutPath       = TEXT("/Game/Rendering/T_TireWetSpray_NoiseLUT.T_TireWetSpray_NoiseLUT");
+		inline constexpr const TCHAR* UndertraySparksMaterialPath= TEXT("/Game/Surface/M_UndertraySparks.M_UndertraySparks");
+
+		// Visuals 3.1B: Physically gated dry-tarmac FIA GT3 titanium undertray bottoming sparks (1 DC when active, 0 when idle).
+		inline constexpr int32 MaxSparkStreaks         = 128;
+		inline constexpr float SparkMinSpeedMps        = 35.0f;   // m/s (126 km/h) high-speed kinetic floor (0 in pits/grid/hairpins)
+		inline constexpr float SparkFullSpeedMps       = 65.0f;   // m/s (234 km/h) full kinetic spark energy
+		inline constexpr float SparkMaxGlobalWetness   = 0.15f;   // strictly dry tarmac/kerb only (0 in rain/wet)
+		inline constexpr float SparkFloorForceOnsetN   = 150.0f;  // N, direct 960 Hz Chaos underbody floor contact force onset
+		inline constexpr float SparkFloorForceFullN    = 2500.0f; // N, full skid-block contact force
+		inline constexpr float SparkBumpStopOnsetN     = 1800.0f; // N, high-energy physical bump-stop packer compression onset
+		inline constexpr float SparkBumpStopFullN      = 9000.0f; // N, full bump-stop packer load
+		inline constexpr float SparkMinTravelM         = 0.044f;  // m, strictly above GT3 BumpStopStartM (0.040..0.042 m)
+		inline constexpr float SparkCullDistCm         = 11000.f; // cm (110 m)
+		inline constexpr float SparkMaxSpawnRateHz     = 110.0f;  // sparse authentic titanium spark streaks/sec at full bottoming
 	}
 
 	enum class EPuffKind : uint8
@@ -147,6 +161,25 @@ namespace TourTireEffects
 		bool  bSkipEmission     = false;
 	};
 
+	// Visuals 3.1B: Read-only physical underbody bottoming & suspension packer state driving dry-track sparks.
+	struct FUndertrayBottomingSample
+	{
+		bool bIsGt3                  = false;
+		bool bShowroomOrFrozen       = false;
+		bool bOnDryHardSurface       = false;
+		float SpeedMps               = 0.0f;
+		float GlobalWetness          = 0.0f;
+		float FloorContactForceN     = 0.0f; // N, exact 960 Hz Chaos Ledger.Floor.Z
+		float MaxBumpStopN           = 0.0f; // N, max dry-wheel Patches[C].BumpStopN
+		float MaxCompressionTravelM  = 0.0f; // m, max dry-wheel Patches[C].TravelM
+		FVector OriginWorldCm        = FVector::ZeroVector;
+		FVector CarForward           = FVector::ForwardVector;
+		FVector CarRight             = FVector::RightVector;
+		FVector SurfaceNormal        = FVector::UpVector;
+		FVector CarVelocityCmS       = FVector::ZeroVector;
+	};
+
+	UNREALTOUR_API float EvaluateUndertrayBottomingIntensity(const FUndertrayBottomingSample& Sample);
 	UNREALTOUR_API FQualityBudget ResolveQualityBudget(TourSettings::EQualityPreset Quality);
 	UNREALTOUR_API float ComputeWetSprayCullDistCm(float CameraFovDeg);
 	UNREALTOUR_API FWetSprayPackQuota EvaluateWetSprayPackQuota(
@@ -461,6 +494,75 @@ private:
 };
 
 /**
+ * Visuals 3.1B: Zero-allocation single-draw-call pooled FIA GT3 dry-tarmac titanium undertray
+ * sparks (128 velocity-aligned ballistic streak quads, 0 draw calls when idle, zero RT pool).
+ * Driven strictly by real physical floor contact (Ledger.Floor) and bump-stop compression
+ * (Patches[C].BumpStopN / TravelM) on dry asphalt/kerbs at >= 35 m/s (0 in Showroom/Rain/SU7).
+ */
+struct UNREALTOUR_API FTourUndertraySparksPool
+{
+public:
+	void Initialize();
+	void Reset();
+
+	void StepCar(uint32 CarId, const TourTireEffects::FUndertrayBottomingSample& Sample,
+		float DistanceToCameraCm, float DeltaSeconds);
+
+	void StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh, const FVector& CameraPosCm,
+		float DeltaSeconds, bool bVisible);
+
+	bool IsInitialized() const { return bInitialized; }
+	int32 GetActiveSparkCount() const { return ActiveSparkCount; }
+	uint64 GetTotalSparksSpawned() const { return TotalSparksSpawned; }
+	int32 GetDrawCallCount() const { return bMeshSectionVisible ? 1 : 0; }
+	bool HasFiniteVertices() const;
+
+private:
+	struct FSpark
+	{
+		bool bAlive = false;
+		FVector PosCm = FVector::ZeroVector;
+		FVector VelCmS = FVector::ZeroVector;
+		float GroundZCm = 0.0f;
+		float AgeS = 0.0f;
+		float LifetimeS = 0.20f;
+		float HalfWidthCm = 1.1f;
+		float Brightness = 1.0f;
+	};
+
+	struct FCarSparkEmitter
+	{
+		bool bUsed = false;
+		uint32 CarId = 0;
+		double LastSeenTimeS = -10.0;
+		float SpawnAccum = 0.0f;
+		uint32 RngState = 0x517CC1B7u;
+	};
+
+	int32 FindOrAllocateCarSlot(uint32 CarId);
+	int32 AcquireSparkSlot();
+	static float NextRand01(uint32& State);
+
+	bool bInitialized = false;
+	bool bSectionCreated = false;
+	bool bMeshSectionVisible = false;
+	int32 ActiveSparkCount = 0;
+	int32 DenseSparkCount = 0;
+	uint64 TotalSparksSpawned = 0;
+	double SimTimeS = 0.0;
+
+	FSpark Sparks[TourTireEffects::Constants::MaxSparkStreaks];
+	FCarSparkEmitter CarSlots[TourTireEffects::Constants::MaxTrackedCars];
+
+	TArray<FVector> Vertices;
+	TArray<int32> Indices;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UV0;
+	TArray<FVector2D> UV1;
+	TArray<FLinearColor> Colors;
+};
+
+/**
  * Single world-scoped actor owning the zero-plugin procedural skidmark ribbons (<= 2 draw calls),
  * pooled tire smoke / gravel dust billboards (1 draw call), and dedicated 512-pool wet tire spray
  * (1 draw call when wet, 0 when dry).
@@ -488,6 +590,8 @@ public:
 		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f,
 		const TourTireEffects::FWetSprayPackQuota& PackQuota = TourTireEffects::FWetSprayPackQuota{},
 		float RainStrobeDrive = 0.0f);
+	void StepCarUndertraySparks(uint32 CarId, const TourTireEffects::FUndertrayBottomingSample& Sample,
+		float DistanceToCameraCm, float DeltaSeconds);
 	void SetWetSprayAdaptivePackPoolCap(int32 PackPoolCap);
 	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds,
 		const FVector3f& WindVelocityMps = FVector3f::ZeroVector);
@@ -496,21 +600,26 @@ public:
 	UTourVfxQuadMeshComponent* GetSkidmarkComponent() const { return SkidmarkMesh.Get(); }
 	UTourVfxQuadMeshComponent* GetSmokeComponent() const { return SmokeMesh.Get(); }
 	UTourVfxQuadMeshComponent* GetWetSprayComponent() const { return WetSprayMesh.Get(); }
+	UTourVfxQuadMeshComponent* GetUndertraySparksComponent() const { return UndertraySparksMesh.Get(); }
 	UMaterialInstanceDynamic* GetSkidmarkMID() const { return SkidmarkMID.Get(); }
 	UMaterialInstanceDynamic* GetSmokeMID() const { return SmokeMID.Get(); }
 	UMaterialInstanceDynamic* GetWetSprayMID() const { return WetSprayMID.Get(); }
+	UMaterialInstanceDynamic* GetUndertraySparksMID() const { return UndertraySparksMID.Get(); }
 
 	const FTourSkidmarkRibbonPool& GetSkidmarkPool() const { return SkidmarkPool; }
 	const FTourSmokePlumePool& GetSmokePool() const { return SmokePool; }
 	const FTourWetSprayPool& GetWetSprayPool() const { return WetSprayPool; }
+	const FTourUndertraySparksPool& GetUndertraySparksPool() const { return UndertraySparksPool; }
 
 	int32 GetSkidmarkDrawCallCount() const { return bEffectsEnabled ? SkidmarkPool.GetVisibleSectionCount() : 0; }
 	int32 GetSmokeDrawCallCount() const { return bEffectsEnabled ? SmokePool.GetDrawCallCount() : 0; }
 	int32 GetWetSprayDrawCallCount() const { return bEffectsEnabled ? WetSprayPool.GetDrawCallCount() : 0; }
-	int32 GetTotalDrawCallCount() const { return GetSkidmarkDrawCallCount() + GetSmokeDrawCallCount() + GetWetSprayDrawCallCount(); }
+	int32 GetUndertraySparksDrawCallCount() const { return bEffectsEnabled ? UndertraySparksPool.GetDrawCallCount() : 0; }
+	int32 GetTotalDrawCallCount() const { return GetSkidmarkDrawCallCount() + GetSmokeDrawCallCount() + GetWetSprayDrawCallCount() + GetUndertraySparksDrawCallCount(); }
 	uint64 GetTotalSkidQuadsEmitted() const { return SkidmarkPool.GetTotalQuadsEmitted(); }
 	int32 GetActivePuffCount() const { return SmokePool.GetActivePuffCount(); }
 	int32 GetActiveWetSprayCount() const { return WetSprayPool.GetActivePuffCount(); }
+	int32 GetActiveSparkCount() const { return UndertraySparksPool.GetActiveSparkCount(); }
 	bool IsEffectsEnabled() const { return bEffectsEnabled; }
 	int32 GetSunSyncUpdateCount() const { return SunSyncUpdateCount; }
 
@@ -523,13 +632,16 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SkidmarkMesh;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SmokeMesh;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> WetSprayMesh;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> UndertraySparksMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SkidmarkMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SmokeMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> WetSprayMID;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> UndertraySparksMID;
 
 	FTourSkidmarkRibbonPool SkidmarkPool;
 	FTourSmokePlumePool SmokePool;
 	FTourWetSprayPool WetSprayPool;
+	FTourUndertraySparksPool UndertraySparksPool;
 	TourSettings::EQualityPreset AppliedQuality = TourSettings::EQualityPreset::Epic;
 	bool bInitialized = false;
 	bool bEffectsEnabled = true;

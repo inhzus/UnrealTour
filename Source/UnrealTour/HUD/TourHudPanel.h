@@ -682,6 +682,53 @@ struct FPanel
         Path(ArrowScratch, Color, 2);
     }
 
+    // HUD 2.2B: Shared zero-alloc EV bidirectional power/regen rail (30% zero divider; Driving Strip & B1).
+    void DrawEvBidirectionalPowerBar(float DesignX, float DesignY, float DesignW, float DesignH,
+        float SignedFrac, bool bValid, int32 BaseDepth = 1) const
+    {
+        if (Opacity <= 0.002f || DesignW <= 0.f || DesignH <= 0.f) return;
+        HudBox(DesignX, DesignY, DesignW, DesignH, RaceHud::RailTrackBg, BaseDepth);
+        const float ZeroX = DesignX + 0.30f * DesignW;
+        if (bValid && FMath::IsFinite(SignedFrac) && FMath::Abs(SignedFrac) > 0.005f)
+        {
+            const float ClampedF = FMath::Clamp(SignedFrac, -1.f, 1.f);
+            const float Len = FMath::Max(2.f, DesignW * (ClampedF < 0.f ? 0.30f : 0.70f) * FMath::Abs(ClampedF));
+            if (ClampedF < 0.f)
+            {
+                HudBox(ZeroX - Len, DesignY, Len, DesignH, RaceHud::RainBlue, BaseDepth + 1);
+            }
+            else
+            {
+                const C DriveCol = (ClampedF >= 0.88f) ? RaceHud::FocusAmber : RaceHud::Positive;
+                HudBox(ZeroX, DesignY, Len, DesignH, DriveCol, BaseDepth + 1);
+            }
+        }
+        HudBox(ZeroX - 1.f, DesignY, 2.f, DesignH, RaceHud::Primary, BaseDepth + 2);
+    }
+
+    // HUD 2.2B: Shared zero-alloc 60-deg diagonal amber hatch for ABS/TC cut intervals (Driving Strip & B1).
+    // Uses dx = 4h/7 over dy = -h (atan2(7,4) = 60.26 deg) at 6 px horizontal pitch, extended 1 px along slope before clip.
+    void DrawPedalCutHatch(float DesignX, float DesignY, float DesignW, float DesignH, int32 BaseDepth = 2) const
+    {
+        if (Opacity <= 0.002f || DesignW <= 0.5f || DesignH <= 0.5f) return;
+        constexpr float K = TourHudLayout::DesignToSlate;
+        HudBox(DesignX, DesignY, DesignW, DesignH, RaceHud::PedalCutBed, BaseDepth);
+        FScopedClip Clip(*this, DesignX, DesignY, DesignW, DesignH);
+        const float RunX = (4.f / 7.f) * DesignH;
+        constexpr float InvSlopeLen = 1.f / 8.06225775f; // 1 / sqrt(4^2 + 7^2)
+        constexpr float ExtX = 4.f * InvSlopeLen;        // ~0.4961 design px
+        constexpr float ExtY = -7.f * InvSlopeLen;       // ~-0.8682 design px
+        const int32 StartIdx = -FMath::CeilToInt((RunX + 2.f) / 6.f);
+        const int32 EndIdx = FMath::CeilToInt((DesignW + 2.f) / 6.f);
+        for (int32 I = StartIdx; I <= EndIdx; ++I)
+        {
+            const float Off = 6.f * float(I);
+            const V A((DesignX + Off - ExtX) * K, (DesignY + DesignH - ExtY) * K);
+            const V B((DesignX + Off + RunX + ExtX) * K, (DesignY + ExtY) * K);
+            Line(A, B, RaceHud::PedalCutStripe, 2.4f * K, BaseDepth + 1);
+        }
+    }
+
     void Map(float X, float Y, float W, double Progress = 0., const TArray<double>* Others = nullptr,
              TourTrackRegistry::ETourCircuitId TrackId = TourTrackRegistry::ETourCircuitId::SilverstoneGP,
              double Sector1Frac = double(FTourTelemetry::SplitOne) / FTourTelemetry::Bins,

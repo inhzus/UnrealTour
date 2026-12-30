@@ -460,11 +460,13 @@ namespace
         Panel.HudRuleH(DockDesignX, DockDesignY + DockHeaderDesignH, DockDesignW,
             TourUI::ScaleAlpha(TourUI::RaceHud::Rule, Alpha), 2);
 
-        // Minimal strictly English-only header ("PROX" / "26M", zero CJK under any UI locale).
-        Panel.HudText(DockDesignX + 8.f, DockDesignY + 14.f, FString(DockHeaderLabel), 10.5f,
-            TourUI::ScaleAlpha(TourUI::RaceHud::Secondary, Alpha), -1, "Bold", false, 3, 52.f, 9.f);
-        Panel.HudText(DockDesignX + DockDesignW - 8.f, DockDesignY + 14.f, FString(DockRangeLabel), 10.f,
-            TourUI::ScaleAlpha(TourUI::RaceHud::NeutralBar, Alpha), +1, "Bold", true, 3, 44.f, 9.f);
+        // Minimal strictly English-only header ("PROX" / "26M", HUD 2.2B 11 px Bold, min 10 px, caps 52 / 44).
+        Panel.HudText(DockDesignX + 8.f, DockDesignY + 14.f, FString(DockHeaderLabel), TourUI::MicroFontHud::RadarProxEm,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Secondary, Alpha), -1, "Bold", false, 3,
+            TourUI::MicroFontHud::RadarProxMaxW, TourUI::MicroFontHud::RadarProxMinEm);
+        Panel.HudText(DockDesignX + DockDesignW - 8.f, DockDesignY + 14.f, FString(DockRangeLabel), TourUI::MicroFontHud::RadarRangeEm,
+            TourUI::ScaleAlpha(TourUI::RaceHud::NeutralBar, Alpha), +1, "Bold", true, 3,
+            TourUI::MicroFontHud::RadarRangeMaxW, TourUI::MicroFontHud::RadarRangeMinEm);
 
         // 2. Clipped tactical 2D radar body (1449..1559, 925..1055).
         {

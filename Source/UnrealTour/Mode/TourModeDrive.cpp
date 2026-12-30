@@ -399,7 +399,23 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
     Instruments.BrakePressureFrontBar = Powertrain.BrakePressureFront;
     Instruments.BrakePressureRearBar = Powertrain.BrakePressureRear;
     Instruments.BrakePadFrontC = FMath::Max(Powertrain.Wheel[0].BrakePadC, Powertrain.Wheel[1].BrakePadC);
-    Instruments.BrakeDiscFrontC = FMath::Max(Powertrain.Wheel[0].BrakeDiscSurfaceC, Powertrain.Wheel[1].BrakeDiscSurfaceC);
+    auto ComputeAxleMaxFiniteTempC = [](double TempA, double TempB, bool& bOutValid) -> double
+    {
+        const bool bA = FMath::IsFinite(TempA);
+        const bool bB = FMath::IsFinite(TempB);
+        bOutValid = bA || bB;
+        if (bA && bB) return FMath::Max(TempA, TempB);
+        if (bA) return TempA;
+        if (bB) return TempB;
+        return 0.0;
+    };
+    Instruments.BrakeDiscFrontC = ComputeAxleMaxFiniteTempC(
+        Powertrain.Wheel[0].BrakeDiscSurfaceC, Powertrain.Wheel[1].BrakeDiscSurfaceC,
+        Instruments.bBrakeDiscFrontValid);
+    Instruments.BrakeDiscRearC = ComputeAxleMaxFiniteTempC(
+        Powertrain.Wheel[2].BrakeDiscSurfaceC, Powertrain.Wheel[3].BrakeDiscSurfaceC,
+        Instruments.bBrakeDiscRearValid);
+    Instruments.UpdateBrakeHeatHysteresis(/*bStale=*/false);
     Instruments.BrakeFluidC = FMath::Max(FMath::Max(Powertrain.Wheel[0].BrakeFluidC, Powertrain.Wheel[1].BrakeFluidC),
         FMath::Max(Powertrain.Wheel[2].BrakeFluidC, Powertrain.Wheel[3].BrakeFluidC));
     Instruments.BrakeFadeMin = Powertrain.BrakePadFadeMin;
@@ -549,7 +565,9 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
             InInnerC, InMidC, InOuterC, InFlashC, bInFlashValid, OptLowC, OptHighC);
         Snap.PressureKPa = PressureKPa;
         Snap.Wear = bThermalOn ? FMath::Clamp(W.Wear, 0., 1.) : 0.;
-        Snap.HydroplaneFactor = FMath::IsFinite(W.HydroplaneFactor) ? FMath::Clamp(W.HydroplaneFactor, 0., 1.) : 0.;
+        const bool bHydroOk = FMath::IsFinite(W.HydroplaneFactor) && W.HydroplaneFactor >= 0.0 && W.HydroplaneFactor <= 1.0;
+        Snap.bHydroplaneValid = bHydroOk;
+        Snap.HydroplaneFactor = bHydroOk ? W.HydroplaneFactor : 0.0;
         Snap.bWearActive = false;
         Snap.bDamaged = TireState.DamageState.IsEnabled()
             && (TireState.DamageState.CornerSusp[I] >= TourDamage::Constants::HudCornerWarnThreshold);

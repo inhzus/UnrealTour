@@ -6,6 +6,7 @@
 #include "../Menu/TourCircuitDiagram.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "../Vehicle/Physics/TourBrakePlanner.h"
+#include "../Vehicle/Physics/TourBrakeSurface.h"
 
 void FTourTelemetry::FTire::Update(double Dt, double LoadRatio, double GripUsed, double SlipRadians)
 {
@@ -149,7 +150,24 @@ void FTourTelemetry::ResetHudVisualHistory()
     ShiftBlipRatio = 0.;
     bAbsBarActive = false;
     bTcBarActive = false;
-    for (auto& Snap : TireDisplay) Snap.ResetThermalHistory();
+    bBrakeDiscFrontValid = false;
+    bBrakeDiscRearValid = false;
+    BrakeHeatFrontState = ETourBrakeHeatCueState::Cool;
+    BrakeHeatRearState = ETourBrakeHeatCueState::Cool;
+    for (auto& Snap : TireDisplay)
+    {
+        Snap.ResetThermalHistory();
+        Snap.HydroplaneFactor = 0.;
+        Snap.bHydroplaneValid = false;
+    }
+}
+
+void FTourTelemetry::UpdateBrakeHeatHysteresis(bool bStale)
+{
+    BrakeHeatFrontState = TourHudLayout::StepBrakeHeatCueHysteresis(
+        BrakeHeatFrontState, BrakeDiscFrontC, bBrakeDiscFrontValid, bStale);
+    BrakeHeatRearState = TourHudLayout::StepBrakeHeatCueHysteresis(
+        BrakeHeatRearState, BrakeDiscRearC, bBrakeDiscRearValid, bStale);
 }
 
 void FTourTelemetry::UpdateHudAccel(double Dt, const FVector& WorldVelMps, const FVector& Forward)
@@ -311,6 +329,12 @@ void FTourTelemetry::ResetRun()
     bHasValidSample=false;
     SampleStaleS=0.;
     HudClockS=0.;
+    BrakeDiscFrontC=40.;
+    BrakeDiscRearC=40.;
+    bBrakeDiscFrontValid=false;
+    bBrakeDiscRearValid=false;
+    BrakeHeatFrontState=ETourBrakeHeatCueState::Cool;
+    BrakeHeatRearState=ETourBrakeHeatCueState::Cool;
     for (auto& Tire : Tires) Tire=FTire();
     for (auto& Snap : TireDisplay) Snap=FTireDisplaySnapshot();
     ResetHudVisualHistory();
@@ -319,6 +343,38 @@ void FTourTelemetry::ResetRun()
 
 namespace TourHudLayout
 {
+ETourBrakeHeatCueState StepBrakeHeatCueHysteresis(
+    ETourBrakeHeatCueState CurrentState,
+    double DiscTempC,
+    bool bDiscValid,
+    bool bStale)
+{
+    if (bStale || !bDiscValid || !FMath::IsFinite(DiscTempC))
+    {
+        return ETourBrakeHeatCueState::Cool;
+    }
+    if (DiscTempC >= BrakeHeatRedEnterC)
+    {
+        return ETourBrakeHeatCueState::Red;
+    }
+    switch (CurrentState)
+    {
+        case ETourBrakeHeatCueState::Red:
+            if (DiscTempC >= BrakeHeatRedExitC) return ETourBrakeHeatCueState::Red;
+            if (DiscTempC >= BrakeHeatAmberExitC) return ETourBrakeHeatCueState::Amber;
+            return ETourBrakeHeatCueState::Cool;
+        case ETourBrakeHeatCueState::Amber:
+            return (DiscTempC >= BrakeHeatAmberExitC)
+                ? ETourBrakeHeatCueState::Amber
+                : ETourBrakeHeatCueState::Cool;
+        case ETourBrakeHeatCueState::Cool:
+        default:
+            return (DiscTempC >= BrakeHeatAmberEnterC)
+                ? ETourBrakeHeatCueState::Amber
+                : ETourBrakeHeatCueState::Cool;
+    }
+}
+
 void ComputeOrderWindow(int32 TotalRows, int32 FocusRowIndex, int32& OutStartIndex, int32& OutDisplayCount)
 {
     if (TotalRows <= 0)
@@ -1097,6 +1153,92 @@ FString FormatSpectateFocusLine(
 
 namespace TourUI
 {
+FEvPowerRailView EvaluateEvPowerRailView(double DcKw, bool bStale)
+{
+    FEvPowerRailView Out;
+    const bool bValid = !bStale && FMath::IsFinite(DcKw);
+    const double Kw = bValid ? DcKw : 0.0;
+    const int32 Rounded = FMath::RoundToInt32(Kw);
+    constexpr double DrivePeakKw = TourUltra::FSpec::PeakW * 0.001; // 1330 kW
+    constexpr double RegenPeakKw = (TourUltra::FSpec::PeakRegenW * TourUltra::FSpec::RegenEfficiency) * 0.001; // 320 kW
+    Out.bValid = bValid;
+    Out.RoundedKw = Rounded;
+    Out.bRegen = bValid && (Rounded < 0);
+    if (!bValid || Rounded == 0)
+    {
+        Out.SignedFrac = 0.f;
+    }
+    else
+    {
+        Out.SignedFrac = FMath::Clamp(float(Kw / (Rounded < 0 ? RegenPeakKw : DrivePeakKw)), -1.f, 1.f);
+    }
+    return Out;
+}
+
+bool ShouldShowWheelWaterLiftCue(double HydroplaneFactor, bool bHydroplaneValid, bool bStale)
+{
+    return !bStale
+        && bHydroplaneValid
+        && FMath::IsFinite(HydroplaneFactor)
+        && HydroplaneFactor >= 0.0
+        && HydroplaneFactor <= 1.0
+        && (HydroplaneFactor > TourBrakeSurface::Constants::HydroplaneWarnFactor);
+}
+
+FDrivingLeftWingCuesView EvaluateDrivingLeftWingCuesView(const FTourTelemetry& Data)
+{
+    FDrivingLeftWingCuesView Out;
+    const bool bStale = Data.IsStale();
+    constexpr float OX = TourHudLayout::StripDesignX;
+    constexpr float OY = TourHudLayout::StripDesignY;
+
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const float CellX = OX + DrivingWingHud::CellOriginLocalX + DrivingWingHud::CellPitchX * float(I % 2);
+        const float CellY = OY + DrivingWingHud::CellOriginLocalY + DrivingWingHud::CellPitchY * float(I / 2);
+
+        const auto& Tyre = Data.Tires[I];
+        const bool bUsable = !bStale && Tyre.bUsageValid && FMath::IsFinite(Tyre.Usage);
+        Out.bUsageValid[I] = bUsable;
+        Out.RibFillHeightPx[I] = bUsable
+            ? FMath::RoundToInt(double(DrivingWingHud::RibHeightDesign) * FMath::Clamp(Tyre.Usage, 0.0, 1.0))
+            : 0;
+
+        const auto& Snap = Data.TireDisplay[I];
+        const bool bLift = ShouldShowWheelWaterLiftCue(Snap.HydroplaneFactor, Snap.bHydroplaneValid, bStale);
+        Out.bWaterLiftVisible[I] = bLift;
+        Out.WaterLiftBedRectsDesign[I] = {
+            CellX + DrivingWingHud::WaterLiftOffsetX,
+            CellY + DrivingWingHud::WaterLiftOffsetY,
+            DrivingWingHud::WaterLiftW,
+            DrivingWingHud::WaterLiftH,
+            bLift
+        };
+    }
+
+    Out.FrontBrakeState = TourHudLayout::StepBrakeHeatCueHysteresis(
+        Data.BrakeHeatFrontState, Data.BrakeDiscFrontC, Data.bBrakeDiscFrontValid, bStale);
+    Out.RearBrakeState = TourHudLayout::StepBrakeHeatCueHysteresis(
+        Data.BrakeHeatRearState, Data.BrakeDiscRearC, Data.bBrakeDiscRearValid, bStale);
+    Out.bFrontBrakeVisible = (Out.FrontBrakeState != ETourBrakeHeatCueState::Cool);
+    Out.bRearBrakeVisible = (Out.RearBrakeState != ETourBrakeHeatCueState::Cool);
+    Out.FrontBrakeColor = (Out.FrontBrakeState == ETourBrakeHeatCueState::Red) ? RaceHud::Critical : RaceHud::FocusAmber;
+    Out.RearBrakeColor = (Out.RearBrakeState == ETourBrakeHeatCueState::Red) ? RaceHud::Critical : RaceHud::FocusAmber;
+
+    constexpr float BrkD = DrivingWingHud::BrakeBedRadius * 2.f;
+    Out.FrontBrakeBoundsDesign = {
+        OX + DrivingWingHud::BrakeFrontLocalX - DrivingWingHud::BrakeBedRadius,
+        OY + DrivingWingHud::BrakeFrontLocalY - DrivingWingHud::BrakeBedRadius,
+        BrkD, BrkD, Out.bFrontBrakeVisible
+    };
+    Out.RearBrakeBoundsDesign = {
+        OX + DrivingWingHud::BrakeRearLocalX - DrivingWingHud::BrakeBedRadius,
+        OY + DrivingWingHud::BrakeRearLocalY - DrivingWingHud::BrakeBedRadius,
+        BrkD, BrkD, Out.bRearBrakeVisible
+    };
+    return Out;
+}
+
 bool ShouldShowWeatherStrip(const FTourWeatherRuntimeTelemetry& Weather)
 {
     const float SafeWet = FMath::IsFinite(Weather.TrackWetness) ? Weather.TrackWetness : 0.f;
@@ -3112,24 +3254,28 @@ FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
         }
         else
         {
-            constexpr double EvPeakKW = TourUltra::FSpec::PeakW * 0.001; // 1330 kW
-            constexpr double EvRegenPeakKW = (TourUltra::FSpec::PeakRegenW * TourUltra::FSpec::RegenEfficiency) * 0.001; // 320 kW
-            const double Kw = FMath::IsFinite(In.EvPowerKw) ? In.EvPowerKw : 0.0;
-            const int32 KwRounded = FMath::RoundToInt32(Kw);
-            Out.bEvRegen = (KwRounded < 0);
-            if (KwRounded < 0)
+            const FEvPowerRailView EvPower = EvaluateEvPowerRailView(In.EvPowerKw, In.bStale);
+            Out.bEvRegen = EvPower.bRegen;
+            if (!EvPower.bValid)
             {
-                Out.EvKwText = FString::Printf(TEXT("\u2212%d"), -KwRounded);
+                Out.EvKwText = TEXT("\u2014");
+                Out.EvFlowText = TEXT("\u2014");
+                Out.EvFlowColor = RaceHud::Secondary;
+                Out.EvBarSignedFrac = 0.f;
+            }
+            else if (EvPower.RoundedKw < 0)
+            {
+                Out.EvKwText = FString::Printf(TEXT("\u2212%d"), -EvPower.RoundedKw);
                 Out.EvFlowText = TEXT("REGEN");
                 Out.EvFlowColor = RaceHud::RainBlue;
-                Out.EvBarSignedFrac = -FMath::Clamp(float(-Kw / EvRegenPeakKW), 0.f, 1.f);
+                Out.EvBarSignedFrac = EvPower.SignedFrac;
             }
-            else if (KwRounded > 0)
+            else if (EvPower.RoundedKw > 0)
             {
-                Out.EvKwText = FString::Printf(TEXT("+%d"), KwRounded);
+                Out.EvKwText = FString::Printf(TEXT("+%d"), EvPower.RoundedKw);
                 Out.EvFlowText = TEXT("DRIVE");
                 Out.EvFlowColor = RaceHud::Positive;
-                Out.EvBarSignedFrac = FMath::Clamp(float(Kw / EvPeakKW), 0.f, 1.f);
+                Out.EvBarSignedFrac = EvPower.SignedFrac;
             }
             else
             {

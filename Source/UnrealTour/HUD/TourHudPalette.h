@@ -129,9 +129,16 @@ namespace RaceHud
     inline const C FiaBlue        = RGB(0x3b82f6, 1.f); // #3B82F6 FIA Blue flag
     inline const C FiaGreen       = RGB(0x91ce73, 1.f); // #91CE73 FIA Green flag (matches Positive)
     inline const C FiaRed         = RGB(0xe5252a, 1.f); // #E5252A FIA Red stripe on Slippery Surface flag
-    // HUD 2.2 Wave 2.2A: FIA Fastest Lap purple, downshift blip & Option A Proximity Radar tokens.
+    // HUD 2.2 Wave 2.2A/2.2B: FIA Fastest Lap purple, unified ShiftBlip, Driving/B1 cohesion & Option A Radar tokens.
     inline const C FastestPurple      = RGB(0xc084fc, 1.f);   // #C084FC FIA overall fastest lap / best sector
-    inline const C ShiftBlipIce       = RGB(0xb8ecff, 1.f);   // #B8ECFF GT3 sequential downshift auto-blip
+    inline const C ShiftBlip          = RGB(0xb8ecff, 1.f);   // #B8ECFF GT3 sequential downshift auto-blip
+    inline const C RailTrackBg        = RGB(0x3b3b40, 1.f);   // #3B3B40 EV bidirectional bar & rev track bed
+    inline const C GMeterBed          = RGB(0x101012, 1.f);   // #101012 Opaque bed for G-meter, tyre ribs, water-lift & brake disc cues
+    inline const C GMeterGrid         = RGB(0x57585f, 1.f);   // #57585F G-meter inner ring & full crosshair
+    inline const C GMeterOuter        = RGB(0x797a80, 1.f);   // #797A80 G-meter 2G outer ring
+    inline const C GMeterTick         = RGB(0xb9babe, 1.f);   // #B9BABE G-meter 4 cardinal ticks
+    inline const C PedalCutBed        = RGB(0x493720, 1.f);   // #493720 ABS/TC hatched cut interval bed
+    inline const C PedalCutStripe     = RGB(0xfdba48, 1.f);   // #FDBA48 60-deg diagonal ABS/TC hatch stripe
     inline const C RadarRearApproach  = RGB(0x38bdf8, 1.f);   // #38BDF8 Rear approaching (10..26 m)
     inline const C RadarFlankApproach = RGB(0x7dd3fc, 0.45f); // #7DD3FC @ 45% Flank approaching (10..26 m)
     inline const C RadarRearClosing   = RGB(0xffad2e, 1.f);   // #FFAD2E Rear closing (<=10 m / rapid)

@@ -34,6 +34,13 @@ enum class ETourBrakeCuePhase : uint8
     BrakeOptimal = 5
 };
 
+enum class ETourBrakeHeatCueState : uint8
+{
+    Cool = 0,
+    Amber = 1,
+    Red = 2
+};
+
 enum class ETourHudAlertKind : uint8
 {
     None = 0,
@@ -168,6 +175,7 @@ struct FTourTelemetry
         bool bTempSeeded = false;
         bool bWearActive = false;
         bool bDamaged = false;
+        bool bHydroplaneValid = false;
         bool bValid = false;
 
         void UpdateThermalDisplay(double Dt, bool bThermalEnabled, bool bUseThreeZone,
@@ -195,7 +203,10 @@ struct FTourTelemetry
     TOptional<double> Delta;
     // Braking-overhaul HUD summary (read-only presentation of physics telemetry).
     double BrakePressureFrontBar=0., BrakePressureRearBar=0.;
-    double BrakePadFrontC=40., BrakeDiscFrontC=40., BrakeFluidC=40., BrakeFadeMin=1.;
+    double BrakePadFrontC=40., BrakeDiscFrontC=40., BrakeDiscRearC=40., BrakeFluidC=40., BrakeFadeMin=1.;
+    bool bBrakeDiscFrontValid=false, bBrakeDiscRearValid=false;
+    ETourBrakeHeatCueState BrakeHeatFrontState = ETourBrakeHeatCueState::Cool;
+    ETourBrakeHeatCueState BrakeHeatRearState = ETourBrakeHeatCueState::Cool;
     bool bBrakeWarning=false, bBrakeAbs=false, bBrakeAssist=false;
     // Step 3 driver-assist indicators (read-only presentation).
     bool bAssistTc=false, bAssistEsc=false, bAssistLaunch=false, bWheelLocked=false;
@@ -259,6 +270,7 @@ struct FTourTelemetry
     void UpdateAidHold(double Dt, bool bAbsArmed, bool bAbsRawActive, bool bTcArmed, bool bTcRawActive);
     void UpdateAlertTimers(double Dt, bool bWheelLockedRaw, bool bLapValid, double LapElapsedS);
     void UpdateShiftFlash(double Dt, bool bIsGT3, int32 DisplayGear);
+    void UpdateBrakeHeatHysteresis(bool bStale = false);
     void ResetHudVisualHistory();
     void ResetRun();
     void ConfigureSectorFractions(double Sector1Fraction, double Sector2Fraction);
@@ -480,6 +492,18 @@ namespace TourHudLayout
 
     inline constexpr double BrakeFadeAlertThreshold = 0.95; // dimensionless, PadFadeMin below which BRAKE FADE triggers (GT3 & EV)
     inline constexpr double HydroplaneWarnThreshold = 0.08; // dimensionless, matches TourBrakeSurface::Constants::HydroplaneWarnFactor
+    // HUD 2.2B: Owner-approved pre-fade axle brake heat thresholds with 15 C anti-flicker hysteresis deadband.
+    inline constexpr double BrakeHeatAmberEnterC = 480.0; // C, warm rotor advisory enter (matches MFD HOT)
+    inline constexpr double BrakeHeatAmberExitC  = 465.0; // C, warm rotor advisory exit (15 C deadband)
+    inline constexpr double BrakeHeatRedEnterC   = 600.0; // C, early-hot red mark enter (owner-approved)
+    inline constexpr double BrakeHeatRedExitC    = 585.0; // C, early-hot red mark exit (15 C deadband)
+    inline constexpr double BrakeHeatHysteresisDeadbandC = 15.0;
+
+    UNREALTOUR_API ETourBrakeHeatCueState StepBrakeHeatCueHysteresis(
+        ETourBrakeHeatCueState CurrentState,
+        double DiscTempC,
+        bool bDiscValid,
+        bool bStale = false);
 
     struct FTourTimingRow3Layout
     {

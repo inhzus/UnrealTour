@@ -527,6 +527,101 @@ inline FStandingsRowView EvaluateStandingsRowView(
 }
 
 // =========================================================================
+// HUD 2.2B: Shared EV Power Rail, Driving Left-Wing Cues & 1080p Micro-Font Contracts
+// =========================================================================
+struct FEvPowerRailView
+{
+    bool bValid = false;
+    bool bRegen = false;
+    int32 RoundedKw = 0;
+    float SignedFrac = 0.f; // [-1..0] regen, [0..+1] drive
+};
+
+UNREALTOUR_API FEvPowerRailView EvaluateEvPowerRailView(double DcKw, bool bStale);
+
+namespace DrivingWingHud
+{
+    inline constexpr float CellOriginLocalX = 18.f;
+    inline constexpr float CellOriginLocalY = 20.f;
+    inline constexpr float CellPitchX       = 102.f;
+    inline constexpr float CellPitchY       = 62.f;
+    inline constexpr float RibHeightDesign  = 28.f;
+    inline constexpr float RibBedAlpha      = 0.30f;
+
+    // Per-wheel Water Lift micro-cue (9 x 17 at CellX - 16, CellY + 20)
+    inline constexpr float WaterLiftOffsetX = -16.f;
+    inline constexpr float WaterLiftOffsetY = 20.f;
+    inline constexpr float WaterLiftW       = 9.f;
+    inline constexpr float WaterLiftH       = 17.f;
+
+    // Front & Rear Axle Brake Heat 14 x 14 disc+caliper symbols at (220, 36) and (220, 98)
+    inline constexpr float BrakeFrontLocalX = 220.f;
+    inline constexpr float BrakeFrontLocalY = 36.f;
+    inline constexpr float BrakeRearLocalX  = 220.f;
+    inline constexpr float BrakeRearLocalY  = 98.f;
+    inline constexpr float BrakeBedRadius   = 7.f;
+    inline constexpr float BrakeRingRadius  = 5.f;
+    inline constexpr float BrakeRingStroke  = 1.6f;
+    inline constexpr float BrakeHubRadius   = 1.4f;
+    inline constexpr float BrakeCaliperOffX = 2.f;
+    inline constexpr float BrakeCaliperOffY = -4.f;
+    inline constexpr float BrakeCaliperW    = 4.f;
+    inline constexpr float BrakeCaliperH    = 8.f;
+}
+
+struct FDrivingLeftWingCuesView
+{
+    bool bUsageValid[4] = {};
+    int32 RibFillHeightPx[4] = {};
+    bool bWaterLiftVisible[4] = {};
+    FAssistHudRect WaterLiftBedRectsDesign[4];
+
+    ETourBrakeHeatCueState FrontBrakeState = ETourBrakeHeatCueState::Cool;
+    ETourBrakeHeatCueState RearBrakeState = ETourBrakeHeatCueState::Cool;
+    bool bFrontBrakeVisible = false;
+    bool bRearBrakeVisible = false;
+    C FrontBrakeColor = RaceHud::FocusAmber;
+    C RearBrakeColor = RaceHud::FocusAmber;
+    FAssistHudRect FrontBrakeBoundsDesign;
+    FAssistHudRect RearBrakeBoundsDesign;
+};
+
+UNREALTOUR_API bool ShouldShowWheelWaterLiftCue(double HydroplaneFactor, bool bHydroplaneValid, bool bStale);
+UNREALTOUR_API FDrivingLeftWingCuesView EvaluateDrivingLeftWingCuesView(const FTourTelemetry& Data);
+
+namespace MicroFontHud
+{
+    // Exact 7 Bold HudText bumps (HUD 2.2B Section 5): nominal -> 11 px, min -> 9.5/10 px, unchanged width caps.
+    inline constexpr float DeltaLabelEm          = 11.f;
+    inline constexpr float DeltaLabelMinEm       = 9.5f;
+    inline constexpr float DeltaLabelMaxW        = 48.f;
+
+    inline constexpr float PredLabelEm           = 11.f;
+    inline constexpr float PredLabelMinEm        = 9.5f;
+    inline constexpr float PredLabelMaxW         = 106.f;
+
+    inline constexpr float SectorDeltaLabelEm    = 11.f;
+    inline constexpr float SectorDeltaLabelMinEm = 10.f;
+    inline constexpr float SectorDeltaLabelMaxW  = 104.f;
+
+    inline constexpr float MfdTabEm              = 11.f;
+    inline constexpr float MfdTabMinEm           = 9.5f;
+    inline constexpr float MfdTabMaxW            = 29.f;
+
+    inline constexpr float MfdFooterEm           = 11.f;
+    inline constexpr float MfdFooterMinEm        = 9.5f;
+    inline constexpr float MfdFooterMaxW         = 288.f;
+
+    inline constexpr float RadarProxEm           = 11.f;
+    inline constexpr float RadarProxMinEm        = 10.f;
+    inline constexpr float RadarProxMaxW         = 52.f;
+
+    inline constexpr float RadarRangeEm          = 11.f;
+    inline constexpr float RadarRangeMinEm       = 10.f;
+    inline constexpr float RadarRangeMaxW        = 44.f;
+}
+
+// =========================================================================
 // Item 281: Full Overhaul Bottom Instrument Strip Contract (920 x 152 @ 500, 904)
 // =========================================================================
 struct FBottomHudV4View
@@ -561,7 +656,9 @@ struct FBottomHudV4View
     FString RightBottomText;
     bool bRightBottomIsProtect = false;
     bool bEvCombinedTopRow = false;
+    bool bEvPowerValid = false;
     bool bEvRegen = false;
+    float EvBarSignedFrac = 0.f;
     int32 SuggestedGear = 0;
 
     float GCenterDesignX = TourHudLayout::StripDesignX + 755.f;
@@ -685,7 +782,10 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
         : FString::FromInt(FMath::RoundToInt32(FMath::Abs(Data.SignedSpeedKph)));
     Out.SpeedUnitText = TEXT("KM/H");
 
-    Out.bEvRegen = !bIsGT3 && !bStale && (Data.DCKW < -0.5);
+    const FEvPowerRailView EvPower = EvaluateEvPowerRailView(Data.DCKW, bStale);
+    Out.bEvPowerValid = !bIsGT3 && EvPower.bValid;
+    Out.bEvRegen = !bIsGT3 && EvPower.bRegen;
+    Out.EvBarSignedFrac = !bIsGT3 ? EvPower.SignedFrac : 0.f;
     if (bIsGT3)
     {
         if (bStale)
@@ -722,12 +822,11 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
             ? FString(TEXT("\u2014% SOC"))
             : FString::Printf(TEXT("%d%% SOC"), FMath::RoundToInt32(Data.BatterySocPct));
         FString KwStr = TEXT("\u2014 kW");
-        if (!bStale && FMath::IsFinite(Data.DCKW))
+        if (EvPower.bValid)
         {
-            const int32 DcRounded = FMath::RoundToInt32(Data.DCKW);
-            KwStr = (DcRounded < 0)
-                ? FString::Printf(TEXT("\u2212%d kW"), -DcRounded)
-                : FString::Printf(TEXT("%d kW"), DcRounded);
+            KwStr = (EvPower.RoundedKw < 0)
+                ? FString::Printf(TEXT("\u2212%d kW"), -EvPower.RoundedKw)
+                : FString::Printf(TEXT("%d kW"), EvPower.RoundedKw);
         }
 
         const bool bHasEvLowerBadges = !bStale && (Assists.bShowTv || Assists.bShowEsp || Assists.bShowLc);

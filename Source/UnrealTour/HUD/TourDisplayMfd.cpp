@@ -62,16 +62,26 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
         MfdData.AbsModeIndex = 3;
     }
     else if (PreviewMode.Equals(TEXT("mfd_tyres"), ESearchCase::IgnoreCase)
-        || PreviewMode.Equals(TEXT("hud22_wet_aqua"), ESearchCase::IgnoreCase))
+        || PreviewMode.Equals(TEXT("hud22_wet_aqua"), ESearchCase::IgnoreCase)
+        || PreviewMode.Equals(TEXT("hud22b_dry_gt3"), ESearchCase::IgnoreCase)
+        || PreviewMode.Equals(TEXT("hud22b_brakecue_red"), ESearchCase::IgnoreCase)
+        || PreviewMode.Equals(TEXT("hud22b_wet_aqua"), ESearchCase::IgnoreCase))
     {
-        const bool bAquaPrev = PreviewMode.Equals(TEXT("hud22_wet_aqua"), ESearchCase::IgnoreCase);
+        const bool bAquaPrev = PreviewMode.Equals(TEXT("hud22_wet_aqua"), ESearchCase::IgnoreCase)
+            || PreviewMode.Equals(TEXT("hud22b_wet_aqua"), ESearchCase::IgnoreCase);
+        const bool bBrakeHotPrev = PreviewMode.Equals(TEXT("hud22b_brakecue_red"), ESearchCase::IgnoreCase);
         PinnedPage = EMfdPage::TyresBrakes;
         PreviewData.bHasValidSample = true;
         PreviewData.SampleStaleS = 0.016;
-        const double Temps[4] = {bAquaPrev ? 64.0 : 92.0, bAquaPrev ? 66.0 : 96.0, bAquaPrev ? 62.0 : 84.0, bAquaPrev ? 65.0 : 87.0};
+        const double Temps[4] = {
+            bAquaPrev ? 68.0 : (bBrakeHotPrev ? 107.0 : 92.0),
+            bAquaPrev ? 64.0 : (bBrakeHotPrev ? 115.0 : 96.0),
+            bAquaPrev ? 73.0 : (bBrakeHotPrev ?  94.0 : 84.0),
+            bAquaPrev ? 71.0 : (bBrakeHotPrev ?  96.0 : 87.0)
+        };
         const double Press[4] = {184.8, 187.5, 181.3, 182.7}; // ~26.8 / 27.2 / 26.3 / 26.5 PSI
         const double Wears[4] = {0.08, 0.11, 0.06, 0.07};
-        const double Hydro[4] = {bAquaPrev ? 0.42 : 0.0, bAquaPrev ? 0.36 : 0.0, bAquaPrev ? 0.12 : 0.0, 0.0};
+        const double Hydro[4] = {bAquaPrev ? 0.27 : 0.0, bAquaPrev ? 0.15 : 0.0, bAquaPrev ? 0.03 : 0.0, bAquaPrev ? 0.08 : 0.0};
         for (int32 I = 0; I < 4; ++I)
         {
             PreviewData.TireDisplay[I].bThermalValid = true;
@@ -82,10 +92,14 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
             PreviewData.TireDisplay[I].PressureKPa = Press[I];
             PreviewData.TireDisplay[I].Wear = Wears[I];
             PreviewData.TireDisplay[I].HydroplaneFactor = Hydro[I];
+            PreviewData.TireDisplay[I].bHydroplaneValid = true;
         }
-        PreviewData.BrakeDiscFrontC = 515.0;
-        PreviewData.BrakePadFrontC = 372.0;
-        PreviewData.BrakeFluidC = 148.0;
+        PreviewData.BrakeDiscFrontC = bBrakeHotPrev ? 632.0 : (bAquaPrev ? 325.0 : 362.0);
+        PreviewData.BrakeDiscRearC = bBrakeHotPrev ? 514.0 : 280.0;
+        PreviewData.bBrakeDiscFrontValid = true;
+        PreviewData.bBrakeDiscRearValid = true;
+        PreviewData.BrakePadFrontC = bBrakeHotPrev ? 411.0 : 235.0;
+        PreviewData.BrakeFluidC = bBrakeHotPrev ? 145.0 : 104.0;
         PreviewData.BrakeFadeMin = 0.99;
         PreviewData.bBrakeWarning = false;
         UseData = &PreviewData;
@@ -187,8 +201,9 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
         {
             P.HudBox(TX, PY + 4.f, TabW, HH - 8.f, RGB(0xffffff, 0.06f), 2);
         }
-        P.HudText(TX + TabW * 0.5f, PY + 18.f, MfdPageShortTab(TabPages[T]), 10.f,
-            bActive ? RaceHud::Surface : RaceHud::Secondary, 0, "Bold", false, 3, TabW - 2.f, 8.5f);
+        P.HudText(TX + TabW * 0.5f, PY + 18.f, MfdPageShortTab(TabPages[T]), MicroFontHud::MfdTabEm,
+            bActive ? RaceHud::Surface : RaceHud::Secondary, 0, "Bold", false, 3,
+            MicroFontHud::MfdTabMaxW, MicroFontHud::MfdTabMinEm);
     }
 
     FString FooterText;
@@ -392,8 +407,9 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
         }
     }
 
-    // Bottom footer hint (100% English)
-    P.HudText(PX + PW * 0.5f, FootY + 16.f, FooterText, 10.5f, RaceHud::Secondary, 0, "Bold", false, 3, PW - 16.f, 8.5f);
+    // Bottom footer hint (100% English; HUD 2.2B 11 px Bold, min 9.5 px, cap 288)
+    P.HudText(PX + PW * 0.5f, FootY + 16.f, FooterText, MicroFontHud::MfdFooterEm,
+        RaceHud::Secondary, 0, "Bold", false, 3, MicroFontHud::MfdFooterMaxW, MicroFontHud::MfdFooterMinEm);
 }
 
 namespace
@@ -402,24 +418,6 @@ namespace
     {
         static TMap<const ATourDriver*, TourUI::FBroadcastBattleHysteresisState> Map;
         return Map;
-    }
-
-    // Crisp diagonal amber hatch for ABS / TC modulation cut segments (matches 120 deg 3px/3px stripe spec).
-    void DrawPedalCutHatch(const TourUI::FPanel& P, float X, float Y, float W, float H, int32 BaseDepth)
-    {
-        if (W <= 0.5f || H <= 0.5f) return;
-        constexpr float K = TourHudLayout::DesignToSlate;
-        P.HudBox(X, Y, W, H, TourUI::RGB(0x493720, 1.f), BaseDepth);
-        TourUI::FPanel::FScopedClip Clip(P, X, Y, W, H);
-        const TourUI::C StripeCol = TourUI::RGB(0xfdba48, 1.f);
-        // Diagonal stripes angled ~60 deg (dx = +8 over dy = -14) spaced 6 design px apart (zero heap alloc via P.Line).
-        const float Span = W + H + 8.f;
-        for (float Off = -H; Off < Span; Off += 6.f)
-        {
-            const TourUI::V A((X + Off) * K, (Y + H + 1.f) * K);
-            const TourUI::V B((X + Off + 8.f) * K, (Y - 1.f) * K);
-            P.Line(A, B, StripeCol, 2.4f * K, BaseDepth + 1);
-        }
     }
 }
 
@@ -829,24 +827,9 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
         }
         else
         {
-            // SU7 Ultra EV bidirectional drive/regen bar (zero marker at 30% from left).
-            HudBox(RevX, RevY, RevW, RevH, RGB(0x3b3b40, 1.f), 1);
-            const float ZeroX = RevX + RevW * 0.30f;
-            if (!LTIn.bStale && FMath::Abs(LTV.EvBarSignedFrac) > 0.005f)
-            {
-                if (LTV.EvBarSignedFrac < 0.f)
-                {
-                    const float FillW = FMath::Max(2.f, (RevW * 0.30f) * (-LTV.EvBarSignedFrac));
-                    HudBox(ZeroX - FillW, RevY, FillW, RevH, RaceHud::RainBlue, 2);
-                }
-                else
-                {
-                    const float FillW = FMath::Max(2.f, (RevW * 0.70f) * LTV.EvBarSignedFrac);
-                    const C DriveCol = (LTV.EvBarSignedFrac >= 0.88f) ? RaceHud::FocusAmber : RaceHud::Positive;
-                    HudBox(ZeroX, RevY, FillW, RevH, DriveCol, 2);
-                }
-            }
-            HudBox(ZeroX - 1.f, RevY, 2.f, RevH, RaceHud::Primary, 3);
+            // SU7 Ultra EV bidirectional drive/regen bar (zero marker at 30% from left; shared with Driving Strip).
+            DrawEvBidirectionalPowerBar(RevX, RevY, RevW, RevH,
+                LTV.EvBarSignedFrac, !LTIn.bStale && FMath::IsFinite(LTIn.EvPowerKw), 1);
         }
 
         // Gear slot (840..912, center 876)
@@ -946,7 +929,7 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
             }
             if (LTV.PedalView.bShowAbsSplit && RawW > EffW + 0.5f)
             {
-                DrawPedalCutHatch(*this, PedTrackX + EffW, BrakeRowY, RawW - EffW, PedTrackH, 2);
+                DrawPedalCutHatch(PedTrackX + EffW, BrakeRowY, RawW - EffW, PedTrackH, 2);
             }
             if (LTV.PedalView.RawBrakeHeight > 0.005f)
             {
@@ -973,14 +956,14 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
             }
             if (LTV.PedalView.bShowTcCut && RawW > EffW + 0.5f)
             {
-                DrawPedalCutHatch(*this, PedTrackX + EffW, ThrotRowY, RawW - EffW, PedTrackH, 2);
+                DrawPedalCutHatch(PedTrackX + EffW, ThrotRowY, RawW - EffW, PedTrackH, 2);
             }
             if (LTV.PedalView.bShowShiftBlip)
             {
                 const float BlipL = PedTrackW * LTV.PedalView.BlipBottom;
                 const float BlipR = PedTrackW * LTV.PedalView.BlipTop;
                 const float BlipW = FMath::Max(2.f, BlipR - BlipL);
-                HudBox(PedTrackX + BlipL, ThrotRowY, BlipW, PedTrackH, RaceHud::ShiftBlipIce, 3);
+                HudBox(PedTrackX + BlipL, ThrotRowY, BlipW, PedTrackH, RaceHud::ShiftBlip, 3);
             }
             if (LTV.PedalView.RawThrottleHeight > 0.005f)
             {
@@ -989,7 +972,7 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
             }
             if (!LTV.ThrottleTagText.IsEmpty())
             {
-                const C TagCol = LTV.PedalView.bTcActive ? RaceHud::FocusAmber : RaceHud::ShiftBlipIce;
+                const C TagCol = LTV.PedalView.bTcActive ? RaceHud::FocusAmber : RaceHud::ShiftBlip;
                 HudText(PedTagX, ThrotRowY + 12.5f, LTV.ThrottleTagText,
                     13.5f, TagCol, -1, "Bold", false, 3, 34.f, 10.f);
             }
@@ -1003,15 +986,15 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
         const float GCy = LTV.GCenterDesignY;
         const float R1 = LTV.GInnerRadiusDesign;
         const float R2 = LTV.GOuterRadiusDesign;
-        CircleFill(GCx * K, GCy * K, R2 * K, RGB(0x101012, 1.f), 1);
-        CircleStroke(GCx * K, GCy * K, R1 * K, RGB(0x57585f, 1.f), 1.0f * K, 32, 2);
-        CircleStroke(GCx * K, GCy * K, R2 * K, RGB(0x797a80, 1.f), 1.4f * K, 40, 2);
-        Line(V((GCx - R2) * K, GCy * K), V((GCx + R2) * K, GCy * K), RGB(0x57585f, 1.f), 1.0f * K, 2);
-        Line(V(GCx * K, (GCy - R2) * K), V(GCx * K, (GCy + R2) * K), RGB(0x57585f, 1.f), 1.0f * K, 2);
+        CircleFill(GCx * K, GCy * K, R2 * K, RaceHud::GMeterBed, 1);
+        CircleStroke(GCx * K, GCy * K, R1 * K, RaceHud::GMeterGrid, 1.0f * K, 32, 2);
+        CircleStroke(GCx * K, GCy * K, R2 * K, RaceHud::GMeterOuter, 1.4f * K, 40, 2);
+        Line(V((GCx - R2) * K, GCy * K), V((GCx + R2) * K, GCy * K), RaceHud::GMeterGrid, 1.0f * K, 2);
+        Line(V(GCx * K, (GCy - R2) * K), V(GCx * K, (GCy + R2) * K), RaceHud::GMeterGrid, 1.0f * K, 2);
 
         // 4 cardinal outer ticks (zero heap alloc via Line)
         constexpr float TickLen = 4.2f;
-        const C TickCol = RGB(0xb9babe, 1.f);
+        const C TickCol = RaceHud::GMeterTick;
         Line(V(GCx * K, (GCy - R2 - 0.6f) * K), V(GCx * K, (GCy - R2 + TickLen) * K), TickCol, 1.6f * K, 3);
         Line(V(GCx * K, (GCy + R2 + 0.6f) * K), V(GCx * K, (GCy + R2 - TickLen) * K), TickCol, 1.6f * K, 3);
         Line(V((GCx - R2 - 0.6f) * K, GCy * K), V((GCx - R2 + TickLen) * K, GCy * K), TickCol, 1.6f * K, 3);

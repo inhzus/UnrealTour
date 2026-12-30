@@ -104,6 +104,198 @@ FORCEINLINE float FastTanh(float X)
     return C * (27.f + C2) / (27.f + 9.f * C2);
 }
 
+// 4-wide SIMD branchless Pade [3/2] tanh approximation (matches scalar FastTanh to < 1e-6).
+FORCEINLINE VectorRegister4Float FastTanh4(VectorRegister4Float X)
+{
+    const VectorRegister4Float VNeg3 = VectorSetFloat1(-3.f);
+    const VectorRegister4Float VPos3 = VectorSetFloat1(3.f);
+    const VectorRegister4Float V27   = VectorSetFloat1(27.f);
+    const VectorRegister4Float V9    = VectorSetFloat1(9.f);
+    const VectorRegister4Float C     = VectorMin(VectorMax(X, VNeg3), VPos3);
+    const VectorRegister4Float C2    = VectorMultiply(C, C);
+    const VectorRegister4Float Num   = VectorMultiply(C, VectorAdd(V27, C2));
+    const VectorRegister4Float Den   = VectorMultiplyAdd(V9, C2, V27);
+    return VectorDivide(Num, Den);
+}
+
+// Audio 3.0 Wave 3.0A Pillar 1: 4-wide SIMD constant-peak bandpass bank (processes 4 lanes in parallel,
+// e.g. FL/FR/RL/RR tires, kerb chassis, or 4-corner carbon monocoque resonators with zero branching).
+struct FBand4Simd
+{
+    alignas(16) float A[4]  = {};
+    alignas(16) float B[4]  = {};
+    alignas(16) float C[4]  = {};
+    alignas(16) float X1[4] = {};
+    alignas(16) float X2[4] = {};
+    alignas(16) float Y1[4] = {};
+    alignas(16) float Y2[4] = {};
+
+    void Reset()
+    {
+        FMemory::Memzero(X1, sizeof(X1));
+        FMemory::Memzero(X2, sizeof(X2));
+        FMemory::Memzero(Y1, sizeof(Y1));
+        FMemory::Memzero(Y2, sizeof(Y2));
+    }
+
+    void TuneLane(int32 Lane, float InRate, float Hz, float Q)
+    {
+        if (Lane < 0 || Lane >= 4) return;
+        const float SafeRate = FMath::Max(InRate, 8000.f);
+        const float W = 2.f * UE_PI * FMath::Min(Hz / SafeRate, 0.45f);
+        const float Alpha = FMath::Sin(W) / (2.f * FMath::Max(Q, 0.25f));
+        const float Inv = 1.f / (1.f + Alpha);
+        A[Lane] = Alpha * Inv;
+        B[Lane] = 2.f * FMath::Cos(W) * Inv;
+        C[Lane] = (Alpha - 1.f) * Inv;
+    }
+
+    struct FRegState
+    {
+        VectorRegister4Float VA, VB, VC, VX1, VX2, VY1, VY2;
+        FORCEINLINE VectorRegister4Float Tick(VectorRegister4Float In)
+        {
+            const VectorRegister4Float Y = VectorMultiplyAdd(VA, VectorSubtract(In, VX2),
+                VectorMultiplyAdd(VB, VY1, VectorMultiply(VC, VY2)));
+            VX2 = VX1; VX1 = In;
+            VY2 = VY1; VY1 = Y;
+            return Y;
+        }
+    };
+
+    FORCEINLINE FRegState BeginBlock() const
+    {
+        return { VectorLoadAligned(A), VectorLoadAligned(B), VectorLoadAligned(C),
+                 VectorLoadAligned(X1), VectorLoadAligned(X2), VectorLoadAligned(Y1), VectorLoadAligned(Y2) };
+    }
+
+    FORCEINLINE void EndBlock(const FRegState& S)
+    {
+        VectorStoreAligned(S.VX1, X1);
+        VectorStoreAligned(S.VX2, X2);
+        VectorStoreAligned(S.VY1, Y1);
+        VectorStoreAligned(S.VY2, Y2);
+    }
+
+    FORCEINLINE VectorRegister4Float Tick(VectorRegister4Float In)
+    {
+        FRegState S = BeginBlock();
+        const VectorRegister4Float Y = S.Tick(In);
+        EndBlock(S);
+        return Y;
+    }
+};
+
+// Audio 3.0 Wave 3.0A Pillar 1: 4-wide SIMD Direct Form II Transposed biquad (processes 2 stereo buses
+// or 4 Far rivals simultaneously in 1 VectorRegister4Float with zero heap alloc).
+struct FBiquad4Simd
+{
+    alignas(16) float B0[4] = {1.f, 1.f, 1.f, 1.f};
+    alignas(16) float B1[4] = {};
+    alignas(16) float B2[4] = {};
+    alignas(16) float A1[4] = {};
+    alignas(16) float A2[4] = {};
+    alignas(16) float Z1[4] = {};
+    alignas(16) float Z2[4] = {};
+
+    void Reset()
+    {
+        FMemory::Memzero(Z1, sizeof(Z1));
+        FMemory::Memzero(Z2, sizeof(Z2));
+    }
+
+    void SetBypassLane(int32 Lane)
+    {
+        if (Lane < 0 || Lane >= 4) return;
+        B0[Lane] = 1.f; B1[Lane] = 0.f; B2[Lane] = 0.f; A1[Lane] = 0.f; A2[Lane] = 0.f;
+    }
+
+    void SetLowPassLane(int32 Lane, float SampleRate, float Hz, float Q = 0.7071f)
+    {
+        if (Lane < 0 || Lane >= 4) return;
+        if (SampleRate <= 1000.f || Hz >= SampleRate * 0.46f) { SetBypassLane(Lane); return; }
+        const float SafeHz = FMath::Clamp(Hz, 40.f, SampleRate * 0.45f);
+        const float SafeQ = FMath::Max(Q, 0.35f);
+        const float W0 = 2.f * UE_PI * (SafeHz / SampleRate);
+        const float CosW0 = FMath::Cos(W0);
+        const float Alpha = FMath::Sin(W0) / (2.f * SafeQ);
+        const float OneMinusCos = 1.f - CosW0;
+        const float InvA0 = 1.f / (1.f + Alpha);
+        B0[Lane] = (0.5f * OneMinusCos) * InvA0;
+        B1[Lane] = OneMinusCos * InvA0;
+        B2[Lane] = (0.5f * OneMinusCos) * InvA0;
+        A1[Lane] = (-2.f * CosW0) * InvA0;
+        A2[Lane] = (1.f - Alpha) * InvA0;
+    }
+
+    void SetPeakingLane(int32 Lane, float SampleRate, float Hz, float Q, float GainDb)
+    {
+        if (Lane < 0 || Lane >= 4) return;
+        if (FMath::Abs(GainDb) < 0.05f || Hz <= 15.f || SampleRate <= 1000.f) { SetBypassLane(Lane); return; }
+        const float SafeHz = FMath::Clamp(Hz, 20.f, SampleRate * 0.45f);
+        const float SafeQ = FMath::Max(Q, 0.25f);
+        const float A = FMath::Pow(10.f, GainDb * 0.025f);
+        const float W0 = 2.f * UE_PI * (SafeHz / SampleRate);
+        const float CosW0 = FMath::Cos(W0);
+        const float Alpha = FMath::Sin(W0) / (2.f * SafeQ);
+        const float InvA0 = 1.f / (1.f + Alpha / A);
+        B0[Lane] = (1.f + Alpha * A) * InvA0;
+        B1[Lane] = (-2.f * CosW0) * InvA0;
+        B2[Lane] = (1.f - Alpha * A) * InvA0;
+        A1[Lane] = (-2.f * CosW0) * InvA0;
+        A2[Lane] = (1.f - Alpha / A) * InvA0;
+    }
+
+    struct FRegState
+    {
+        VectorRegister4Float VB0, VB1, VB2, VA1, VA2, VZ1, VZ2;
+        FORCEINLINE VectorRegister4Float Process(VectorRegister4Float X)
+        {
+            const VectorRegister4Float Y = VectorMultiplyAdd(VB0, X, VZ1);
+            VZ1 = VectorSubtract(VectorMultiplyAdd(VB1, X, VZ2), VectorMultiply(VA1, Y));
+            VZ2 = VectorSubtract(VectorMultiply(VB2, X), VectorMultiply(VA2, Y));
+            return Y;
+        }
+    };
+
+    FORCEINLINE FRegState BeginBlock() const
+    {
+        return { VectorLoadAligned(B0), VectorLoadAligned(B1), VectorLoadAligned(B2),
+                 VectorLoadAligned(A1), VectorLoadAligned(A2), VectorLoadAligned(Z1), VectorLoadAligned(Z2) };
+    }
+
+    FORCEINLINE void EndBlock(const FRegState& S)
+    {
+        VectorStoreAligned(S.VZ1, Z1);
+        VectorStoreAligned(S.VZ2, Z2);
+    }
+
+    FORCEINLINE VectorRegister4Float Process(VectorRegister4Float X)
+    {
+        FRegState S = BeginBlock();
+        const VectorRegister4Float Y = S.Process(X);
+        EndBlock(S);
+        return Y;
+    }
+
+    // Register-resident 4-channel block processor (zero vector coeff/state spills inside the sample loop).
+    void ProcessBlock4(float* RESTRICT Ch0, float* RESTRICT Ch1, float* RESTRICT Ch2, float* RESTRICT Ch3, int32 Count)
+    {
+        FRegState S = BeginBlock();
+        alignas(16) float Tmp[4];
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const VectorRegister4Float In4 = MakeVectorRegister(Ch0[I], Ch1[I], Ch2[I], Ch3[I]);
+            VectorStoreAligned(S.Process(In4), Tmp);
+            Ch0[I] = Tmp[0];
+            Ch1[I] = Tmp[1];
+            Ch2[I] = Tmp[2];
+            Ch3[I] = Tmp[3];
+        }
+        EndBlock(S);
+    }
+};
+
 // Transparent below 0.74 full scale and smoothly rounded to a 0.845 ceiling (guarantees 4x True Peak < 0.885).
 FORCEINLINE float SoftCeil(float X)
 {
@@ -194,6 +386,28 @@ struct FStereoBiquad
         Z2R = B2 * R - A2 * OutR;
         R = OutR;
     }
+
+    FORCEINLINE void ProcessBlock(float* RESTRICT BufL, float* RESTRICT BufR, int32 Count)
+    {
+        if (bBypass) return;
+        const float LB0 = B0, LB1 = B1, LB2 = B2, LA1 = A1, LA2 = A2;
+        float LZ1L = Z1L, LZ2L = Z2L, LZ1R = Z1R, LZ2R = Z2R;
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const float InL = BufL[I];
+            const float OutL = LB0 * InL + LZ1L;
+            LZ1L = LB1 * InL - LA1 * OutL + LZ2L;
+            LZ2L = LB2 * InL - LA2 * OutL;
+            BufL[I] = OutL;
+
+            const float InR = BufR[I];
+            const float OutR = LB0 * InR + LZ1R;
+            LZ1R = LB1 * InR - LA1 * OutR + LZ2R;
+            LZ2R = LB2 * InR - LA2 * OutR;
+            BufR[I] = OutR;
+        }
+        Z1L = LZ1L; Z2L = LZ2L; Z1R = LZ1R; Z2R = LZ2R;
+    }
 };
 
 // Zero-allocation mono Direct Form II Transposed biquad filter.
@@ -265,6 +479,22 @@ struct FMonoBiquad
         Z1 = B1 * X - A1 * Y + Z2;
         Z2 = B2 * X - A2 * Y;
         return Y;
+    }
+
+    FORCEINLINE void ProcessBlock(float* RESTRICT Buf, int32 Count)
+    {
+        if (bBypass) return;
+        const float LB0 = B0, LB1 = B1, LB2 = B2, LA1 = A1, LA2 = A2;
+        float LZ1 = Z1, LZ2 = Z2;
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const float X = Buf[I];
+            const float Y = LB0 * X + LZ1;
+            LZ1 = LB1 * X - LA1 * Y + LZ2;
+            LZ2 = LB2 * X - LA2 * Y;
+            Buf[I] = Y;
+        }
+        Z1 = LZ1; Z2 = LZ2;
     }
 };
 
@@ -581,6 +811,30 @@ FORCEINLINE float ReadLoopMonoFast(const float* RESTRICT L, int32 N, double dN, 
     const int32 I1 = (I0 + 1 >= N) ? 0 : (I0 + 1);
     const float T = float(Cursor - double(I0));
     return L[I0] + T * (L[I1] - L[I0]);
+}
+
+// Audio 3.0 Wave 3.0A Pillar 1: Fast branchless linear resampler for single channel (0=L, 1=R) of broadband noise loops.
+FORCEINLINE float SampleLoopLinearChannel(const TourSound::FSample& S, int32 Channel, double& Cursor, double Step)
+{
+    if (!S.bLoaded || S.NumFrames < 4) return 0.f;
+    const int32 N = S.NumFrames;
+    const double dN = double(N);
+    Cursor += Step;
+    if (Cursor >= dN)
+    {
+        Cursor -= dN;
+        if (Cursor >= dN) Cursor = FMath::Fmod(Cursor, dN);
+    }
+    else if (Cursor < 0.0)
+    {
+        Cursor += dN;
+        if (Cursor < 0.0) Cursor = FMath::Fmod(Cursor, dN) + dN;
+    }
+    const int32 I0 = int32(Cursor);
+    const int32 I1 = (I0 + 1 >= N) ? 0 : (I0 + 1);
+    const float T = float(Cursor - double(I0));
+    const float* RESTRICT P = (Channel == 0) ? S.Left.GetData() : S.Right.GetData();
+    return P[I0] + T * (P[I1] - P[I0]);
 }
 
 FORCEINLINE float SampleLoopLinearMono(const TourSound::FSample& S, double& Cursor, double Step)

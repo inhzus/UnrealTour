@@ -8,18 +8,20 @@
 namespace TourAudio
 {
 // =============================================================================
-// Audio 2.0 Wave 2.0-A Pillar III: Zero-Heap-Allocation 8x8 Hadamard FDN Track
-// Spatial Engine + Asymmetric Left/Right Wall Early Reflections + Wet Road
-// Specular Reflection Processor (~196 KB static buffer, 0 heap alloc, 0 locks).
+// Audio 2.0 Wave 2.0-A + Audio 3.0 Wave 3.0A Pillar 2:
+// Zero-Heap-Allocation 8x8 SIMD Hadamard FDN Track Spatial Engine + 4-Circuit
+// Venue Acoustic Geometry + Continuous Multi-Zone Weights + Suzuka Overhead
+// Bridge Rumble + Subtle Living Trackside Ambience (~236 KB static POD, 0 alloc).
 // =============================================================================
 namespace FdnReverbAcoustics
 {
-// 8 mutually coprime delay line lengths spanning 11.4 - 184.0 ms @ 48 kHz
+// 8 mutually coprime base delay lengths spanning 11.4 - 184.0 ms @ 48 kHz
+// Buffer sizes accommodate up to 1.35x Spa Ardennes valley scaling (max 11,922 < 16,384).
 inline constexpr int32 NumChannels = 8;
 inline constexpr int32 PrimeDelay48k[NumChannels] = { 547, 1039, 1693, 2477, 3581, 4973, 6689, 8831 };
-inline constexpr int32 ChanBufSize[NumChannels]   = { 1024, 2048, 2048, 4096, 4096, 8192, 8192, 16384 };
-inline constexpr int32 ChanBufOffset[NumChannels] = { 0, 1024, 3072, 5120, 9216, 13312, 21504, 29696 };
-inline constexpr int32 TotalDelayFloats           = 46080; // ~180 KB contiguous static ring
+inline constexpr int32 ChanBufSize[NumChannels]   = { 1024, 2048, 2048, 4096, 8192, 8192, 16384, 16384 };
+inline constexpr int32 ChanBufOffset[NumChannels] = { 0, 1024, 3072, 5120, 9216, 17408, 25600, 41984 };
+inline constexpr int32 TotalDelayFloats           = 58368; // ~228 KB contiguous static ring
 inline constexpr int32 WallRingSize               = 4096;  // 85.3 ms @ 48 kHz for asymmetric L/R early walls
 
 // Unitary 8x8 Hadamard normalization factor (1 / sqrt(8))
@@ -60,11 +62,75 @@ inline constexpr float FdnForestGain              = 0.46f;
 inline constexpr float FdnValleyGain              = 0.48f;
 inline constexpr float FdnValleyShortBoost        = 0.36f;
 inline constexpr float FdnSilenceEps              = 1e-6f;
+
+// Audio 3.0 Wave 3.0A Pillar 2: Suzuka 3D Crossover Overhead Bridge Rumble (40-180 Hz) & Living Trackside Bed
+inline constexpr float OverheadSlabHzL            = 64.0f;   // Hz, concrete bridge deck fundamental
+inline constexpr float OverheadSlabHzR            = 69.0f;   // Hz
+inline constexpr float OverheadGirderHzL          = 128.0f;  // Hz, reinforced box-girder 2nd mode
+inline constexpr float OverheadGirderHzR          = 137.0f;  // Hz
+inline constexpr float OverheadModalQ             = 1.85f;
+inline constexpr float OverheadMasterGain         = 0.34f;   // visceral bridge rumble (>= +4 dB in 40-180 Hz)
+inline constexpr float OverheadSmoothRateHz       = 18.0f;   // 1/s
+
+// Subtle grounded grandstand crowd murmur (-34 to -26 dBFS under engines; never pink-noise surf)
+inline constexpr float CrowdFormantLoHzL          = 435.0f;  // Hz, chesty terrace crowd murmur
+inline constexpr float CrowdFormantLoHzR          = 470.0f;  // Hz
+inline constexpr float CrowdFormantHiHzL          = 1180.0f; // Hz, vocal crowd presence
+inline constexpr float CrowdFormantHiHzR          = 1290.0f; // Hz
+inline constexpr float CrowdFormantQ              = 1.65f;
+inline constexpr float CrowdSwellLpHz             = 1.35f;   // Hz, organic slow crowd swell
+inline constexpr float CrowdMasterGain            = 0.85f;   // strictly capped ~ -34..-26 dBFS post-bandpass
+inline constexpr float CrowdSmoothRateHz          = 4.5f;    // 1/s
+
+// Data-driven 4-Circuit Venue Acoustic Profile (pure constexpr POD, 0 heap alloc)
+struct FCircuitAcousticProfile
+{
+    float DelayScaleShort = 1.00f;   // Channels 0..3 early-mid delay scaling
+    float DelayScaleLong  = 1.00f;   // Channels 4..7 late valley/bowl delay scaling
+    float OpenFbBase      = 0.04f;   // Close-camera open-track FDN feedback
+    float OpenFbFar       = 0.28f;   // Far/valley open-track FDN feedback
+    float OpenCutoffHz    = 4200.0f; // Open-track natural air/terrain damping cutoff (Hz)
+    float ValleyGainMul   = 1.00f;   // Late valley/bowl tap energy scale
+    float IdleAirGain     = 0.000f;  // Grid-idle outdoor venue air contour (0 on Generic for legacy parity)
+    float AirWindCharHz   = 520.0f;  // Venue outdoor wind/foliage bandpass center (Hz)
+};
+
+inline constexpr FCircuitAcousticProfile GetCircuitAcousticProfile(TourSound::ECircuitAcousticId Id)
+{
+    constexpr FCircuitAcousticProfile GenericProf     = { 1.00f, 1.00f, 0.04f, 0.28f, 4200.0f, 1.00f, 0.0000f,  520.0f };
+    // Silverstone: flat WWII airfield -> compact 0.78x early scatter, fast dry decay, breezy airfield air
+    constexpr FCircuitAcousticProfile SilverstoneProf = { 0.78f, 0.78f, 0.03f, 0.15f, 4650.0f, 0.50f, 0.0065f,  360.0f };
+    // Spa-Francorchamps: Ardennes forested valley bowl -> 1.35x late hillside tail, warm pine damping
+    constexpr FCircuitAcousticProfile SpaProf         = { 1.06f, 1.35f, 0.16f, 0.44f, 2950.0f, 1.65f, 0.0058f, 1120.0f };
+    // Suzuka: coastal hillside amphitheater S-curves + 3D figure-8 crossover
+    constexpr FCircuitAcousticProfile SuzukaProf      = { 0.96f, 1.18f, 0.11f, 0.35f, 3800.0f, 1.28f, 0.0055f,  680.0f };
+    // Monza GP: historic Royal Park masonry straight (1.05x) + Sopraelevata viaduct + park canopy
+    constexpr FCircuitAcousticProfile MonzaProf       = { 1.05f, 1.05f, 0.09f, 0.31f, 3550.0f, 0.98f, 0.0052f,  860.0f };
+
+    switch (Id)
+    {
+    case TourSound::ECircuitAcousticId::SilverstoneAirfield: return SilverstoneProf;
+    case TourSound::ECircuitAcousticId::SpaArdennesValley:   return SpaProf;
+    case TourSound::ECircuitAcousticId::SuzukaCoastalBowl:   return SuzukaProf;
+    case TourSound::ECircuitAcousticId::MonzaRoyalPark:      return MonzaProf;
+    case TourSound::ECircuitAcousticId::Generic:
+    default:                                                 return GenericProf;
+    }
+}
 }
 
 struct FFdnReverbParams
 {
     TourSound::ESpatialZoneKind Zone = TourSound::ESpatialZoneKind::Open;
+    TourSound::ECircuitAcousticId CircuitId = TourSound::ECircuitAcousticId::Generic;
+    uint8 bHasMultiZoneWeights = 0u;
+    float ZoneWallWeight       = 0.f;
+    float ZoneGrandstandWeight = 0.f;
+    float ZoneForestWeight     = 0.f;
+    float ZoneUnderpassWeight  = 0.f;
+    float ZoneValleyWeight     = 0.f;
+    float OverheadTrafficRumble = 0.f;
+    float GrandstandCrowdExcite = 0.f;
     float LeftWallDistM    = -1.f;  // < 0 falls back to legacy WallDistM + WallPan
     float RightWallDistM   = -1.f;
     float WallDistM        = 100.f;
@@ -86,11 +152,8 @@ public:
     {
         namespace FA = FdnReverbAcoustics;
         Rate = FMath::Max(SampleRate, PackAcoustics::MinSampleRateHz);
-        const float Scale = Rate / PackAcoustics::NominalSampleRateHz;
-        for (int32 C = 0; C < FA::NumChannels; ++C)
-        {
-            DelayLen[C] = FMath::Clamp(FMath::RoundToInt(float(FA::PrimeDelay48k[C]) * Scale), 16, FA::ChanBufSize[C] - 4);
-        }
+        ActiveCircuit = TourSound::ECircuitAcousticId::Generic;
+        ApplyCircuitDelays(ActiveCircuit);
         WetTapSmpL = FMath::Clamp(FMath::RoundToInt(FA::WetGroundTapMsL * 0.001f * Rate), 8, FA::WallRingSize - 4);
         WetTapSmpR = FMath::Clamp(FMath::RoundToInt(FA::WetGroundTapMsR * 0.001f * Rate), 8, FA::WallRingSize - 4);
         OpenAirCoef = ComputeOnePoleLpCoef(Rate, PackAcoustics::OpenAirCutoffHz);
@@ -98,7 +161,30 @@ public:
         ValleyAirCoef = ComputeOnePoleLpCoef(Rate, PackAcoustics::ValleyAirDampHz);
         PortalSlapBpL.Tune(Rate, 210.f, 1.35f);
         PortalSlapBpR.Tune(Rate, 232.f, 1.35f);
+        OverheadSlabBpL.Tune(Rate, FA::OverheadSlabHzL, FA::OverheadModalQ);
+        OverheadSlabBpR.Tune(Rate, FA::OverheadSlabHzR, FA::OverheadModalQ);
+        OverheadGirderBpL.Tune(Rate, FA::OverheadGirderHzL, FA::OverheadModalQ);
+        OverheadGirderBpR.Tune(Rate, FA::OverheadGirderHzR, FA::OverheadModalQ);
+        CrowdLoBpL.Tune(Rate, FA::CrowdFormantLoHzL, FA::CrowdFormantQ);
+        CrowdLoBpR.Tune(Rate, FA::CrowdFormantLoHzR, FA::CrowdFormantQ);
+        CrowdHiBpL.Tune(Rate, FA::CrowdFormantHiHzL, FA::CrowdFormantQ);
+        CrowdHiBpR.Tune(Rate, FA::CrowdFormantHiHzR, FA::CrowdFormantQ);
         Reset();
+    }
+
+    void ApplyCircuitDelays(TourSound::ECircuitAcousticId Id)
+    {
+        namespace FA = FdnReverbAcoustics;
+        const FA::FCircuitAcousticProfile CProf = FA::GetCircuitAcousticProfile(Id);
+        const float RateScale = Rate / PackAcoustics::NominalSampleRateHz;
+        for (int32 C = 0; C < FA::NumChannels; ++C)
+        {
+            const float CircuitScale = (C < 4) ? CProf.DelayScaleShort : CProf.DelayScaleLong;
+            DelayLen[C] = FMath::Clamp(
+                FMath::RoundToInt(float(FA::PrimeDelay48k[C]) * RateScale * CircuitScale),
+                16, FA::ChanBufSize[C] - 4);
+        }
+        ActiveCircuit = Id;
     }
 
     void Reset()
@@ -117,6 +203,7 @@ public:
         RightWallGainSmooth = 0.f;
         LeftWallDelaySmooth = 288.f;
         RightWallDelaySmooth = 288.f;
+        WallZoneBlend = 0.f;
         GrandstandBlend = 0.f;
         UnderpassBlend = 0.f;
         ForestBlend = 0.f;
@@ -132,12 +219,26 @@ public:
         PortalSlapTime = 0.f;
         PortalSlapBpL.Reset();
         PortalSlapBpR.Reset();
+        OverheadRumbleSmooth = 0.f;
+        OverheadSlabBpL.Reset();
+        OverheadSlabBpR.Reset();
+        OverheadGirderBpL.Reset();
+        OverheadGirderBpR.Reset();
+        CrowdEnvSmooth = 0.f;
+        CrowdSwellLp1 = CrowdSwellLp2 = 0.f;
+        CrowdLoBpL.Reset(); CrowdLoBpR.Reset();
+        CrowdHiBpL.Reset(); CrowdHiBpR.Reset();
+        IdleAirLpL = IdleAirLpR = 0.f;
         bDirty = false;
     }
 
     bool IsDirty() const { return bDirty; }
     float GetActiveEarlyCutoffHz() const { return LastEarlyCutoffHz; }
     float GetPortalSlapEnv() const { return PortalSlapEnv; }
+    float GetOverheadRumbleEnv() const { return OverheadRumbleSmooth; }
+    float GetGrandstandCrowdEnv() const { return CrowdEnvSmooth; }
+    TourSound::ECircuitAcousticId GetActiveCircuitId() const { return ActiveCircuit; }
+    int32 GetActiveDelayLen(int32 Ch) const { return (Ch >= 0 && Ch < FdnReverbAcoustics::NumChannels) ? DelayLen[Ch] : 0; }
 
     // Audio 2.1 Pillar D: 2x VectorRegister4Float SIMD 8x8 Hadamard FDN + stereo early wall reflections +
     // wet road specular + bridge/underpass portal pressure slap. Exact 0.0 & zero-CPU bypass when silent.
@@ -148,7 +249,29 @@ public:
         namespace PA = PackAcoustics;
         using TourSound::ESpatialZoneKind;
 
-        const bool bIsUnderpassNow = (P.Zone == ESpatialZoneKind::UnderpassBridge) || (P.UnderpassBoost >= 0.10f);
+        if (ActiveCircuit != P.CircuitId)
+        {
+            ApplyCircuitDelays(P.CircuitId);
+        }
+        const FA::FCircuitAcousticProfile CProf = FA::GetCircuitAcousticProfile(P.CircuitId);
+        const float SubDt = float(Count) / Rate;
+
+        // Smooth Suzuka 3D overhead bridge rumble & grandstand crowd bed before early-out check
+        const float TargetOverhead = Unit(FMath::IsFinite(P.OverheadTrafficRumble) ? P.OverheadTrafficRumble : 0.f);
+        OverheadRumbleSmooth += ComputeRateEnvCoef(SubDt, FA::OverheadSmoothRateHz) * (TargetOverhead - OverheadRumbleSmooth);
+        if (OverheadRumbleSmooth < 1e-4f && TargetOverhead <= 0.f) OverheadRumbleSmooth = 0.f;
+
+        const float TargetCrowd = Unit(FMath::IsFinite(P.GrandstandCrowdExcite) ? P.GrandstandCrowdExcite : 0.f);
+        CrowdEnvSmooth += ComputeRateEnvCoef(SubDt, FA::CrowdSmoothRateHz) * (TargetCrowd - CrowdEnvSmooth);
+        if (CrowdEnvSmooth < 1e-4f && TargetCrowd <= 0.f) CrowdEnvSmooth = 0.f;
+
+        const float IdleAirFade = (CProf.IdleAirGain > 1e-5f)
+            ? (1.f - FMath::SmoothStep(12.f, 45.f, P.SpeedKph)) : 0.f;
+        const bool bRunLivingBed = (OverheadRumbleSmooth > 1e-4f || CrowdEnvSmooth > 1e-4f || IdleAirFade > 0.01f);
+
+        const bool bIsUnderpassNow = (P.Zone == ESpatialZoneKind::UnderpassBridge)
+            || (P.UnderpassBoost >= 0.10f)
+            || (P.bHasMultiZoneWeights != 0u && P.ZoneUnderpassWeight >= 0.45f);
         if (bIsUnderpassNow && !bWasInUnderpass && P.SpeedKph > 120.f)
         {
             PortalSlapEnv = FMath::Clamp((P.SpeedKph - 100.f) / 160.f, 0.25f, 1.0f);
@@ -158,12 +281,13 @@ public:
         {
             bWasInUnderpass = true;
         }
-        else if (P.UnderpassBoost < 0.04f && P.Zone != ESpatialZoneKind::UnderpassBridge)
+        else if (P.UnderpassBoost < 0.04f && P.Zone != ESpatialZoneKind::UnderpassBridge
+            && (P.bHasMultiZoneWeights == 0u || P.ZoneUnderpassWeight < 0.10f))
         {
             bWasInUnderpass = false;
         }
 
-        bool bHasInput = (PortalSlapEnv > 1e-4f);
+        bool bHasInput = (PortalSlapEnv > 1e-4f) || bRunLivingBed;
         if (!bHasInput)
         {
             for (int32 I = 0; I < Count; ++I)
@@ -174,14 +298,16 @@ public:
         if (bHasInput) bDirty = true;
         if (!bDirty) return;
 
-        const float SubDt = float(Count) / Rate;
         const float Smooth = ComputeRateEnvCoef(SubDt, PA::ZoneSmoothRateHz);
 
-        const bool bIsUnderpass    = (P.Zone == ESpatialZoneKind::UnderpassBridge) || (P.UnderpassBoost >= 0.14f);
-        const bool bIsGrandstand   = (!bIsUnderpass && P.Zone == ESpatialZoneKind::Grandstand);
-        const bool bIsForest       = (!bIsUnderpass && P.Zone == ESpatialZoneKind::ForestCorridor);
-        const bool bIsConcreteWall = (!bIsUnderpass && P.Zone == ESpatialZoneKind::ConcreteWall);
-        const bool bIsArmcoWall    = (!bIsUnderpass && P.Zone == ESpatialZoneKind::ArmcoBarrier);
+        const bool bMultiZone      = (P.bHasMultiZoneWeights != 0u);
+        const bool bIsUnderpass    = bMultiZone
+            ? (P.ZoneUnderpassWeight >= 0.50f || P.UnderpassBoost >= 0.14f)
+            : ((P.Zone == ESpatialZoneKind::UnderpassBridge) || (P.UnderpassBoost >= 0.14f));
+        const bool bIsGrandstand   = bMultiZone ? (P.ZoneGrandstandWeight > 0.05f) : (!bIsUnderpass && P.Zone == ESpatialZoneKind::Grandstand);
+        const bool bIsForest       = bMultiZone ? (P.ZoneForestWeight > 0.05f)     : (!bIsUnderpass && P.Zone == ESpatialZoneKind::ForestCorridor);
+        const bool bIsConcreteWall = bMultiZone ? (P.ZoneWallWeight > 0.05f && P.Zone == ESpatialZoneKind::ConcreteWall) : (!bIsUnderpass && P.Zone == ESpatialZoneKind::ConcreteWall);
+        const bool bIsArmcoWall    = bMultiZone ? (P.ZoneWallWeight > 0.05f && P.Zone != ESpatialZoneKind::ConcreteWall) : (!bIsUnderpass && P.Zone == ESpatialZoneKind::ArmcoBarrier);
 
         // Resolve independent Left / Right wall clearances (supports both new dual-side telemetry & legacy WallDistanceM/WallPan).
         const float MaxDist = FMath::Max(P.WallMaxDistM, 1.0f);
@@ -242,35 +368,69 @@ public:
         if (TargetWallGainL > 1e-4f) LeftWallDelaySmooth  += Smooth * (TargetWallDelayL - LeftWallDelaySmooth);
         if (TargetWallGainR > 1e-4f) RightWallDelaySmooth += Smooth * (TargetWallDelayR - RightWallDelaySmooth);
 
-        const float TargetGs = bIsGrandstand ? 1.f : 0.f;
-        const float TargetUp = bIsUnderpass ? 1.f
-            : FMath::Clamp(P.UnderpassBoost / FMath::Max(TourSound::UnderpassReverbBoostMax, 0.05f), 0.f, 1.f);
-        const float TargetFor = bIsForest ? 1.f : 0.f;
-        const float TargetVal = (!bIsUnderpass && P.FarAmt > 0.05f)
+        const float TargetWallZ = bMultiZone ? Unit(P.ZoneWallWeight) : ((bIsConcreteWall || bIsArmcoWall) ? 1.f : 0.f);
+        const float TargetGs = bMultiZone ? Unit(P.ZoneGrandstandWeight) : (bIsGrandstand ? 1.f : 0.f);
+        const float TargetUp = bMultiZone
+            ? FMath::Max(Unit(P.ZoneUnderpassWeight), FMath::Clamp(P.UnderpassBoost / FMath::Max(TourSound::UnderpassReverbBoostMax, 0.05f), 0.f, 1.f))
+            : (bIsUnderpass ? 1.f : FMath::Clamp(P.UnderpassBoost / FMath::Max(TourSound::UnderpassReverbBoostMax, 0.05f), 0.f, 1.f));
+        const float TargetFor = bMultiZone ? Unit(P.ZoneForestWeight) : (bIsForest ? 1.f : 0.f);
+        const float FarValley = (!bIsUnderpass && P.FarAmt > 0.05f)
             ? FMath::Clamp(P.FarAmt * (0.85f + (P.bHasRivals ? 0.15f : 0.f)) * (1.f - 0.95f * P.HoodAmt), 0.f, 1.f)
             : 0.f;
+        const float TargetVal = bMultiZone
+            ? FMath::Clamp(FMath::Max(FarValley, Unit(P.ZoneValleyWeight) * (1.f - 0.55f * P.HoodAmt)), 0.f, 1.f)
+            : FarValley;
 
-        GrandstandBlend += Smooth * (TargetGs  - GrandstandBlend);
-        UnderpassBlend  += Smooth * (TargetUp  - UnderpassBlend);
-        ForestBlend     += Smooth * (TargetFor - ForestBlend);
-        ValleyBlend     += Smooth * (TargetVal - ValleyBlend);
+        WallZoneBlend   += Smooth * (TargetWallZ - WallZoneBlend);
+        GrandstandBlend += Smooth * (TargetGs    - GrandstandBlend);
+        UnderpassBlend  += Smooth * (TargetUp    - UnderpassBlend);
+        ForestBlend     += Smooth * (TargetFor   - ForestBlend);
+        ValleyBlend     += Smooth * (TargetVal   - ValleyBlend);
 
-        // Feedback density per zone (strictly controlled in Open/Close, rich in Underpass/Grandstand/Forest/Valley).
-        const float TargetFb = bIsUnderpass ? FA::UnderpassFeedback
-            : (bIsGrandstand ? FA::GrandstandFeedback
-            : (bIsForest ? FA::ForestFeedback
-            : (bIsConcreteWall ? FA::ConcreteFeedback
-            : (bIsArmcoWall ? FA::ArmcoFeedback
-            : FMath::Lerp(FA::OpenFeedbackClose, FA::OpenFeedbackFar, ValleyBlend)))));
+        // Feedback density per circuit + continuous multi-zone blend (zero overwrite between PitWall & Grandstand!).
+        const float CircuitOpenFb = FMath::Lerp(CProf.OpenFbBase, CProf.OpenFbFar, ValleyBlend);
+        float TargetFb = CircuitOpenFb;
+        if (bMultiZone)
+        {
+            TargetFb = FMath::Max(TargetFb, WallZoneBlend   * (bIsConcreteWall ? FA::ConcreteFeedback : FA::ArmcoFeedback));
+            TargetFb = FMath::Max(TargetFb, GrandstandBlend * FA::GrandstandFeedback);
+            TargetFb = FMath::Max(TargetFb, ForestBlend     * FA::ForestFeedback);
+            TargetFb = FMath::Max(TargetFb, UnderpassBlend  * FA::UnderpassFeedback);
+        }
+        else
+        {
+            TargetFb = bIsUnderpass ? FA::UnderpassFeedback
+                : (bIsGrandstand ? FA::GrandstandFeedback
+                : (bIsForest ? FA::ForestFeedback
+                : (bIsConcreteWall ? FA::ConcreteFeedback
+                : (bIsArmcoWall ? FA::ArmcoFeedback : CircuitOpenFb))));
+        }
         FeedbackSmooth += Smooth * (TargetFb - FeedbackSmooth);
 
-        // Zone physical absorption cutoff + wet-road specular HF lift (4.2 -> 5.4 kHz on open/wall surfaces).
-        float BaseZoneCutoffHz = bIsUnderpass ? PA::UnderpassCutoffHz
-            : (bIsForest ? PA::ForestCanopyCutoffHz
-            : (bIsGrandstand ? PA::GrandstandCutoffHz
-            : (bIsConcreteWall ? PA::ConcreteCutoffHz
-            : (bIsArmcoWall ? PA::ArmcoCutoffHz : PA::OpenAirCutoffHz))));
-        if (!bIsForest && WetSpecularSmooth > FA::WetMinThreshold)
+        // Circuit + multi-zone physical absorption cutoff + wet-road specular HF lift (4.2 -> 5.4 kHz).
+        float BaseZoneCutoffHz = CProf.OpenCutoffHz;
+        if (bMultiZone)
+        {
+            const float TotalZoneW = UnderpassBlend + ForestBlend + GrandstandBlend + WallZoneBlend;
+            if (TotalZoneW > 0.01f)
+            {
+                const float ZoneWeightedFc =
+                    (UnderpassBlend  * PA::UnderpassCutoffHz +
+                     ForestBlend     * PA::ForestCanopyCutoffHz +
+                     GrandstandBlend * PA::GrandstandCutoffHz +
+                     WallZoneBlend   * (bIsConcreteWall ? PA::ConcreteCutoffHz : PA::ArmcoCutoffHz)) / TotalZoneW;
+                BaseZoneCutoffHz = FMath::Lerp(CProf.OpenCutoffHz, ZoneWeightedFc, FMath::Min(TotalZoneW, 1.f));
+            }
+        }
+        else
+        {
+            BaseZoneCutoffHz = bIsUnderpass ? PA::UnderpassCutoffHz
+                : (bIsForest ? PA::ForestCanopyCutoffHz
+                : (bIsGrandstand ? PA::GrandstandCutoffHz
+                : (bIsConcreteWall ? PA::ConcreteCutoffHz
+                : (bIsArmcoWall ? PA::ArmcoCutoffHz : CProf.OpenCutoffHz))));
+        }
+        if (ForestBlend < 0.65f && WetSpecularSmooth > FA::WetMinThreshold)
         {
             const float SpecLiftHz = (FA::WetSpecularWetCutoffHz - FA::WetSpecularDryCutoffHz) * WetSpecularSmooth;
             BaseZoneCutoffHz = FMath::Min(BaseZoneCutoffHz + SpecLiftHz, 6800.f);
@@ -278,17 +438,19 @@ public:
         LastEarlyCutoffHz = BaseZoneCutoffHz;
         const float EarlyLpCoef = ComputeOnePoleLpCoef(Rate, BaseZoneCutoffHz);
         const float FdnDampShort = ComputeOnePoleLpCoef(Rate, BaseZoneCutoffHz);
-        const float FdnDampLong  = bIsForest ? ForestAirCoef : (bIsUnderpass ? ComputeOnePoleLpCoef(Rate, 1850.f) : ValleyAirCoef);
+        const float FdnDampLong  = (ForestBlend > 0.5f) ? ForestAirCoef : (bIsUnderpass ? ComputeOnePoleLpCoef(Rate, 1850.f) : ValleyAirCoef);
 
-        // Per-channel output weights (8 coprime lines: 0..3 short/mid early cluster, 4..7 forest/valley late cluster).
-        const float WallZoneAdd = (bIsConcreteWall || bIsArmcoWall) ? FA::FdnWallZoneGain : 0.f;
-        const float ShortW = FA::FdnBaseOpenGain + WallZoneAdd + FA::FdnValleyShortBoost * ValleyBlend
+        // Per-channel output weights (8 coprime lines: 0..3 short/mid early cluster, 4..7 circuit valley/forest late cluster).
+        const float WallZoneAdd = WallZoneBlend * FA::FdnWallZoneGain;
+        const float ValleyEff = ValleyBlend * CProf.ValleyGainMul;
+        const float ShortW = FA::FdnBaseOpenGain + WallZoneAdd + FA::FdnValleyShortBoost * ValleyEff
             + FA::FdnUnderpassGain * UnderpassBlend + FA::FdnGrandstandGain * 0.65f * GrandstandBlend;
-        const float MidW   = FA::FdnBaseOpenGain * 0.72f + WallZoneAdd * 0.75f + FA::FdnValleyShortBoost * 0.72f * ValleyBlend
+        const float MidW   = FA::FdnBaseOpenGain * 0.72f + WallZoneAdd * 0.75f + FA::FdnValleyShortBoost * 0.72f * ValleyEff
             + FA::FdnUnderpassGain * 0.55f * UnderpassBlend
             + FA::FdnGrandstandGain * GrandstandBlend + FA::FdnForestGain * ForestBlend;
-        const float LongW  = FA::FdnValleyGain * ValleyBlend + FA::FdnForestGain * 0.75f * ForestBlend
-            + FA::FdnUnderpassGain * 0.22f * UnderpassBlend;
+        const float LongW  = FA::FdnValleyGain * ValleyEff + FA::FdnForestGain * 0.75f * ForestBlend
+            + FA::FdnUnderpassGain * 0.22f * UnderpassBlend
+            + (CProf.ValleyGainMul > 1.05f ? (0.14f * (CProf.ValleyGainMul - 1.f) * (1.f - 0.55f * P.HoodAmt)) : 0.f);
         const float W0 = ShortW * 1.05f, W1 = ShortW * 1.00f;
         const float W2 = MidW   * 0.92f, W3 = MidW   * 0.88f;
         const float W4 = (MidW * 0.45f + LongW * 0.85f), W5 = (MidW * 0.40f + LongW * 0.80f);
@@ -355,6 +517,18 @@ public:
         alignas(16) float OutHi[4];
 
         const bool bAnyEarly = bUseLeftWall || bUseRightWall || bUseWetGround;
+
+        const bool bRunOverhead = (OverheadRumbleSmooth > 1e-4f);
+        const float OverheadGain = bRunOverhead
+            ? (OverheadRumbleSmooth * FA::OverheadMasterGain * FMath::Lerp(1.f, 0.78f, P.HoodAmt)) : 0.f;
+        const bool bRunCrowd = (CrowdEnvSmooth > 1e-4f);
+        const float CrowdGain = bRunCrowd
+            ? (CrowdEnvSmooth * FA::CrowdMasterGain * FMath::Lerp(1.f, 0.45f, P.HoodAmt)) : 0.f;
+        const float CrowdSwellCoef = bRunCrowd ? ComputeOnePoleLpCoef(Rate * 0.25f, FA::CrowdSwellLpHz) : 0.f;
+        const bool bRunIdleAir = (IdleAirFade > 0.01f && CProf.IdleAirGain > 1e-5f);
+        const float IdleAirGain = bRunIdleAir ? (IdleAirFade * CProf.IdleAirGain * FMath::Lerp(1.f, 0.55f, P.HoodAmt)) : 0.f;
+        const float IdleAirLpCoef = bRunIdleAir ? ComputeOnePoleLpCoef(Rate, CProf.AirWindCharHz) : 0.f;
+        float CrowdMod = 0.75f;
 
         for (int32 I = 0; I < Count; ++I)
         {
@@ -462,6 +636,43 @@ public:
                 SumR += ContourLpR * ContourGain;
             }
 
+            // Audio 3.0 Wave 3.0A Pillar 2: Suzuka 3D Crossover Overhead Bridge Deck Rumble (40-180 Hz).
+            if (bRunOverhead)
+            {
+                const float NL = ContourRng.NextSigned();
+                const float NR = 0.65f * NL + 0.35f * ContourRng.NextSigned();
+                const float OvL = OverheadSlabBpL.Tick(NL * 2.2f) * 1.15f + OverheadGirderBpL.Tick(NL * 1.6f) * 0.58f;
+                const float OvR = OverheadSlabBpR.Tick(NR * 2.2f) * 1.15f + OverheadGirderBpR.Tick(NR * 1.6f) * 0.58f;
+                SumL += FastTanh(OvL * 1.25f) * OverheadGain;
+                SumR += FastTanh(OvR * 1.25f) * OverheadGain;
+            }
+
+            // Subtle band-shaped grandstand crowd murmur (-34..-26 dBFS under engines; never pink-noise surf).
+            if (bRunCrowd)
+            {
+                const float NL = ContourRng.NextSigned();
+                const float NR = ContourRng.NextSigned();
+                if ((I & 3) == 0)
+                {
+                    CrowdSwellLp1 += CrowdSwellCoef * (ContourRng.NextUnit() - CrowdSwellLp1);
+                    CrowdSwellLp2 += CrowdSwellCoef * (CrowdSwellLp1 - CrowdSwellLp2);
+                    CrowdMod = 0.58f + 0.84f * FMath::Clamp(CrowdSwellLp2, 0.f, 1.f);
+                }
+                const float CrL = (CrowdLoBpL.Tick(NL) * 0.78f + CrowdHiBpL.Tick(NL) * 0.42f) * CrowdMod * CrowdGain;
+                const float CrR = (CrowdLoBpR.Tick(NR) * 0.78f + CrowdHiBpR.Tick(NR) * 0.42f) * CrowdMod * CrowdGain;
+                SumL += CrL;
+                SumR += CrR;
+            }
+
+            // Circuit-specific outdoor wind/foliage air contour at grid idle (auto-yields by 45 km/h).
+            if (bRunIdleAir)
+            {
+                IdleAirLpL += IdleAirLpCoef * (ContourRng.NextSigned() - IdleAirLpL);
+                IdleAirLpR += IdleAirLpCoef * (ContourRng.NextSigned() - IdleAirLpR);
+                SumL += IdleAirLpL * IdleAirGain;
+                SumR += IdleAirLpR * IdleAirGain;
+            }
+
             OutL[I] += SumL;
             OutR[I] += SumR;
             BlockEnergy += FMath::Abs(SumL) + FMath::Abs(SumR);
@@ -508,10 +719,12 @@ private:
     float RightWallGainSmooth = 0.f;
     float LeftWallDelaySmooth = 288.f;
     float RightWallDelaySmooth = 288.f;
+    float WallZoneBlend = 0.f;
     float GrandstandBlend = 0.f;
     float UnderpassBlend = 0.f;
     float ForestBlend = 0.f;
     float ValleyBlend = 0.f;
+    TourSound::ECircuitAcousticId ActiveCircuit = TourSound::ECircuitAcousticId::Generic;
     float FeedbackSmooth = FdnReverbAcoustics::OpenFeedbackClose;
     float WetSpecularSmooth = 0.f;
     float LastEarlyCutoffHz = PackAcoustics::OpenAirCutoffHz;
@@ -524,6 +737,19 @@ private:
     float PortalSlapTime = 0.f;
     TourSound::FBand PortalSlapBpL;
     TourSound::FBand PortalSlapBpR;
+    // Audio 3.0 Wave 3.0A Pillar 2: Suzuka overhead bridge deck rumble, crowd murmur & idle air contour
+    float OverheadRumbleSmooth = 0.f;
+    TourSound::FBand OverheadSlabBpL;
+    TourSound::FBand OverheadSlabBpR;
+    TourSound::FBand OverheadGirderBpL;
+    TourSound::FBand OverheadGirderBpR;
+    float CrowdEnvSmooth = 0.f;
+    float CrowdSwellLp1 = 0.f, CrowdSwellLp2 = 0.f;
+    TourSound::FBand CrowdLoBpL;
+    TourSound::FBand CrowdLoBpR;
+    TourSound::FBand CrowdHiBpL;
+    TourSound::FBand CrowdHiBpR;
+    float IdleAirLpL = 0.f, IdleAirLpR = 0.f;
     bool bDirty = false;
 };
 }

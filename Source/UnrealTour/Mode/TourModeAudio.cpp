@@ -160,6 +160,245 @@ static FGroundMaskAudioSurfaceCache& GetGroundMaskAudioCache()
     static FGroundMaskAudioSurfaceCache Cache;
     return Cache;
 }
+
+static TourSound::ECircuitAcousticId ToCircuitAcousticId(TourTrackRegistry::ETourCircuitId CircuitId)
+{
+    switch (CircuitId)
+    {
+    case TourTrackRegistry::ETourCircuitId::SilverstoneGP:     return TourSound::ECircuitAcousticId::SilverstoneAirfield;
+    case TourTrackRegistry::ETourCircuitId::SpaFrancorchamps:  return TourSound::ECircuitAcousticId::SpaArdennesValley;
+    case TourTrackRegistry::ETourCircuitId::SuzukaGP:          return TourSound::ECircuitAcousticId::SuzukaCoastalBowl;
+    case TourTrackRegistry::ETourCircuitId::MonzaGP:           return TourSound::ECircuitAcousticId::MonzaRoyalPark;
+    default:                                                   return TourSound::ECircuitAcousticId::Generic;
+    }
+}
+
+// Audio 3.0 Wave 3.0A Pillar 2: Unified read-only 1D-station + L/R barrier acoustic geometry query
+// (supports simultaneous continuous multi-zone blend weights AND independent TV camera queries at CamPos).
+static void QueryTrackAcousticGeometry(
+    const TourDrive::FRoute& Route,
+    int32 HintEdge,
+    const FVector& QueryPosCm,
+    const FQuat& QueryQuat,
+    double KnownStationM,
+    TourSound::ECircuitAcousticId CircuitId,
+    TourSound::FFrame& Sound)
+{
+    Sound.UnderpassReverbBoost = 0.f;
+    Sound.UnderpassAttackSec = TourSound::UnderpassReverbEnvelopeSec;
+    Sound.UnderpassReleaseSec = TourSound::UnderpassReverbEnvelopeSec;
+    Sound.WallMaxDistM = TourSound::WallSlapbackMaxDistM;
+    Sound.WallReflScale = 1.f;
+    Sound.SpatialZone = TourSound::ESpatialZoneKind::Open;
+    Sound.bHasMultiZoneWeights = 1u;
+    Sound.ZoneWallWeight = 0.f;
+    Sound.ZoneGrandstandWeight = 0.f;
+    Sound.ZoneForestWeight = 0.f;
+    Sound.ZoneUnderpassWeight = 0.f;
+    Sound.ZoneValleyWeight = (CircuitId == TourSound::ECircuitAcousticId::SpaArdennesValley) ? 0.36f
+        : ((CircuitId == TourSound::ECircuitAcousticId::SuzukaCoastalBowl) ? 0.16f : 0.f);
+
+    bool bZoneForcedUnderpassWall = false;
+    bool bZoneConcretePitWall = false;
+    bool bZoneTightBarrier = false;
+    bool bZoneGrandstand = false;
+    bool bZoneForestCorridor = false;
+    float ZoneForcedWallDistM = 0.f;
+    int8 ZoneWallSide = 0;
+
+    TourDrive::FProjection Proj = {};
+    const bool bHasRoutePts = (Route.Length > 0. && !Route.Points.IsEmpty());
+    if (bHasRoutePts)
+    {
+        Proj = Route.Project3D(QueryPosCm, HintEdge);
+    }
+
+    double StationM = KnownStationM;
+    if (StationM < 0.0 && bHasRoutePts)
+    {
+        StationM = Proj.Along * 0.01;
+    }
+
+    if (Route.Survey.IsValid())
+    {
+        const double LengthM = Route.Survey->LengthCm * 0.01;
+        if (LengthM > 1.0 && StationM >= 0.0)
+        {
+            StationM = FMath::Fmod(StationM, LengthM);
+            if (StationM < 0.0) StationM += LengthM;
+        }
+
+        if (Route.Survey->Crossover.bActive && StationM >= 0.0)
+        {
+            const TourCircuit::FCrossoverZone& Cross = Route.Survey->Crossover;
+            if (StationM >= Cross.UnderpassStartM && StationM <= Cross.UnderpassEndM)
+            {
+                Sound.UnderpassReverbBoost = TourSound::UnderpassReverbBoostMax;
+                bZoneForcedUnderpassWall = true;
+                ZoneForcedWallDistM = 2.2f;
+                Sound.ZoneUnderpassWeight = 1.f;
+            }
+        }
+
+        auto EvalAcousticZoneList = [&](const TArray<TourCircuit::FAcousticZone>& Zones)
+        {
+            for (int32 ZIdx = 0; ZIdx < Zones.Num(); ++ZIdx)
+            {
+                const TourCircuit::FAcousticZone& Z = Zones[ZIdx];
+                const bool bInside = (Z.StartM <= Z.EndM)
+                    ? (StationM >= Z.StartM && StationM <= Z.EndM)
+                    : (StationM >= Z.StartM || StationM <= Z.EndM);
+                if (!bInside) continue;
+
+                // Soft edge feathering over 12 m at zone entry/exit so transitions never pop.
+                double DistEdgeM = 999.0;
+                if (Z.StartM <= Z.EndM)
+                {
+                    DistEdgeM = FMath::Min(StationM - Z.StartM, Z.EndM - StationM);
+                }
+                else
+                {
+                    const double DStart = (StationM >= Z.StartM) ? (StationM - Z.StartM) : (StationM + FMath::Max(LengthM, 1.0) - Z.StartM);
+                    const double DEnd   = (StationM <= Z.EndM)   ? (Z.EndM - StationM)   : (Z.EndM + FMath::Max(LengthM, 1.0) - StationM);
+                    DistEdgeM = FMath::Min(DStart, DEnd);
+                }
+                const float EdgeW = float(FMath::Clamp(FMath::SmoothStep(0.0, 12.0, DistEdgeM), 0.25, 1.0));
+
+                if (Z.ReverbBoost > Sound.UnderpassReverbBoost)
+                {
+                    Sound.UnderpassReverbBoost = FMath::Clamp(Z.ReverbBoost, 0.f, TourSound::UnderpassReverbBoostMax);
+                    if (Z.AttackSec > 0.005f) Sound.UnderpassAttackSec = FMath::Clamp(Z.AttackSec, 0.005f, 1.0f);
+                    if (Z.ReleaseSec > 0.005f) Sound.UnderpassReleaseSec = FMath::Clamp(Z.ReleaseSec, 0.005f, 1.0f);
+                }
+                if (Z.MaxSlapDistM > Sound.WallMaxDistM)
+                {
+                    Sound.WallMaxDistM = FMath::Clamp(Z.MaxSlapDistM, TourSound::WallSlapbackMaxDistM, 12.0f);
+                }
+                if (Z.Kind == TourCircuit::EAcousticZoneKind::UnderpassBridge)
+                {
+                    bZoneForcedUnderpassWall = true;
+                    const float ForcedM = (Z.ForcedWallDistM > 0.25f) ? Z.ForcedWallDistM : 2.2f;
+                    ZoneForcedWallDistM = (ZoneForcedWallDistM > 0.f) ? FMath::Min(ZoneForcedWallDistM, ForcedM) : ForcedM;
+                    Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.15f);
+                    Sound.ZoneUnderpassWeight = FMath::Max(Sound.ZoneUnderpassWeight, EdgeW);
+                }
+                else if (Z.Kind == TourCircuit::EAcousticZoneKind::ConcretePitWall)
+                {
+                    bZoneConcretePitWall = true;
+                    ZoneWallSide = Z.WallSide;
+                    Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.20f);
+                    Sound.ZoneWallWeight = FMath::Max(Sound.ZoneWallWeight, EdgeW);
+                }
+                else if (Z.Kind == TourCircuit::EAcousticZoneKind::TightBarrierCanyon)
+                {
+                    bZoneTightBarrier = true;
+                    Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.10f);
+                    Sound.ZoneWallWeight = FMath::Max(Sound.ZoneWallWeight, 0.85f * EdgeW);
+                }
+                else if (Z.Kind == TourCircuit::EAcousticZoneKind::Grandstand)
+                {
+                    bZoneGrandstand = true;
+                    if (Z.WallSide != 0) ZoneWallSide = Z.WallSide;
+                    Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.12f);
+                    Sound.ZoneGrandstandWeight = FMath::Max(Sound.ZoneGrandstandWeight, EdgeW);
+                }
+                else if (Z.Kind == TourCircuit::EAcousticZoneKind::ForestCorridor)
+                {
+                    bZoneForestCorridor = true;
+                    Sound.ZoneForestWeight = FMath::Max(Sound.ZoneForestWeight, EdgeW);
+                    if (CircuitId == TourSound::ECircuitAcousticId::SpaArdennesValley)
+                    {
+                        Sound.ZoneValleyWeight = FMath::Max(Sound.ZoneValleyWeight, 0.55f * EdgeW);
+                    }
+                }
+            }
+        };
+        if (StationM >= 0.0)
+        {
+            EvalAcousticZoneList(Route.Survey->AcousticZones);
+            EvalAcousticZoneList(Route.Survey->AmbientAcousticZones);
+        }
+    }
+
+    Sound.WallDistanceM = 100.f;
+    Sound.WallPan = 0.f;
+    Sound.LeftWallDistanceM = 100.f;
+    Sound.RightWallDistanceM = 100.f;
+    if (bHasRoutePts)
+    {
+        const FVector2D TrackRight(-Proj.Tangent.Y, Proj.Tangent.X);
+        const double SignedLatCm = (FVector2D(QueryPosCm.X, QueryPosCm.Y) - Proj.Point) | TrackRight;
+        constexpr double CarHalfWidthCm = 100.0;
+        const double LeftClearM  = FMath::Max(0.25, (Route.WallAtEdge(Proj.Edge, 0) + SignedLatCm - CarHalfWidthCm) * 0.01);
+        const double RightClearM = FMath::Max(0.25, (Route.WallAtEdge(Proj.Edge, 1) - SignedLatCm - CarHalfWidthCm) * 0.01);
+        const FVector Fwd = QueryQuat.GetAxisX();
+        const bool bForwardHeading = ((FVector2D(Fwd.X, Fwd.Y) | Proj.Tangent) >= 0.0);
+        if (FMath::IsFinite(LeftClearM) && FMath::IsFinite(RightClearM))
+        {
+            Sound.LeftWallDistanceM  = float(FMath::Clamp(bForwardHeading ? LeftClearM  : RightClearM, 0.25, 100.0));
+            Sound.RightWallDistanceM = float(FMath::Clamp(bForwardHeading ? RightClearM : LeftClearM,  0.25, 100.0));
+        }
+        double ChosenClearM = FMath::Min(LeftClearM, RightClearM);
+        float RawWallSide = (LeftClearM <= RightClearM) ? -1.f : 1.f;
+        if (ZoneWallSide > 0 && RightClearM < double(Sound.WallMaxDistM) && LeftClearM >= double(TourSound::WallSlapbackMaxDistM))
+        {
+            ChosenClearM = RightClearM;
+            RawWallSide = 1.f;
+        }
+        else if (ZoneWallSide < 0 && LeftClearM < double(Sound.WallMaxDistM) && RightClearM >= double(TourSound::WallSlapbackMaxDistM))
+        {
+            ChosenClearM = LeftClearM;
+            RawWallSide = -1.f;
+        }
+        if (FMath::IsFinite(ChosenClearM))
+        {
+            Sound.WallDistanceM = float(FMath::Clamp(ChosenClearM, 0.25, 100.0));
+            const float HeadingSign = bForwardHeading ? 1.f : -1.f;
+            const float Asym = float(FMath::Clamp(FMath::Abs(RightClearM - LeftClearM) / 3.0, 0.0, 1.0));
+            Sound.WallPan = FMath::Clamp(RawWallSide * HeadingSign * Asym, -1.f, 1.f);
+            if (Sound.WallDistanceM < Sound.WallMaxDistM)
+            {
+                const float ProxW = FMath::Clamp(1.f - Sound.WallDistanceM / FMath::Max(Sound.WallMaxDistM, 1.f), 0.f, 1.f);
+                Sound.ZoneWallWeight = FMath::Max(Sound.ZoneWallWeight, ProxW * 0.80f);
+            }
+        }
+    }
+    if (bZoneForcedUnderpassWall && ZoneForcedWallDistM > 0.f)
+    {
+        Sound.WallDistanceM = FMath::Min(Sound.WallDistanceM, ZoneForcedWallDistM);
+        Sound.LeftWallDistanceM = FMath::Min(Sound.LeftWallDistanceM, ZoneForcedWallDistM);
+        Sound.RightWallDistanceM = FMath::Min(Sound.RightWallDistanceM, ZoneForcedWallDistM);
+        Sound.WallPan *= 0.25f;
+    }
+
+    // Legacy single-enum SpatialZone preserved for backward compatibility with existing tests/telemetry.
+    if (bZoneForcedUnderpassWall || Sound.UnderpassReverbBoost >= 0.16f)
+    {
+        Sound.SpatialZone = TourSound::ESpatialZoneKind::UnderpassBridge;
+    }
+    else if (bZoneConcretePitWall)
+    {
+        Sound.SpatialZone = (Sound.WallDistanceM <= 4.5f)
+            ? TourSound::ESpatialZoneKind::ConcreteWall
+            : TourSound::ESpatialZoneKind::Grandstand;
+    }
+    else if (bZoneGrandstand)
+    {
+        Sound.SpatialZone = TourSound::ESpatialZoneKind::Grandstand;
+    }
+    else if (bZoneForestCorridor)
+    {
+        Sound.SpatialZone = TourSound::ESpatialZoneKind::ForestCorridor;
+    }
+    else if (bZoneTightBarrier || Sound.WallDistanceM < Sound.WallMaxDistM)
+    {
+        Sound.SpatialZone = TourSound::ESpatialZoneKind::ArmcoBarrier;
+    }
+    else
+    {
+        Sound.SpatialZone = TourSound::ESpatialZoneKind::Open;
+    }
+}
 }
 
 void ATourDriver::InitDriveAudio()
@@ -396,178 +635,26 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         Sound.ExhaustHeat = -1.f;
     }
 
-    // 1D-station acoustic corridor query (O(K <= 6), zero raycasts):
-    // Supports decoupled Wave 0 FAcousticZone (Monza Sopraelevata underpass & 1.12 km concrete pit wall
-    // with Crossover.bActive == false) while preserving 100% Suzuka Crossover.bActive compatibility.
-    Sound.UnderpassReverbBoost = 0.f;
-    Sound.UnderpassAttackSec = TourSound::UnderpassReverbEnvelopeSec;
-    Sound.UnderpassReleaseSec = TourSound::UnderpassReverbEnvelopeSec;
-    Sound.WallMaxDistM = TourSound::WallSlapbackMaxDistM;
-    Sound.WallReflScale = 1.f;
-    Sound.SpatialZone = TourSound::ESpatialZoneKind::Open;
-    bool bZoneForcedUnderpassWall = false;
-    bool bZoneConcretePitWall = false;
-    bool bZoneTightBarrier = false;
-    bool bZoneGrandstand = false;
-    bool bZoneForestCorridor = false;
-    float ZoneForcedWallDistM = 0.f;
-    int8 ZoneWallSide = 0;
+    // Audio 3.0 Wave 3.0A Pillar 2: Circuit-aware 4-venue acoustic ID & continuous multi-zone geometry query
+    // (O(K <= 6), zero raycasts, preserves 100% Monza/Spa/Suzuka/Silverstone compatibility).
+    Sound.CircuitAcousticId = TourAudio::ToCircuitAcousticId(ActiveTrackId());
+    Sound.OverheadTrafficRumble = 0.f;
+    Sound.GrandstandCrowdExcite = 0.f;
+    const FVector WallCarPosCm = Chassis ? Chassis->GetComponentLocation() : GetActorLocation();
+    const FQuat WallCarQuat = Chassis ? Chassis->GetComponentQuat() : GetActorQuat();
     double CarStationM = -1.0;
-
     if (Route.Survey.IsValid())
     {
         const double LengthM = Route.Survey->LengthCm * 0.01;
-        double StationM = Lap.Previous * 0.01;
+        CarStationM = Lap.Previous * 0.01;
         if (LengthM > 1.0)
         {
-            StationM = FMath::Fmod(StationM, LengthM);
-            if (StationM < 0.0) StationM += LengthM;
-        }
-        CarStationM = StationM;
-
-        if (Route.Survey->Crossover.bActive)
-        {
-            const TourCircuit::FCrossoverZone& Cross = Route.Survey->Crossover;
-            if (StationM >= Cross.UnderpassStartM && StationM <= Cross.UnderpassEndM)
-            {
-                Sound.UnderpassReverbBoost = TourSound::UnderpassReverbBoostMax;
-                bZoneForcedUnderpassWall = true;
-                ZoneForcedWallDistM = 2.2f;
-            }
-        }
-
-        auto EvalAcousticZoneList = [&](const TArray<TourCircuit::FAcousticZone>& Zones)
-        {
-            for (int32 ZIdx = 0; ZIdx < Zones.Num(); ++ZIdx)
-            {
-                const TourCircuit::FAcousticZone& Z = Zones[ZIdx];
-                const bool bInside = (Z.StartM <= Z.EndM)
-                    ? (StationM >= Z.StartM && StationM <= Z.EndM)
-                    : (StationM >= Z.StartM || StationM <= Z.EndM);
-                if (!bInside) continue;
-
-                if (Z.ReverbBoost > Sound.UnderpassReverbBoost)
-                {
-                    Sound.UnderpassReverbBoost = FMath::Clamp(Z.ReverbBoost, 0.f, TourSound::UnderpassReverbBoostMax);
-                    if (Z.AttackSec > 0.005f) Sound.UnderpassAttackSec = FMath::Clamp(Z.AttackSec, 0.005f, 1.0f);
-                    if (Z.ReleaseSec > 0.005f) Sound.UnderpassReleaseSec = FMath::Clamp(Z.ReleaseSec, 0.005f, 1.0f);
-                }
-                if (Z.MaxSlapDistM > Sound.WallMaxDistM)
-                {
-                    Sound.WallMaxDistM = FMath::Clamp(Z.MaxSlapDistM, TourSound::WallSlapbackMaxDistM, 12.0f);
-                }
-                if (Z.Kind == TourCircuit::EAcousticZoneKind::UnderpassBridge)
-                {
-                    bZoneForcedUnderpassWall = true;
-                    const float ForcedM = (Z.ForcedWallDistM > 0.25f) ? Z.ForcedWallDistM : 2.2f;
-                    ZoneForcedWallDistM = (ZoneForcedWallDistM > 0.f) ? FMath::Min(ZoneForcedWallDistM, ForcedM) : ForcedM;
-                    Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.15f);
-                }
-                else if (Z.Kind == TourCircuit::EAcousticZoneKind::ConcretePitWall)
-                {
-                    bZoneConcretePitWall = true;
-                    ZoneWallSide = Z.WallSide;
-                    Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.20f);
-                }
-                else if (Z.Kind == TourCircuit::EAcousticZoneKind::TightBarrierCanyon)
-                {
-                    bZoneTightBarrier = true;
-                    Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.10f);
-                }
-                else if (Z.Kind == TourCircuit::EAcousticZoneKind::Grandstand)
-                {
-                    bZoneGrandstand = true;
-                    if (Z.WallSide != 0) ZoneWallSide = Z.WallSide;
-                    Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.12f);
-                }
-                else if (Z.Kind == TourCircuit::EAcousticZoneKind::ForestCorridor)
-                {
-                    bZoneForestCorridor = true;
-                }
-            }
-        };
-        EvalAcousticZoneList(Route.Survey->AcousticZones);
-        EvalAcousticZoneList(Route.Survey->AmbientAcousticZones);
-    }
-
-    // Wave 3 / Monza + Audio 2.0 Wave 2.0-A: Read-only 1D trackside barrier / concrete pit-wall clearance
-    // & independent LeftClearM / RightClearM for 8x8 FDN asymmetric early reflections (zero raycasts).
-    Sound.WallDistanceM = 100.f;
-    Sound.WallPan = 0.f;
-    Sound.LeftWallDistanceM = 100.f;
-    Sound.RightWallDistanceM = 100.f;
-    if (Route.Length > 0. && !Route.Points.IsEmpty())
-    {
-        const FVector WallCarPosCm = Chassis ? Chassis->GetComponentLocation() : GetActorLocation();
-        const FQuat WallCarQuat = Chassis ? Chassis->GetComponentQuat() : GetActorQuat();
-        const TourDrive::FProjection WallProj = Route.Project3D(WallCarPosCm, LastRoadEdge);
-        const FVector2D TrackRight(-WallProj.Tangent.Y, WallProj.Tangent.X);
-        const double SignedLatCm = (FVector2D(WallCarPosCm.X, WallCarPosCm.Y) - WallProj.Point) | TrackRight;
-        constexpr double CarHalfWidthCm = 100.0;
-        const double LeftClearM  = FMath::Max(0.25, (Route.WallAtEdge(WallProj.Edge, 0) + SignedLatCm - CarHalfWidthCm) * 0.01);
-        const double RightClearM = FMath::Max(0.25, (Route.WallAtEdge(WallProj.Edge, 1) - SignedLatCm - CarHalfWidthCm) * 0.01);
-        const FVector CarFwd = WallCarQuat.GetAxisX();
-        const bool bForwardHeading = ((FVector2D(CarFwd.X, CarFwd.Y) | WallProj.Tangent) >= 0.0);
-        if (FMath::IsFinite(LeftClearM) && FMath::IsFinite(RightClearM))
-        {
-            Sound.LeftWallDistanceM  = float(FMath::Clamp(bForwardHeading ? LeftClearM  : RightClearM, 0.25, 100.0));
-            Sound.RightWallDistanceM = float(FMath::Clamp(bForwardHeading ? RightClearM : LeftClearM,  0.25, 100.0));
-        }
-        double ChosenClearM = FMath::Min(LeftClearM, RightClearM);
-        float RawWallSide = (LeftClearM <= RightClearM) ? -1.f : 1.f;
-        if (ZoneWallSide > 0 && RightClearM < double(Sound.WallMaxDistM) && LeftClearM >= double(TourSound::WallSlapbackMaxDistM))
-        {
-            ChosenClearM = RightClearM;
-            RawWallSide = 1.f;
-        }
-        else if (ZoneWallSide < 0 && LeftClearM < double(Sound.WallMaxDistM) && RightClearM >= double(TourSound::WallSlapbackMaxDistM))
-        {
-            ChosenClearM = LeftClearM;
-            RawWallSide = -1.f;
-        }
-        if (FMath::IsFinite(ChosenClearM))
-        {
-            Sound.WallDistanceM = float(FMath::Clamp(ChosenClearM, 0.25, 100.0));
-            const float HeadingSign = bForwardHeading ? 1.f : -1.f;
-            const float Asym = float(FMath::Clamp(FMath::Abs(RightClearM - LeftClearM) / 3.0, 0.0, 1.0));
-            Sound.WallPan = FMath::Clamp(RawWallSide * HeadingSign * Asym, -1.f, 1.f);
+            CarStationM = FMath::Fmod(CarStationM, LengthM);
+            if (CarStationM < 0.0) CarStationM += LengthM;
         }
     }
-    if (bZoneForcedUnderpassWall && ZoneForcedWallDistM > 0.f)
-    {
-        Sound.WallDistanceM = FMath::Min(Sound.WallDistanceM, ZoneForcedWallDistM);
-        Sound.LeftWallDistanceM = FMath::Min(Sound.LeftWallDistanceM, ZoneForcedWallDistM);
-        Sound.RightWallDistanceM = FMath::Min(Sound.RightWallDistanceM, ZoneForcedWallDistM);
-        Sound.WallPan *= 0.25f;
-    }
-
-    // Audio 1.1 + 1.3: Resolve read-only track spatial reflection zone for AmbienceReverbBus (zero raycasts).
-    if (bZoneForcedUnderpassWall || Sound.UnderpassReverbBoost >= 0.16f)
-    {
-        Sound.SpatialZone = TourSound::ESpatialZoneKind::UnderpassBridge;
-    }
-    else if (bZoneConcretePitWall)
-    {
-        Sound.SpatialZone = (Sound.WallDistanceM <= 4.5f)
-            ? TourSound::ESpatialZoneKind::ConcreteWall
-            : TourSound::ESpatialZoneKind::Grandstand;
-    }
-    else if (bZoneGrandstand)
-    {
-        Sound.SpatialZone = TourSound::ESpatialZoneKind::Grandstand;
-    }
-    else if (bZoneForestCorridor)
-    {
-        Sound.SpatialZone = TourSound::ESpatialZoneKind::ForestCorridor;
-    }
-    else if (bZoneTightBarrier || Sound.WallDistanceM < Sound.WallMaxDistM)
-    {
-        Sound.SpatialZone = TourSound::ESpatialZoneKind::ArmcoBarrier;
-    }
-    else
-    {
-        Sound.SpatialZone = TourSound::ESpatialZoneKind::Open;
-    }
+    TourAudio::QueryTrackAcousticGeometry(
+        Route, LastRoadEdge, WallCarPosCm, WallCarQuat, CarStationM, Sound.CircuitAcousticId, Sound);
     if (!bGT3)
     {
         const double MeanMotorRpm = (FMath::Abs(Powertrain.Rpm[0]) + FMath::Abs(Powertrain.Rpm[1]) + FMath::Abs(Powertrain.Rpm[2])) / 3.;
@@ -1291,21 +1378,73 @@ void ATourDriver::PublishFocusedAudio()
         Sound.CameraDistM = 0.f;
     }
 
-    // 3D Listener overhead rain occlusion: independently query the active camera/listener position
-    // so TV broadcast cameras and chase cameras decouple cleanly from EgoRainOcclusion & ConcretePitWall.
-    if (Focus->Route.Survey.IsValid())
+    // 3D Listener overhead rain occlusion & Audio 3.0 Pillar 2 TV-camera independent acoustic geometry,
+    // Suzuka 3D Figure-8 Crossover overhead bridge rumble, and pack-modulated grandstand crowd bed.
     {
-        FVector OcclListenerPos, OcclListenerVel;
-        FRotator OcclListenerRot;
-        ComputeAudioListener(OcclListenerPos, OcclListenerRot, OcclListenerVel);
-        double ListenerStationM = -1.0;
-        if (!bTvAudioMode && Focus->Route.Length > 0. && !Focus->Route.Points.IsEmpty())
+        FVector GeoListenerPos, GeoListenerVel;
+        FRotator GeoListenerRot;
+        ComputeAudioListener(GeoListenerPos, GeoListenerRot, GeoListenerVel);
+
+        if (bTvAudioMode && Focus->Route.Length > 0. && !Focus->Route.Points.IsEmpty())
         {
-            const TourDrive::FProjection LProj = Focus->Route.Project3D(OcclListenerPos, Focus->LastRoadEdge);
-            ListenerStationM = LProj.Along * 0.01;
+            TourAudio::QueryTrackAcousticGeometry(
+                Focus->Route, Focus->LastRoadEdge, GeoListenerPos, GeoListenerRot.Quaternion(),
+                -1.0, Sound.CircuitAcousticId, Sound);
         }
-        Sound.ListenerRainOcclusion = FMath::Clamp(
-            Focus->Route.Survey->QueryOverheadRainOcclusion(OcclListenerPos, ListenerStationM), 0.f, 1.f);
+
+        if (Focus->Route.Survey.IsValid())
+        {
+            double ListenerStationM = -1.0;
+            if (!bTvAudioMode && Focus->Route.Length > 0. && !Focus->Route.Points.IsEmpty())
+            {
+                const TourDrive::FProjection LProj = Focus->Route.Project3D(GeoListenerPos, Focus->LastRoadEdge);
+                ListenerStationM = LProj.Along * 0.01;
+            }
+            Sound.ListenerRainOcclusion = FMath::Clamp(
+                Focus->Route.Survey->QueryOverheadRainOcclusion(GeoListenerPos, ListenerStationM), 0.f, 1.f);
+        }
+
+        // Suzuka 3D Figure-8 Crossover overhead bridge structural rumble (dZ > 4.0 m, XY < 25.0 m).
+        float OverheadAccum = 0.f;
+        const FVector OverheadRefPos = bTvAudioMode ? GeoListenerPos : Focus->GetActorLocation();
+        if (Focus->Route.Survey.IsValid() && Focus->Route.Survey->Crossover.bActive)
+        {
+            for (int32 I = 0; I < RaceCars.Num(); ++I)
+            {
+                const ATourDriver* Car = RaceCars[I].Get();
+                if (!IsValid(Car) || (!bTvAudioMode && Car == Focus)) continue;
+                const FVector CarPos = Car->GetActorLocation();
+                const double DeltaZM = (CarPos.Z - OverheadRefPos.Z) * 0.01;
+                if (DeltaZM <= 4.0) continue;
+                const double DistXYM = FVector2D::Distance(
+                    FVector2D(CarPos.X, CarPos.Y), FVector2D(OverheadRefPos.X, OverheadRefPos.Y)) * 0.01;
+                if (DistXYM >= 25.0) continue;
+                const float Prox = float(FMath::SmoothStep(25.0, 4.0, DistXYM));
+                const float SpdW = FMath::SmoothStep(25.f, 165.f, float(Car->Speed));
+                OverheadAccum += Prox * SpdW;
+            }
+        }
+        Sound.OverheadTrafficRumble = FMath::Clamp(OverheadAccum, 0.f, 1.f);
+
+        // Subtle pack-modulated grandstand crowd murmur (strictly gated by ZoneGrandstandWeight).
+        float CrowdExcite = 0.f;
+        if (Sound.ZoneGrandstandWeight > 0.01f)
+        {
+            float PackEnergy = FMath::SmoothStep(35.f, 190.f, float(Focus->Speed)) * 0.45f;
+            for (int32 I = 0; I < RaceCars.Num(); ++I)
+            {
+                const ATourDriver* Car = RaceCars[I].Get();
+                if (!IsValid(Car) || Car == Focus) continue;
+                const double DistM = ((Car->GetActorLocation() - OverheadRefPos) * 0.01).Size();
+                if (DistM < 75.0)
+                {
+                    const float NearW = float(FMath::SmoothStep(75.0, 12.0, DistM));
+                    PackEnergy += NearW * FMath::SmoothStep(30.f, 185.f, float(Car->Speed)) * 0.28f;
+                }
+            }
+            CrowdExcite = FMath::Clamp(Sound.ZoneGrandstandWeight * FMath::Clamp(PackEnergy, 0.15f, 1.0f), 0.f, 1.f);
+        }
+        Sound.GrandstandCrowdExcite = CrowdExcite;
     }
 
     auto FillRivalSlot = [](TourSound::FRivalFrame& Dst, int32 CarIdx, const ATourDriver* Car,

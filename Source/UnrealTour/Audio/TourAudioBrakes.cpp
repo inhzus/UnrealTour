@@ -134,17 +134,17 @@ void FVoice::RenderBrakesSubBlock(int32 Count, const FBrakeSubBlockTargets& T)
 
         for (int32 I = 0; I < Count; ++I)
         {
-            float SideL = 0.f, SideR = 0.f, Tmp = 0.f;
+            float SideL = 0.f, SideR = 0.f;
             float BL = 0.f, BR = 0.f;
             if (BiteGL > TA::ActiveSampleEpsilon || GroanGL > TA::ActiveSampleEpsilon || WhirGL > TA::ActiveSampleEpsilon || LowGroanGL > TA::ActiveSampleEpsilon)
             {
-                SampleLoopCubic(Bank->TrackBrakeBite, D.BrakeBitePosL, BrkStep, BL, Tmp);
+                BL = SampleLoopLinearChannel(Bank->TrackBrakeBite, 0, D.BrakeBitePosL, BrkStep);
                 D.DiscGroanLpL += GroanLpCoef * (BL - D.DiscGroanLpL);
                 SideL += (BL - CeramicSubTrim * D.DiscGroanLpL) * BiteGL + D.DiscGroanLpL * GroanGL;
             }
             if (BiteGR > TA::ActiveSampleEpsilon || GroanGR > TA::ActiveSampleEpsilon || WhirGR > TA::ActiveSampleEpsilon || LowGroanGR > TA::ActiveSampleEpsilon)
             {
-                SampleLoopCubic(Bank->TrackBrakeBite, D.BrakeBitePosR, BrkStep * double(TS::BrakeRightDetune), Tmp, BR);
+                BR = SampleLoopLinearChannel(Bank->TrackBrakeBite, 1, D.BrakeBitePosR, BrkStep * double(TS::BrakeRightDetune));
                 D.DiscGroanLpR += GroanLpCoef * (BR - D.DiscGroanLpR);
                 SideR += (BR - CeramicSubTrim * D.DiscGroanLpR) * BiteGR + D.DiscGroanLpR * GroanGR;
             }

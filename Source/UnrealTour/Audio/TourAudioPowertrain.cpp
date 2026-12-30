@@ -681,7 +681,8 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         PowertrainDsp.LastCabinResDb = TargetCabinResDb;
     }
 
-    const float ExhaustRearScale = 1.f - EngProf.RearExhaustHoodAtten * HoodAmt;
+    const float ExhaustRearScale = (1.f - EngProf.RearExhaustHoodAtten * HoodAmt)
+        * ((State.Profile == EVehicleProfile::GT3_V10) ? FMath::Lerp(1.0f, 0.86f, HoodAmt) : 1.0f);
     const float CabinBlend = EngProf.CabinLpWet * HoodAmt;
     const float HoodOutScale = FMath::Lerp(1.f, EngProf.HoodMakeupGain, HoodAmt);
     const float FarRoll = 1.f - PS::FarRollAtten * Unit(State.Far);
@@ -705,18 +706,24 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     }
     const float HoodIntakeGain = (State.Profile == EVehicleProfile::GT3_Flat6) ? 1.85f
         : ((State.Profile == EVehicleProfile::GT3_V10) ? 1.75f
-        : ((State.Profile == EVehicleProfile::GT3_V8_AMG) ? 1.80f
+        : ((State.Profile == EVehicleProfile::GT3_V8_AMG) ? 0.95f
         : ((State.Profile == EVehicleProfile::GT3_TurboV8_McLaren720S) ? 1.55f : 1.25f)));
     const float IntakePerspScale = FMath::Lerp(0.62f, HoodIntakeGain, HoodAmt) * IntakeYawScale;
     const float GbHoodLift = (State.Profile == EVehicleProfile::GT3_Flat6) ? FMath::Lerp(1.0f, 2.20f, HoodAmt)
         : ((State.Profile == EVehicleProfile::GT3_V10) ? FMath::Lerp(1.0f, 1.55f, HoodAmt) : 1.0f);
-    // Crisp high-frequency ITB / valvetrain mechanical induction band (1.25-6.2 kHz) strictly for mid/rear NA
-    // screamers (Huracan V10 & Porsche 992 Flat-6) in Hood view: reduces 40-600 Hz mud while preserving
-    // authentic cockpit ITB/gearbox clarity and Chase-vs-Hood opposite layout tilt!
-    const bool bUseNaItbHood = (HoodAmt > PS::SnapActiveEps)
-        && (State.Profile == EVehicleProfile::GT3_V10 || State.Profile == EVehicleProfile::GT3_Flat6);
-    const float NaItbHoodGain = bUseNaItbHood
-        ? (EngProf.IntakeLoadBoost * HoodAmt * (0.28f + 0.72f * LoadSmooth) * IntakeYawScale * IntakeCutMul)
+    // Crisp high-frequency ITB / behind-ear induction radiation routed to Node A (post-FIR) in Hood view:
+    // - Huracan V10 & Porsche 992 Flat-6: mid/rear NA ITB screamers
+    // - McLaren 720S GT3: behind-ear MonoCage II carbon induction clarity
+    // (Front-Mid AMG stays strictly firewall-filtered so Hood tilts darker than Chase per Wave1TimbreUpgrade L5526,
+    // while trimmed 240 Hz intake & 76 Hz FIR monocoque gain reduce low-end mud.)
+    const bool bUseHoodInductionNodeA = (HoodAmt > PS::SnapActiveEps)
+        && (State.Profile == EVehicleProfile::GT3_V10
+            || State.Profile == EVehicleProfile::GT3_Flat6
+            || State.Profile == EVehicleProfile::GT3_TurboV8_McLaren720S);
+    const float HoodIndNodeAScale = (State.Profile == EVehicleProfile::GT3_TurboV8_McLaren720S) ? 0.85f
+        : ((State.Profile == EVehicleProfile::GT3_V10) ? 1.16f : 1.0f);
+    const float NaItbHoodGain = bUseHoodInductionNodeA
+        ? (EngProf.IntakeLoadBoost * HoodIndNodeAScale * HoodAmt * (0.28f + 0.72f * LoadSmooth) * IntakeYawScale * IntakeCutMul)
         : 0.f;
 
     float ExhaustYawScale = 1.f;
@@ -761,7 +768,17 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
 
     FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
     float EgoZoneRevBoost = 0.f;
-    if (State.SpatialZone == ESpatialZoneKind::Grandstand)
+    if (State.bHasMultiZoneWeights != 0u)
+    {
+        const float WallProx = (State.WallDistanceM < State.WallMaxDistM)
+            ? Unit(1.f - State.WallDistanceM / FMath::Max(State.WallMaxDistM, 1.f)) : 0.f;
+        const float HoodZoneAtten = FMath::Lerp(1.0f, PS::EgoZoneHoodAtten, HoodAmt);
+        const float GsBoost  = State.ZoneGrandstandWeight * PS::EgoZoneGrandstandRev * HoodZoneAtten;
+        const float ForBoost = State.ZoneForestWeight * PS::EgoZoneForestRev * FMath::Lerp(1.0f, PS::ShiftEdgeCutOn, HoodAmt);
+        const float WallBoost = FMath::Max(State.ZoneWallWeight * PS::EgoZoneWallRev, WallProx * PS::EgoZoneOpenWallRev) * State.WallReflScale * HoodZoneAtten;
+        EgoZoneRevBoost = FMath::Clamp(FMath::Max3(GsBoost, ForBoost, WallBoost) + 0.25f * FMath::Min(GsBoost, WallBoost), 0.f, 0.32f);
+    }
+    else if (State.SpatialZone == ESpatialZoneKind::Grandstand)
     {
         EgoZoneRevBoost = PS::EgoZoneGrandstandRev * FMath::Lerp(1.0f, PS::EgoZoneHoodAtten, HoodAmt);
     }
@@ -782,14 +799,25 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     EgoBus.ReverbSend = FMath::Clamp((GetReflectWet() + EgoZoneRevBoost) * FarRoll, 0.f, PS::EgoZoneRevMax);
 
     float BackfireSpatialSend = 0.f;
-    if (bHasPreExh && (State.SpatialZone != ESpatialZoneKind::Open || State.WallDistanceM < State.WallMaxDistM || State.UnderpassReverbBoost > PS::WallSlapGainEps))
+    if (bHasPreExh && (State.bHasMultiZoneWeights != 0u || State.SpatialZone != ESpatialZoneKind::Open || State.WallDistanceM < State.WallMaxDistM || State.UnderpassReverbBoost > PS::WallSlapGainEps))
     {
         const float WallProx = (State.WallDistanceM < State.WallMaxDistM)
             ? Unit(1.f - State.WallDistanceM / FMath::Max(State.WallMaxDistM, 1.f)) : 0.f;
-        const float ZoneAmt = (State.SpatialZone == ESpatialZoneKind::UnderpassBridge) ? PS::BfZoneUnderpass
-            : ((State.SpatialZone == ESpatialZoneKind::Grandstand) ? PS::BfZoneGrandstand
-            : ((State.SpatialZone == ESpatialZoneKind::ForestCorridor) ? PS::BfZoneForest
-            : FMath::Max(WallProx * PS::BfZoneWallScale * State.WallReflScale, State.UnderpassReverbBoost * PS::BfZoneUnderpassMul)));
+        float ZoneAmt = 0.f;
+        if (State.bHasMultiZoneWeights != 0u)
+        {
+            ZoneAmt = FMath::Max3(
+                FMath::Max(State.ZoneUnderpassWeight * PS::BfZoneUnderpass, State.UnderpassReverbBoost * PS::BfZoneUnderpassMul),
+                State.ZoneGrandstandWeight * PS::BfZoneGrandstand,
+                FMath::Max(State.ZoneForestWeight * PS::BfZoneForest, FMath::Max(State.ZoneWallWeight, WallProx) * PS::BfZoneWallScale * State.WallReflScale));
+        }
+        else
+        {
+            ZoneAmt = (State.SpatialZone == ESpatialZoneKind::UnderpassBridge) ? PS::BfZoneUnderpass
+                : ((State.SpatialZone == ESpatialZoneKind::Grandstand) ? PS::BfZoneGrandstand
+                : ((State.SpatialZone == ESpatialZoneKind::ForestCorridor) ? PS::BfZoneForest
+                : FMath::Max(WallProx * PS::BfZoneWallScale * State.WallReflScale, State.UnderpassReverbBoost * PS::BfZoneUnderpassMul)));
+        }
         BackfireSpatialSend = FMath::Clamp(ZoneAmt * FMath::Lerp(1.0f, PS::BfZoneHoodScale, HoodAmt), 0.f, PS::BfZoneMaxSend)
             * (EgoBus.bMuted ? 0.f : FMath::Max(EgoBus.Fader, 0.f));
     }
@@ -852,9 +880,15 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     WaveParams.Gear = State.Gear;
     WaveParams.GearRatio = ActiveGearRatio;
     WaveParams.HoodAmt = HoodAmt;
+    const int32 ActiveGearIdx = FMath::Clamp(State.Gear - 1, 0, 5);
     WaveParams.GearboxGainScale = EngProf.GearboxGainScale;
     WaveParams.GearboxHoodBoost = EngProf.GearboxHoodBoost;
     WaveParams.GearboxCoastBright = GbCoastBright;
+    WaveParams.SignedDrivelineTorqueNorm = SignedDrvSmooth;
+    WaveParams.DrivelineTwistVelRadS = PowertrainDsp.TwistVelSmooth;
+    WaveParams.LsdLockTorqueNorm = State.LsdLockTorqueNorm;
+    WaveParams.GearOilChurnDamp = PA::GearOilChurnDamp[ActiveGearIdx];
+    WaveParams.GearboxTwistLoadMod = PA::GearboxTwistLoadModMax * Unit(FMath::Abs(PowertrainDsp.TwistVelSmooth) / PA::TwistVelFullScaleRadS);
     WaveParams.bTriggerUpshiftBang = bTriggeredUpRelight;
     WaveParams.bTriggerDownshiftBlip = bTriggeredDownBlip;
 
@@ -882,6 +916,29 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     float NodeBodyExhR[SubBlockMax];
     float NodeIntakeL[SubBlockMax];
     float NodeIntakeR[SubBlockMax];
+
+    // Audio 3.0 Wave 3.0A Pillar 1: Hoist Formants[0..2] + ExhaustLp stereo biquad coeffs & states
+    // into local registers inside a single fused loop (zero intermediate buffer traffic, bit-identical RNG order).
+    const bool bF0On = !PowertrainDsp.Formants[0].bBypass;
+    const float F0B0 = PowertrainDsp.Formants[0].B0, F0B1 = PowertrainDsp.Formants[0].B1, F0B2 = PowertrainDsp.Formants[0].B2,
+                F0A1 = PowertrainDsp.Formants[0].A1, F0A2 = PowertrainDsp.Formants[0].A2;
+    float F0Z1L = PowertrainDsp.Formants[0].Z1L, F0Z2L = PowertrainDsp.Formants[0].Z2L,
+          F0Z1R = PowertrainDsp.Formants[0].Z1R, F0Z2R = PowertrainDsp.Formants[0].Z2R;
+    const bool bF1On = !PowertrainDsp.Formants[1].bBypass;
+    const float F1B0 = PowertrainDsp.Formants[1].B0, F1B1 = PowertrainDsp.Formants[1].B1, F1B2 = PowertrainDsp.Formants[1].B2,
+                F1A1 = PowertrainDsp.Formants[1].A1, F1A2 = PowertrainDsp.Formants[1].A2;
+    float F1Z1L = PowertrainDsp.Formants[1].Z1L, F1Z2L = PowertrainDsp.Formants[1].Z2L,
+          F1Z1R = PowertrainDsp.Formants[1].Z1R, F1Z2R = PowertrainDsp.Formants[1].Z2R;
+    const bool bF2On = !PowertrainDsp.Formants[2].bBypass;
+    const float F2B0 = PowertrainDsp.Formants[2].B0, F2B1 = PowertrainDsp.Formants[2].B1, F2B2 = PowertrainDsp.Formants[2].B2,
+                F2A1 = PowertrainDsp.Formants[2].A1, F2A2 = PowertrainDsp.Formants[2].A2;
+    float F2Z1L = PowertrainDsp.Formants[2].Z1L, F2Z2L = PowertrainDsp.Formants[2].Z2L,
+          F2Z1R = PowertrainDsp.Formants[2].Z1R, F2Z2R = PowertrainDsp.Formants[2].Z2R;
+    const bool bExhLpOn = !PowertrainDsp.ExhaustLp.bBypass;
+    const float ELB0 = PowertrainDsp.ExhaustLp.B0, ELB1 = PowertrainDsp.ExhaustLp.B1, ELB2 = PowertrainDsp.ExhaustLp.B2,
+                ELA1 = PowertrainDsp.ExhaustLp.A1, ELA2 = PowertrainDsp.ExhaustLp.A2;
+    float ELZ1L = PowertrainDsp.ExhaustLp.Z1L, ELZ2L = PowertrainDsp.ExhaustLp.Z2L,
+          ELZ1R = PowertrainDsp.ExhaustLp.Z1R, ELZ2R = PowertrainDsp.ExhaustLp.Z2R;
 
     for (int32 I = 0; I < Count; ++I)
     {
@@ -966,11 +1023,27 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             }
         }
 
-        // Gentle physical cavity trim (<= +/-3.2 dB) + boost-coupled HF LP.
-        PowertrainDsp.Formants[0].Process(EngL, EngR);
-        PowertrainDsp.Formants[1].Process(EngL, EngR);
-        PowertrainDsp.Formants[2].Process(EngL, EngR);
-        PowertrainDsp.ExhaustLp.Process(EngL, EngR);
+        // Register-resident cavity trim (<= +/-3.2 dB) + boost-coupled HF LP.
+        if (bF0On)
+        {
+            const float YL = F0B0 * EngL + F0Z1L; F0Z1L = F0B1 * EngL - F0A1 * YL + F0Z2L; F0Z2L = F0B2 * EngL - F0A2 * YL; EngL = YL;
+            const float YR = F0B0 * EngR + F0Z1R; F0Z1R = F0B1 * EngR - F0A1 * YR + F0Z2R; F0Z2R = F0B2 * EngR - F0A2 * YR; EngR = YR;
+        }
+        if (bF1On)
+        {
+            const float YL = F1B0 * EngL + F1Z1L; F1Z1L = F1B1 * EngL - F1A1 * YL + F1Z2L; F1Z2L = F1B2 * EngL - F1A2 * YL; EngL = YL;
+            const float YR = F1B0 * EngR + F1Z1R; F1Z1R = F1B1 * EngR - F1A1 * YR + F1Z2R; F1Z2R = F1B2 * EngR - F1A2 * YR; EngR = YR;
+        }
+        if (bF2On)
+        {
+            const float YL = F2B0 * EngL + F2Z1L; F2Z1L = F2B1 * EngL - F2A1 * YL + F2Z2L; F2Z2L = F2B2 * EngL - F2A2 * YL; EngL = YL;
+            const float YR = F2B0 * EngR + F2Z1R; F2Z1R = F2B1 * EngR - F2A1 * YR + F2Z2R; F2Z2R = F2B2 * EngR - F2A2 * YR; EngR = YR;
+        }
+        if (bExhLpOn)
+        {
+            const float YL = ELB0 * EngL + ELZ1L; ELZ1L = ELB1 * EngL - ELA1 * YL + ELZ2L; ELZ2L = ELB2 * EngL - ELA2 * YL; EngL = YL;
+            const float YR = ELB0 * EngR + ELZ1R; ELZ1R = ELB1 * EngR - ELA1 * YR + ELZ2R; ELZ2R = ELB2 * EngR - ELA2 * YR; EngR = YR;
+        }
 
         // Node C: Continuous camera-yaw exhaust directivity & physical fender/side-exit spatialization.
         EngL *= ExhaustYawScale;
@@ -1032,7 +1105,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         }
 
         // Perspective bulkhead attenuation on Node C (Exhaust), plus crisp 1.25-6.2 kHz ITB/valvetrain
-        // induction routed to Node A (post-FIR) strictly on Mid/Rear NA screamers (Huracan & 992) in Hood view.
+        // induction routed to Node A (post-FIR) on Mid/Rear cars in Hood view.
         float OutExhL = EngL;
         float OutExhR = EngR;
         if (bUseHood)
@@ -1044,7 +1117,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             PowertrainDsp.CabinRes.Process(OutExhL, OutExhR);
             OutExhL *= HoodOutScale;
             OutExhR *= HoodOutScale;
-            if (bUseNaItbHood)
+            if (bUseHoodInductionNodeA)
             {
                 float ItbL = EngL, ItbR = EngR;
                 PowertrainDsp.IntakeBp.Process(ItbL, ItbR);
@@ -1054,8 +1127,6 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         }
 
         // Node B: Authentic 660-1,650 Hz dual-shaft straight-cut gearbox mesh + Channel M mechanical dog-ring/lash.
-        // Route straight-cut gearbox tooth-mesh alongside Node A post-FIR so cockpit bulkhead FIR never muffles
-        // rear/mid sequential transaxle presence in Hood view!
         const float GbL = WaveGbL[I] * MechBreath * GbHoodLift;
         const float GbR = WaveGbR[I] * MechBreath * GbHoodLift;
 
@@ -1091,6 +1162,14 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         NodeIntakeL[I]  = StemInL + TbL + GbL;
         NodeIntakeR[I]  = StemInR + TbR + GbR;
     }
+    PowertrainDsp.Formants[0].Z1L = F0Z1L; PowertrainDsp.Formants[0].Z2L = F0Z2L;
+    PowertrainDsp.Formants[0].Z1R = F0Z1R; PowertrainDsp.Formants[0].Z2R = F0Z2R;
+    PowertrainDsp.Formants[1].Z1L = F1Z1L; PowertrainDsp.Formants[1].Z2L = F1Z2L;
+    PowertrainDsp.Formants[1].Z1R = F1Z1R; PowertrainDsp.Formants[1].Z2R = F1Z2R;
+    PowertrainDsp.Formants[2].Z1L = F2Z1L; PowertrainDsp.Formants[2].Z2L = F2Z2L;
+    PowertrainDsp.Formants[2].Z1R = F2Z1R; PowertrainDsp.Formants[2].Z2R = F2Z2R;
+    PowertrainDsp.ExhaustLp.Z1L = ELZ1L; PowertrainDsp.ExhaustLp.Z2L = ELZ2L;
+    PowertrainDsp.ExhaustLp.Z1R = ELZ1R; PowertrainDsp.ExhaustLp.Z2R = ELZ2R;
 
     // Audio 1.2 Pillar 2 + Audio 2.1 Pillar B: Multi-plate sintered carbon clutch chatter (Node B)
     // and Hood carbon-monocoque transient excitation (deduplicated against 256-tap FIR 76-92 Hz static chest!).

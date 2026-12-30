@@ -51,7 +51,7 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
         for (int32 I = 0; I < Count; ++I)
         {
             float L = 0.f, R = 0.f;
-            SampleLoopCubic(Bank->TrackTireRoll, TireRollPos, RollStep, L, R);
+            SampleLoopLinearStereo(Bank->TrackTireRoll, TireRollPos, RollStep, L, R);
             TireBus.BufL[I] += L * G;
             TireBus.BufR[I] += R * G;
         }
@@ -69,9 +69,9 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
         for (int32 I = 0; I < Count; ++I)
         {
             float ScL = 0.f, ScR = 0.f, SqL = 0.f, SqR = 0.f;
-            SampleLoopCubic(Bank->TrackTireScrub, TireScrubPos, ScStep, ScL, ScR);
+            SampleLoopLinearStereo(Bank->TrackTireScrub, TireScrubPos, ScStep, ScL, ScR);
             if (bPlaySqueal)
-                SampleLoopCubic(Bank->TrackTireSqueal, TireSquealPos, SqStep, SqL, SqR);
+                SampleLoopLinearStereo(Bank->TrackTireSqueal, TireSquealPos, SqStep, SqL, SqR);
             TireBus.BufL[I] += ScL * ScGain + SqL * SqGain;
             TireBus.BufR[I] += ScR * ScGain + SqR * SqGain;
         }
@@ -84,7 +84,7 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
         for (int32 I = 0; I < Count; ++I)
         {
             float L = 0.f, R = 0.f;
-            SampleLoopCubic(Bank->TrackKerbRumble, KerbPos, KerbStep, L, R);
+            SampleLoopLinearStereo(Bank->TrackKerbRumble, KerbPos, KerbStep, L, R);
             TireBus.BufL[I] += L * G;
             TireBus.BufR[I] += R * G;
         }
@@ -99,7 +99,7 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
         for (int32 I = 0; I < Count; ++I)
         {
             float L = 0.f, R = 0.f;
-            SampleLoopCubic(Bank->TrackGrassTurf, GrassPos, TurfStep, L, R);
+            SampleLoopLinearStereo(Bank->TrackGrassTurf, GrassPos, TurfStep, L, R);
             TireBus.BufL[I] += L * G;
             TireBus.BufR[I] += R * G;
         }
@@ -113,7 +113,7 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
         for (int32 I = 0; I < Count; ++I)
         {
             float L = 0.f, R = 0.f;
-            SampleLoopCubic(Bank->TrackGravelLoose, GravelPos, GrStep, L, R);
+            SampleLoopLinearStereo(Bank->TrackGravelLoose, GravelPos, GrStep, L, R);
             TireBus.BufL[I] += L * G;
             TireBus.BufR[I] += R * G;
         }
@@ -126,7 +126,7 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
         for (int32 I = 0; I < Count; ++I)
         {
             float L = 0.f, R = 0.f;
-            SampleLoopCubic(Bank->TrackBrakeBite, BrakePos, BrkStep, L, R);
+            SampleLoopLinearStereo(Bank->TrackBrakeBite, BrakePos, BrkStep, L, R);
             BrakeBus.BufL[I] += L * G;
             BrakeBus.BufR[I] += R * G;
         }
@@ -146,6 +146,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     namespace BA = TourAudio::BrakeAcoustics;
     namespace SA = TourAudio::SuspensionAcoustics;
     namespace DAA = TourAudio::DamageAeroAcoustics;
+    namespace MA = TourAudio::MonocoqueRoadAcoustics;
 
     const FWheelTelemetry& W = State.Wheel;
     FTiresBrakesDsp& D = TiresBrakes;
@@ -174,21 +175,27 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         for (int32 S = 0; S < 2; ++S)
         {
             const float SideDetune = (S == 0) ? 1.0f : TS::SideDetuneKerb;
-            D.AxleKerbChassisBp[0][S].Tune(Rate, TA::KerbFrontChassisHz * SideDetune, TA::KerbChassisQ);
-            D.AxleKerbChassisBp[1][S].Tune(Rate, TA::KerbRearChassisHz * SideDetune, TA::KerbChassisQ);
-            D.KerbSidewallBp[0][S].Tune(Rate, 220.f * SideDetune, 2.2f);
-            D.KerbSidewallBp[1][S].Tune(Rate, 195.f * SideDetune, 2.1f);
+            D.AxleKerbChassisBp4.TuneLane(0 * 2 + S, Rate, TA::KerbFrontChassisHz * SideDetune, TA::KerbChassisQ);
+            D.AxleKerbChassisBp4.TuneLane(1 * 2 + S, Rate, TA::KerbRearChassisHz * SideDetune, TA::KerbChassisQ);
+            D.KerbSidewallBp4.TuneLane(0 * 2 + S, Rate, 220.f * SideDetune, 2.2f);
+            D.KerbSidewallBp4.TuneLane(1 * 2 + S, Rate, 195.f * SideDetune, 2.1f);
             D.FlatSpotBp[S].Tune(Rate, (S == 0 ? 80.f : 86.f), 2.4f);
             D.RearPuddleFloorBp[S].Tune(Rate, (S == 0 ? 255.f : 272.f), 1.45f);
-            D.AxleCarcassBp[0][S].Tune(Rate, TS::CarcassFrontInitHz * SideDetune, TA::CarcassFrontQ);
-            D.AxleCarcassBp[1][S].Tune(Rate, TS::CarcassRearInitHz * SideDetune, TA::CarcassRearQ);
-            D.AxleChatterBp0[0][S].Tune(Rate, TS::ChatterFrontInitHz0 * SideDetune, TA::ChatterFrontQ0);
-            D.AxleChatterBp1[0][S].Tune(Rate, TS::ChatterFrontInitHz1 * SideDetune, TA::ChatterFrontQ1);
-            D.AxleChatterBp0[1][S].Tune(Rate, TS::ChatterRearInitHz0 * SideDetune, TA::ChatterRearQ0);
-            D.AxleChatterBp1[1][S].Tune(Rate, TS::ChatterRearInitHz1 * SideDetune, TA::ChatterRearQ1);
+            D.AxleCarcassBp4.TuneLane(0 * 2 + S, Rate, TS::CarcassFrontInitHz * SideDetune, TA::CarcassFrontQ);
+            D.AxleCarcassBp4.TuneLane(1 * 2 + S, Rate, TS::CarcassRearInitHz * SideDetune, TA::CarcassRearQ);
+            D.AxleChatterBp0_4.TuneLane(0 * 2 + S, Rate, TS::ChatterFrontInitHz0 * SideDetune, TA::ChatterFrontQ0);
+            D.AxleChatterBp1_4.TuneLane(0 * 2 + S, Rate, TS::ChatterFrontInitHz1 * SideDetune, TA::ChatterFrontQ1);
+            D.AxleChatterBp0_4.TuneLane(1 * 2 + S, Rate, TS::ChatterRearInitHz0 * SideDetune, TA::ChatterRearQ0);
+            D.AxleChatterBp1_4.TuneLane(1 * 2 + S, Rate, TS::ChatterRearInitHz1 * SideDetune, TA::ChatterRearQ1);
             D.SuspDmgHumBp[S].Tune(Rate, DAA::SuspHumHzBase * SideDetune, DAA::SuspHumQ);
             D.SuspRattleLowBp[S].Tune(Rate, DAA::SuspRattleLowHz * SideDetune, DAA::SuspRattleQ);
             D.SuspRattleHighBp[S].Tune(Rate, DAA::SuspRattleHighHz * SideDetune, DAA::SuspRattleQ);
+        }
+        for (int32 C = 0; C < NumWheels; ++C)
+        {
+            D.MonocoqueRoadBp0_4.TuneLane(C, Rate, MA::LowModeHz[C], MA::LowModeQ);
+            D.MonocoqueRoadBp1_4.TuneLane(C, Rate, MA::MidModeHz[C], MA::MidModeQ);
+            D.PaintedLineBp4.TuneLane(C, Rate, MA::PaintedLineHz[C], MA::PaintedLineQ);
         }
 
         D.PackerBodyBp[0].Tune(Rate, SA::FrontPackerBodyHz, SA::FrontPackerBodyQ);
@@ -270,9 +277,12 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     float TargetBrakeSqueal[2] = {0.f, 0.f};
     float TargetBrakeWhir[2] = {0.f, 0.f};
 
-    // Physics 1.6 single-corner suspension damage accumulators (0-cost bypass when undamaged).
+    // Physics 1.6 single-corner suspension damage & Audio 3.0 Pillar 3 monocoque road tactility accumulators.
     float TargetSuspDmgHum[2] = {0.f, 0.f};
     float SuspDmgOmegaNum[2] = {0.f, 0.f}, SuspDmgOmegaDen[2] = {0.f, 0.f};
+    float TargetMonocoqueRoad[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float TargetPaintedLine[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    const float MonocoqueSpeedGate = FMath::SmoothStep(MA::MinSpeedKph, MA::FullSpeedKph, SpeedKph);
 
     FBrakeSubBlockTargets BrakeTargets;
     BrakeTargets.SpeedKph = SpeedKph;
@@ -364,7 +374,40 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         D.PrevValveState[I] = ValveNow;
 
         const float BumpN = FMath::Max(SafeFiniteTire(W.BumpStopForceN[I], 0.f), 0.f);
-        const float AbsVcomp = FMath::Abs(SafeFiniteTire(W.SuspVelMps[I], 0.f));
+        const float SignedVcomp = SafeFiniteTire(W.SuspVelMps[I], 0.f);
+        const float AbsVcomp = FMath::Abs(SignedVcomp);
+
+        // Audio 3.0 Wave 3.0A Pillar 3: Continuous road micro-roughness (SuspVelMps onset 0.06 m/s + HeightRangeM),
+        // painted white-line strip buzz (SurfaceKind == 6) & crest unload suspension rebound thump.
+        {
+            const float LoadDrop = D.PrevWheelLoadRatio[I] - LoadRatio;
+            D.PrevWheelLoadRatio[I] = LoadRatio;
+            if (MonocoqueSpeedGate > TA::ActiveGainEpsilon && LoadW > 0.f)
+            {
+                const float HeightRoughM = FMath::Clamp(SafeFiniteTire(W.HeightRangeM[I], 0.f), 0.f, 0.08f);
+                const float SuspDrive = (AbsVcomp > MA::SuspVelOnsetMps)
+                    ? FMath::SmoothStep(MA::SuspVelOnsetMps, MA::SuspVelFullMps, AbsVcomp) : 0.f;
+                const float RoughDrive = (HeightRoughM > MA::MicroRoughnessOnsetM)
+                    ? FMath::SmoothStep(MA::MicroRoughnessOnsetM, MA::MicroRoughnessFullM, HeightRoughM) : 0.f;
+                const float CombinedRoad = FMath::Clamp(0.68f * SuspDrive + 0.62f * RoughDrive, 0.f, 1.25f);
+                if (CombinedRoad > 1e-4f)
+                {
+                    TargetMonocoqueRoad[I] = CombinedRoad * MonocoqueSpeedGate * FMath::Clamp(LoadW * 1.45f, 0.25f, 1.25f);
+                }
+                if (W.SurfaceKind[I] == 6)
+                {
+                    TargetPaintedLine[I] = MonocoqueSpeedGate * FMath::Clamp(LoadW * 1.50f, 0.25f, 1.20f) * (0.45f + 0.55f * SpeedNorm);
+                }
+                if (SignedVcomp < MA::CrestReboundVelThreshMps && LoadDrop > MA::CrestLoadDropThresh)
+                {
+                    const float ReboundMag = FMath::Clamp(
+                        FMath::SmoothStep(-MA::CrestReboundVelThreshMps, 0.85f, -SignedVcomp)
+                        * FMath::SmoothStep(MA::CrestLoadDropThresh, 0.65f, LoadDrop),
+                        0.15f, 1.15f);
+                    D.CrestReboundEnv[I] = FMath::Max(D.CrestReboundEnv[I], ReboundMag * MonocoqueSpeedGate);
+                }
+            }
+        }
 
         // Audio 2.0 Wave 2.0-A: Physics 1.6 single-corner suspension damage (directional bearing rub hum + loose kerb/packer rattle).
         // Zero-cost bypass when DamageCornerSusp[I] <= 0.10!
@@ -512,7 +555,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             const float WheelPitch = Prof.PitchMul * TempPitchMul * LoadPitchMul * AxlePitchMul * WetPitchMul;
 
             float Layer1Drive = FMath::SmoothStep(TA::Layer1OnsetRho, TA::Layer1FullRho, RhoEff);
-            float Layer2Drive = FMath::SmoothStep(TA::Layer2OnsetRho, TA::Layer2FullRho, RhoEff + 0.16f * TrailCollapse);
+            float Layer2Drive = FMath::SmoothStep(TA::Layer2OnsetRho, TA::Layer2FullRho, RhoEff + 0.24f * TrailCollapse);
             float Layer3Drive = FMath::SmoothStep(TA::Layer3OnsetRho, TA::Layer3FullRho, RhoEff);
             if (DriftIn > TA::ActiveGainEpsilon)
             {
@@ -542,7 +585,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
             const float RawCarcass = (TS::CarcassL1Weight * Layer1Drive + TS::CarcassL2Weight * Layer2Drive + TS::CarcassBrakeBiteWeight * BrakeSlipBite
                 + SpinWeight * SpinAmt + TS::CarcassLockWeight * LockupAmt) * Prof.ScrubMul * CarcassAxleScale;
-            const float RawChatter = (TS::ChatterL2Weight * Layer2Drive + TS::ChatterTrailWeight * TrailCollapse + TS::ChatterL3Weight * Layer3Drive
+            const float RawChatter = (TS::ChatterL2Weight * Layer2Drive + (TS::ChatterTrailWeight + 0.14f) * TrailCollapse + TS::ChatterL3Weight * Layer3Drive
                 + TS::ChatterGrainWeight * GrainFactor * Layer1Drive + TS::ChatterL3Weight * SpinWeight * SpinAmt) * (1.f + Prof.GrainChatterBoost * GrainFactor)
                 * ChatterAxleScale * ContactGround;
             const float RawShear   = (TS::ShearL3Weight * Layer3Drive + TS::ShearL2SqWeight * Layer2Drive * Layer2Drive
@@ -794,6 +837,21 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     if (D.SuspDmgHumGain[0] < 1e-4f && TargetSuspDmgHum[0] <= 0.f) D.SuspDmgHumGain[0] = 0.f;
     if (D.SuspDmgHumGain[1] < 1e-4f && TargetSuspDmgHum[1] <= 0.f) D.SuspDmgHumGain[1] = 0.f;
 
+    {
+        const float MonoAtk = ComputeRateEnvCoef(SubDt, MA::SmoothAtkRateHz);
+        const float MonoRel = ComputeRateEnvCoef(SubDt, MA::SmoothRelRateHz);
+        float MonoMaxEnv = 0.f;
+        for (int32 C = 0; C < NumWheels; ++C)
+        {
+            SmoothAsymmetric(D.MonocoqueRoadEnv[C], TargetMonocoqueRoad[C], MonoAtk, MonoRel);
+            if (D.MonocoqueRoadEnv[C] < 1e-4f && TargetMonocoqueRoad[C] <= 0.f) D.MonocoqueRoadEnv[C] = 0.f;
+            SmoothAsymmetric(D.PaintedLineEnv[C], TargetPaintedLine[C], MonoAtk, MonoRel);
+            if (D.PaintedLineEnv[C] < 1e-4f && TargetPaintedLine[C] <= 0.f) D.PaintedLineEnv[C] = 0.f;
+            MonoMaxEnv = FMath::Max(MonoMaxEnv, FMath::Max3(D.MonocoqueRoadEnv[C], D.PaintedLineEnv[C], D.CrestReboundEnv[C]));
+        }
+        D.LastMonocoqueRoadEnv = MonoMaxEnv;
+    }
+
     const bool bAnyPuddleState = (SideMaxPuddleDepthMm[0] > 0.f || SideMaxPuddleDepthMm[1] > 0.f
         || D.PuddleSplashEnvL > 0.f || D.PuddleSplashEnvR > 0.f
         || D.AxlePuddleSplashEnv[0][0] > 0.f || D.AxlePuddleSplashEnv[0][1] > 0.f
@@ -897,7 +955,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
     FAudioBusStrip& TireBus = Mixer.Bus(EAudioBus::TiresAndSurface);
 
-    // 1) Asphalt tire-tread rolling bed
+    // 1) Asphalt tire-tread rolling bed (Audio 3.0 Pillar 1: fast branchless linear lookup on broadband loop)
     if (D.RollGainL > TA::ActiveGainEpsilon || D.RollGainR > TA::ActiveGainEpsilon)
     {
         const double StepL = double(FMath::Clamp(TA::RollStepBase + TA::RollStepSpeedSlope * SpeedNorm, TA::RollStepMin, TA::RollStepMax)) * double(RateScale);
@@ -906,9 +964,8 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         const float GR = D.RollGainR * TA::RollBedGain;
         for (int32 I = 0; I < Count; ++I)
         {
-            float SL = 0.f, Tmp = 0.f, SR = 0.f;
-            if (GL > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackTireRoll, D.TireRollPosL, StepL, SL, Tmp);
-            if (GR > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackTireRoll, D.TireRollPosR, StepR, Tmp, SR);
+            const float SL = (GL > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackTireRoll, 0, D.TireRollPosL, StepL) : 0.f;
+            const float SR = (GR > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackTireRoll, 1, D.TireRollPosR, StepR) : 0.f;
             const float OutL = SL * GL;
             const float OutR = SR * GR;
             TireBus.BufL[I] += OutL * TA::SidePanMain + OutR * TA::SidePanCross;
@@ -916,151 +973,210 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         }
     }
 
-    // 2) Dual-Axle Stereo Physical Tire-at-the-Limit Synthesizer
-    const float MicroChirpDecay = FMath::Exp(-Dt / TA::MicroChirpDecaySec);
-    const float FrontShearHpCoef = ComputeOnePoleLpCoef(Rate, TA::FrontAxleShearHpHz);
-
-    for (int32 A = 0; A < 2; ++A)
+    // 2) Dual-Axle 4-Wide SIMD Physical Tire-at-the-Limit Synthesizer (FL/FR/RL/RR processed in parallel!)
     {
-        const bool bFront = (A == 0);
-        const bool bAxleActive =
-            (D.AxleCarcassGain[A][0] > TA::ActiveGainEpsilon || D.AxleCarcassGain[A][1] > TA::ActiveGainEpsilon ||
-             D.AxleChatterGain[A][0] > TA::ActiveGainEpsilon || D.AxleChatterGain[A][1] > TA::ActiveGainEpsilon ||
-             D.AxleShearGain[A][0]   > TA::ActiveGainEpsilon || D.AxleShearGain[A][1]   > TA::ActiveGainEpsilon ||
-             D.AxleMicroChirpEnv[A][0] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][1] > TA::ActiveSampleEpsilon);
-        if (!bAxleActive) continue;
-
-        const float PanMain  = bFront ? TA::FrontPanMain  : TA::RearPanMain;
-        const float PanCross = bFront ? TA::FrontPanCross : TA::RearPanCross;
-        const float CarcHzLo = bFront ? Prof.CarcassFrontHzLo : Prof.CarcassRearHzLo;
-        const float CarcHzHi = bFront ? Prof.CarcassFrontHzHi : Prof.CarcassRearHzHi;
-        const float CarcQ    = bFront ? TA::CarcassFrontQ : TA::CarcassRearQ;
-        const float ChatBase0 = bFront ? Prof.ChatterFrontHz0 : Prof.ChatterRearHz0;
-        const float ChatBase1 = bFront ? Prof.ChatterFrontHz1 : Prof.ChatterRearHz1;
-        const float ChatBaseQ0 = bFront ? TA::ChatterFrontQ0 : TA::ChatterRearQ0;
-        const float ChatBaseQ1 = bFront ? TA::ChatterFrontQ1 : TA::ChatterRearQ1;
-
-        double ScStep[2], SqStep[2];
-        float ScLpCoef[2], GrainLpCoef[2], ShearLpCoef[2], ShearLpMix[2], ChatQNorm[2];
-        float CarcG[2], ChatG[2], ShearG[2], ChirpBoost[2];
-
-        for (int32 S = 0; S < 2; ++S)
+        bool bAnyTireLimit = false;
+        for (int32 A = 0; A < 2 && !bAnyTireLimit; ++A)
         {
-            const float SideDetune = (S == 0) ? 1.0f : TS::SideDetuneRight;
-            const float VNorm = AxleVSlipNorm[A][S];
-            const float Pitch = AxlePitch[A][S];
-            const float Cold = AxleCold[A][S];
-            const float Cooked = AxleCooked[A][S];
-            const float Grain = AxleGrain[A][S];
-
-            ScStep[S] = double(FMath::Clamp((TS::ScrubStepBase + TS::ScrubStepVelSlope * VNorm) * Pitch * SideDetune, TS::ScrubStepMin, TS::ScrubStepMax)) * double(RateScale);
-            SqStep[S] = double(FMath::Clamp((TS::SquealStepBase + TS::SquealStepVelSlope * VNorm + TS::SquealStepShearSlope * D.AxleShearGain[A][S]) * Pitch * SideDetune, TS::SquealStepMin, TS::SquealStepMax)) * double(RateScale);
-            ScLpCoef[S] = ComputeScrubLpCoef(Rate, AxleBright[A][S]);
-            const float ShearCutoffHz = FMath::Lerp(bFront ? TS::FrontShearWarmCutoffHz : TA::RearAxleShearLpHz,
-                bFront ? TS::FrontShearCookedCutoffHz : TS::RearShearCookedCutoffHz, Cooked);
-            ShearLpCoef[S] = ComputeOnePoleLpCoef(Rate, ShearCutoffHz);
-            ShearLpMix[S] = bFront ? (TS::SurfKerbMinWeight * Cooked) : FMath::Clamp(TS::ScrubStepMin + TS::ChatterGrainWeight * Cooked, 0.f, TA::RearPanMain);
-
-            const float GrainHz = FMath::Lerp(TA::ChatterGrainHzMin, TA::ChatterGrainHzMax,
-                FMath::Clamp(TS::LegacyScrubGain * VNorm + TS::PackerPanSpread * Grain + 0.20f * D.AxleChatterGain[A][S], 0.f, 1.f));
-            GrainLpCoef[S] = ComputeOnePoleLpCoef(Rate, GrainHz);
-
-            const float TargetCarcHz = FMath::Clamp(FMath::Lerp(CarcHzLo, CarcHzHi, FMath::Clamp(VNorm, 0.f, 1.f)) * SideDetune * (1.f + TS::SpinPosSlipLo * Cold - 0.14f * Cooked), TS::CarcassMinHz, TS::CarcassMaxHz);
-            if (D.AxleCarcassGain[A][S] > TA::ActiveSampleEpsilon && FMath::Abs(TargetCarcHz - D.LastCarcassHz[A][S]) > TS::RetuneCarcassDeltaHz)
-            {
-                D.AxleCarcassBp[A][S].Tune(Rate, TargetCarcHz, CarcQ);
-                D.LastCarcassHz[A][S] = TargetCarcHz;
-            }
-
-            const float ThermalChatMul = 1.f + 0.14f * Cold - 0.18f * Cooked;
-            const float TargetChatHz0 = FMath::Clamp(ChatBase0 * (TS::ShearL3Weight + TS::CarcassL2Weight * VNorm) * ThermalChatMul * SideDetune, TS::ChatterMinHz0, TS::ChatterMaxHz0);
-            const float TargetChatHz1 = FMath::Clamp(ChatBase1 * (TS::ShearL3Weight + TS::CarcassL2Weight * VNorm) * ThermalChatMul * SideDetune, TS::ChatterMinHz1, TS::ChatterMaxHz1);
-            const float QScale = FMath::Clamp(1.f - Prof.WearDullFactor * Cooked + 0.16f * Grain, TS::ChatterQScaleMin, TS::ChatterQScaleMax);
-            ChatQNorm[S] = FMath::Sqrt(QScale);
-            if ((D.AxleChatterGain[A][S] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][S] > TA::ActiveSampleEpsilon)
-                && (FMath::Abs(TargetChatHz0 - D.LastChatterHz[A][S]) > TS::RetuneChatterDeltaHz || FMath::Abs(QScale - D.LastChatterQ[A][S]) > TS::RetuneChatterDeltaQ))
-            {
-                D.AxleChatterBp0[A][S].Tune(Rate, TargetChatHz0, ChatBaseQ0 * QScale);
-                D.AxleChatterBp1[A][S].Tune(Rate, TargetChatHz1, ChatBaseQ1 * QScale);
-                D.LastChatterHz[A][S] = TargetChatHz0;
-                D.LastChatterQ[A][S] = QScale;
-            }
-
-            CarcG[S]  = D.AxleCarcassGain[A][S] * Prof.CarcassGain;
-            ChatG[S]  = D.AxleChatterGain[A][S] * Prof.ChatterGain * ChatQNorm[S];
-            ShearG[S] = D.AxleShearGain[A][S]   * Prof.ShearGain;
-            ChirpBoost[S] = bFront ? TS::FrontChirpBoost : TS::RearChirpBoost;
-        }
-
-        const bool bRunCarcL = (CarcG[0] > TA::ActiveSampleEpsilon);
-        const bool bRunCarcR = (CarcG[1] > TA::ActiveSampleEpsilon);
-        const bool bRunChatL = (ChatG[0] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][0] > TA::ActiveSampleEpsilon);
-        const bool bRunChatR = (ChatG[1] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][1] > TA::ActiveSampleEpsilon);
-        const bool bRunShrL  = (ShearG[0] > TA::ActiveSampleEpsilon);
-        const bool bRunShrR  = (ShearG[1] > TA::ActiveSampleEpsilon);
-
-        for (int32 I = 0; I < Count; ++I)
-        {
-            float SideOut[2] = {0.f, 0.f};
             for (int32 S = 0; S < 2; ++S)
             {
-                const bool bCarc = (S == 0) ? bRunCarcL : bRunCarcR;
-                const bool bChat = (S == 0) ? bRunChatL : bRunChatR;
-                const bool bShr  = (S == 0) ? bRunShrL  : bRunShrR;
-                if (!bCarc && !bChat && !bShr) continue;
-
-                float RawSc = 0.f, Tmp = 0.f;
-                if (bCarc || bChat)
+                if (D.AxleCarcassGain[A][S] > TA::ActiveGainEpsilon ||
+                    D.AxleChatterGain[A][S] > TA::ActiveGainEpsilon ||
+                    D.AxleShearGain[A][S]   > TA::ActiveGainEpsilon ||
+                    D.AxleMicroChirpEnv[A][S] > TA::ActiveSampleEpsilon)
                 {
-                    if (S == 0) SampleLoopCubic(Bank->TrackTireScrub, D.AxleScrubPos[A][0], ScStep[0], RawSc, Tmp);
-                    else        SampleLoopCubic(Bank->TrackTireScrub, D.AxleScrubPos[A][1], ScStep[1], Tmp, RawSc);
-                    D.AxleScrubLp[A][S] += ScLpCoef[S] * (RawSc - D.AxleScrubLp[A][S]);
+                    bAnyTireLimit = true;
+                    break;
                 }
-
-                float Out = 0.f;
-                if (bCarc)
-                {
-                    const float CarcRes = D.AxleCarcassBp[A][S].Tick(RawSc * 1.15f + Rng.NextSigned() * 0.25f);
-                    Out += (D.AxleScrubLp[A][S] * (bFront ? 0.52f : 0.42f) + CarcRes * (bFront ? 0.72f : 1.18f)) * CarcG[S];
-                }
-                if (bChat)
-                {
-                    const float Nz = Rng.NextSigned();
-                    D.AxleGrainLp[A][S] += GrainLpCoef[S] * (Nz - D.AxleGrainLp[A][S]);
-                    const float GrainEnv = 0.72f + 0.42f * FMath::Clamp(D.AxleGrainLp[A][S] * 4.2f, -0.75f, 1.0f);
-                    const float Exc = Nz * 0.62f + RawSc * 0.58f;
-                    const float M0 = D.AxleChatterBp0[A][S].Tick(Exc);
-                    const float M1 = D.AxleChatterBp1[A][S].Tick(Exc);
-                    const float ModalSig = FastTanh((0.72f * M0 + 0.52f * M1) * TS::ModalDriveScale);
-                    const float ChirpEnv = D.AxleMicroChirpEnv[A][S];
-                    Out += ModalSig * (ChatG[S] * GrainEnv + ChirpEnv * ChirpBoost[S]);
-                    if (ChirpEnv > 0.f)
-                    {
-                        D.AxleMicroChirpEnv[A][S] = ChirpEnv * MicroChirpDecay;
-                        if (D.AxleMicroChirpEnv[A][S] < TA::ActiveSampleEpsilon) D.AxleMicroChirpEnv[A][S] = 0.f;
-                    }
-                }
-                if (bShr)
-                {
-                    float SqS = 0.f;
-                    if (S == 0) SampleLoopCubic(Bank->TrackTireSqueal, D.AxleSquealPos[A][0], SqStep[0], SqS, Tmp);
-                    else        SampleLoopCubic(Bank->TrackTireSqueal, D.AxleSquealPos[A][1], SqStep[1], Tmp, SqS);
-                    if (bFront)
-                    {
-                        D.AxleShearHpLp[A][S] += FrontShearHpCoef * (SqS - D.AxleShearHpLp[A][S]);
-                        SqS -= D.AxleShearHpLp[A][S] * 0.55f;
-                    }
-                    if (ShearLpMix[S] > 0.01f)
-                    {
-                        D.AxleShearLp[A][S] += ShearLpCoef[S] * (SqS - D.AxleShearLp[A][S]);
-                        SqS = FMath::Lerp(SqS, D.AxleShearLp[A][S], ShearLpMix[S]);
-                    }
-                    Out += SqS * ShearG[S];
-                }
-                SideOut[S] = Out;
             }
-            TireBus.BufL[I] += SideOut[0] * PanMain + SideOut[1] * PanCross;
-            TireBus.BufR[I] += SideOut[1] * PanMain + SideOut[0] * PanCross;
+        }
+        if (bAnyTireLimit)
+        {
+            const float MicroChirpDecay = FMath::Exp(-Dt / TA::MicroChirpDecaySec);
+            const float FrontShearHpCoef = ComputeOnePoleLpCoef(Rate, TA::FrontAxleShearHpHz);
+
+            double ScStep4[4], SqStep4[4];
+            float ScLpCoef4[4], GrainLpCoef4[4], ShearLpCoef4[4], ShearLpMix4[4];
+            alignas(16) float CarcG4[4] = {};
+            alignas(16) float ChatG4[4] = {};
+            alignas(16) float ShearG4[4] = {};
+            alignas(16) float ChirpBoost4[4] = {};
+            alignas(16) float CarcScrubW4[4] = {0.52f, 0.52f, 0.42f, 0.42f};
+            alignas(16) float CarcResW4[4]   = {0.72f, 0.72f, 1.18f, 1.18f};
+            bool bAnyCarc = false, bAnyChat = false, bAnyShr = false;
+
+            for (int32 Lane = 0; Lane < 4; ++Lane)
+            {
+                const int32 A = (Lane >> 1);
+                const int32 S = (Lane & 1);
+                const bool bFront = (A == 0);
+                const float SideDetune = (S == 0) ? 1.0f : TS::SideDetuneRight;
+                const float VNorm = AxleVSlipNorm[A][S];
+                const float Pitch = AxlePitch[A][S];
+                const float Cold = AxleCold[A][S];
+                const float Cooked = AxleCooked[A][S];
+                const float Grain = AxleGrain[A][S];
+
+                const float CarcHzLo = bFront ? Prof.CarcassFrontHzLo : Prof.CarcassRearHzLo;
+                const float CarcHzHi = bFront ? Prof.CarcassFrontHzHi : Prof.CarcassRearHzHi;
+                const float CarcQ    = bFront ? TA::CarcassFrontQ : TA::CarcassRearQ;
+                const float ChatBase0 = bFront ? Prof.ChatterFrontHz0 : Prof.ChatterRearHz0;
+                const float ChatBase1 = bFront ? Prof.ChatterFrontHz1 : Prof.ChatterRearHz1;
+                const float ChatBaseQ0 = bFront ? TA::ChatterFrontQ0 : TA::ChatterRearQ0;
+                const float ChatBaseQ1 = bFront ? TA::ChatterFrontQ1 : TA::ChatterRearQ1;
+
+                ScStep4[Lane] = double(FMath::Clamp((TS::ScrubStepBase + TS::ScrubStepVelSlope * VNorm) * Pitch * SideDetune, TS::ScrubStepMin, TS::ScrubStepMax)) * double(RateScale);
+                SqStep4[Lane] = double(FMath::Clamp((TS::SquealStepBase + TS::SquealStepVelSlope * VNorm + TS::SquealStepShearSlope * D.AxleShearGain[A][S]) * Pitch * SideDetune, TS::SquealStepMin, TS::SquealStepMax)) * double(RateScale);
+                ScLpCoef4[Lane] = ComputeScrubLpCoef(Rate, AxleBright[A][S]);
+                const float ShearCutoffHz = FMath::Lerp(bFront ? TS::FrontShearWarmCutoffHz : TA::RearAxleShearLpHz,
+                    bFront ? TS::FrontShearCookedCutoffHz : TS::RearShearCookedCutoffHz, Cooked);
+                ShearLpCoef4[Lane] = ComputeOnePoleLpCoef(Rate, ShearCutoffHz);
+                ShearLpMix4[Lane] = bFront ? (TS::SurfKerbMinWeight * Cooked) : FMath::Clamp(TS::ScrubStepMin + TS::ChatterGrainWeight * Cooked, 0.f, TA::RearPanMain);
+
+                const float GrainHz = FMath::Lerp(TA::ChatterGrainHzMin, TA::ChatterGrainHzMax,
+                    FMath::Clamp(TS::LegacyScrubGain * VNorm + TS::PackerPanSpread * Grain + 0.20f * D.AxleChatterGain[A][S], 0.f, 1.f));
+                GrainLpCoef4[Lane] = ComputeOnePoleLpCoef(Rate, GrainHz);
+
+                const float TargetCarcHz = FMath::Clamp(FMath::Lerp(CarcHzLo, CarcHzHi, FMath::Clamp(VNorm, 0.f, 1.f)) * SideDetune * (1.f + TS::SpinPosSlipLo * Cold - 0.14f * Cooked), TS::CarcassMinHz, TS::CarcassMaxHz);
+                if (D.AxleCarcassGain[A][S] > TA::ActiveSampleEpsilon && FMath::Abs(TargetCarcHz - D.LastCarcassHz[A][S]) > TS::RetuneCarcassDeltaHz)
+                {
+                    D.AxleCarcassBp4.TuneLane(Lane, Rate, TargetCarcHz, CarcQ);
+                    D.LastCarcassHz[A][S] = TargetCarcHz;
+                }
+
+                const float ThermalChatMul = 1.f + 0.14f * Cold - 0.18f * Cooked;
+                const float TargetChatHz0 = FMath::Clamp(ChatBase0 * (TS::ShearL3Weight + TS::CarcassL2Weight * VNorm) * ThermalChatMul * SideDetune, TS::ChatterMinHz0, TS::ChatterMaxHz0);
+                const float TargetChatHz1 = FMath::Clamp(ChatBase1 * (TS::ShearL3Weight + TS::CarcassL2Weight * VNorm) * ThermalChatMul * SideDetune, TS::ChatterMinHz1, TS::ChatterMaxHz1);
+                const float QScale = FMath::Clamp(1.f - Prof.WearDullFactor * Cooked + 0.16f * Grain, TS::ChatterQScaleMin, TS::ChatterQScaleMax);
+                const float ChatQNorm = FMath::Sqrt(QScale);
+                if ((D.AxleChatterGain[A][S] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][S] > TA::ActiveSampleEpsilon)
+                    && (FMath::Abs(TargetChatHz0 - D.LastChatterHz[A][S]) > TS::RetuneChatterDeltaHz || FMath::Abs(QScale - D.LastChatterQ[A][S]) > TS::RetuneChatterDeltaQ))
+                {
+                    D.AxleChatterBp0_4.TuneLane(Lane, Rate, TargetChatHz0, ChatBaseQ0 * QScale);
+                    D.AxleChatterBp1_4.TuneLane(Lane, Rate, TargetChatHz1, ChatBaseQ1 * QScale);
+                    D.LastChatterHz[A][S] = TargetChatHz0;
+                    D.LastChatterQ[A][S] = QScale;
+                }
+
+                CarcG4[Lane]  = D.AxleCarcassGain[A][S] * Prof.CarcassGain;
+                ChatG4[Lane]  = D.AxleChatterGain[A][S] * Prof.ChatterGain * ChatQNorm;
+                ShearG4[Lane] = D.AxleShearGain[A][S]   * Prof.ShearGain;
+                ChirpBoost4[Lane] = bFront ? TS::FrontChirpBoost : TS::RearChirpBoost;
+                if (CarcG4[Lane] > TA::ActiveSampleEpsilon) bAnyCarc = true;
+                if (ChatG4[Lane] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][S] > TA::ActiveSampleEpsilon) bAnyChat = true;
+                if (ShearG4[Lane] > TA::ActiveSampleEpsilon) bAnyShr = true;
+            }
+
+            const VectorRegister4Float VCarcG = VectorLoadAligned(CarcG4);
+            const VectorRegister4Float VChatG = VectorLoadAligned(ChatG4);
+            const VectorRegister4Float VCarcScrubW = VectorLoadAligned(CarcScrubW4);
+            const VectorRegister4Float VCarcResW = VectorLoadAligned(CarcResW4);
+            const VectorRegister4Float VChirpBoost = VectorLoadAligned(ChirpBoost4);
+            const VectorRegister4Float VModalDrive = VectorLoadFloat1(&TS::ModalDriveScale);
+            const VectorRegister4Float VM0W = MakeVectorRegisterFloatConstant(0.72f, 0.72f, 0.72f, 0.72f);
+            const VectorRegister4Float VM1W = MakeVectorRegisterFloatConstant(0.52f, 0.52f, 0.52f, 0.52f);
+            const VectorRegister4Float VScExc = MakeVectorRegisterFloatConstant(1.15f, 1.15f, 1.15f, 1.15f);
+            const VectorRegister4Float VNzCarc = MakeVectorRegisterFloatConstant(0.25f, 0.25f, 0.25f, 0.25f);
+            const VectorRegister4Float VNzChat = MakeVectorRegisterFloatConstant(0.62f, 0.62f, 0.62f, 0.62f);
+            const VectorRegister4Float VScChat = MakeVectorRegisterFloatConstant(0.58f, 0.58f, 0.58f, 0.58f);
+            FBand4Simd::FRegState CarcReg  = D.AxleCarcassBp4.BeginBlock();
+            FBand4Simd::FRegState Chat0Reg = D.AxleChatterBp0_4.BeginBlock();
+            FBand4Simd::FRegState Chat1Reg = D.AxleChatterBp1_4.BeginBlock();
+
+            for (int32 I = 0; I < Count; ++I)
+            {
+                alignas(16) float RawSc4[4] = {};
+                alignas(16) float ScrubLp4[4] = {};
+                alignas(16) float Nz4[4] = {};
+                alignas(16) float GrainEnv4[4] = {};
+                alignas(16) float ChirpEnv4[4] = {};
+                alignas(16) float Out4[4] = {};
+
+                if (bAnyCarc || bAnyChat)
+                {
+                    for (int32 Lane = 0; Lane < 4; ++Lane)
+                    {
+                        const int32 A = (Lane >> 1);
+                        const int32 S = (Lane & 1);
+                        if (CarcG4[Lane] > TA::ActiveSampleEpsilon || ChatG4[Lane] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][S] > TA::ActiveSampleEpsilon)
+                        {
+                            const float RawSc = SampleLoopLinearChannel(Bank->TrackTireScrub, S, D.AxleScrubPos[A][S], ScStep4[Lane]);
+                            RawSc4[Lane] = RawSc;
+                            D.AxleScrubLp[A][S] += ScLpCoef4[Lane] * (RawSc - D.AxleScrubLp[A][S]);
+                            ScrubLp4[Lane] = D.AxleScrubLp[A][S];
+                            const float Nz = Rng.NextSigned();
+                            Nz4[Lane] = Nz;
+                            if (bAnyChat)
+                            {
+                                D.AxleGrainLp[A][S] += GrainLpCoef4[Lane] * (Nz - D.AxleGrainLp[A][S]);
+                                GrainEnv4[Lane] = 0.72f + 0.42f * FMath::Clamp(D.AxleGrainLp[A][S] * 4.2f, -0.75f, 1.0f);
+                                const float CE = D.AxleMicroChirpEnv[A][S];
+                                ChirpEnv4[Lane] = CE;
+                                if (CE > 0.f)
+                                {
+                                    D.AxleMicroChirpEnv[A][S] = CE * MicroChirpDecay;
+                                    if (D.AxleMicroChirpEnv[A][S] < TA::ActiveSampleEpsilon) D.AxleMicroChirpEnv[A][S] = 0.f;
+                                }
+                            }
+                        }
+                    }
+
+                    VectorRegister4Float VOut = VectorZeroFloat();
+                    const VectorRegister4Float VRawSc = VectorLoadAligned(RawSc4);
+                    const VectorRegister4Float VNz = VectorLoadAligned(Nz4);
+                    if (bAnyCarc)
+                    {
+                        const VectorRegister4Float VCarcIn = VectorMultiplyAdd(VRawSc, VScExc, VectorMultiply(VNz, VNzCarc));
+                        const VectorRegister4Float VCarcRes = CarcReg.Tick(VCarcIn);
+                        const VectorRegister4Float VScLp = VectorLoadAligned(ScrubLp4);
+                        const VectorRegister4Float VCarcMix = VectorMultiplyAdd(VScLp, VCarcScrubW, VectorMultiply(VCarcRes, VCarcResW));
+                        VOut = VectorMultiplyAdd(VCarcMix, VCarcG, VOut);
+                    }
+                    if (bAnyChat)
+                    {
+                        const VectorRegister4Float VChatExc = VectorMultiplyAdd(VNz, VNzChat, VectorMultiply(VRawSc, VScChat));
+                        const VectorRegister4Float VM0 = Chat0Reg.Tick(VChatExc);
+                        const VectorRegister4Float VM1 = Chat1Reg.Tick(VChatExc);
+                        const VectorRegister4Float VModal = FastTanh4(VectorMultiply(VectorMultiplyAdd(VM0, VM0W, VectorMultiply(VM1, VM1W)), VModalDrive));
+                        const VectorRegister4Float VGain = VectorMultiplyAdd(VChatG, VectorLoadAligned(GrainEnv4), VectorMultiply(VectorLoadAligned(ChirpEnv4), VChirpBoost));
+                        VOut = VectorMultiplyAdd(VModal, VGain, VOut);
+                    }
+                    VectorStoreAligned(VOut, Out4);
+                }
+
+                if (bAnyShr)
+                {
+                    for (int32 Lane = 0; Lane < 4; ++Lane)
+                    {
+                        if (ShearG4[Lane] <= TA::ActiveSampleEpsilon) continue;
+                        const int32 A = (Lane >> 1);
+                        const int32 S = (Lane & 1);
+                        float SqS = SampleLoopLinearChannel(Bank->TrackTireSqueal, S, D.AxleSquealPos[A][S], SqStep4[Lane]);
+                        if (A == 0)
+                        {
+                            D.AxleShearHpLp[0][S] += FrontShearHpCoef * (SqS - D.AxleShearHpLp[0][S]);
+                            SqS -= D.AxleShearHpLp[0][S] * 0.55f;
+                        }
+                        if (ShearLpMix4[Lane] > 0.01f)
+                        {
+                            D.AxleShearLp[A][S] += ShearLpCoef4[Lane] * (SqS - D.AxleShearLp[A][S]);
+                            SqS = FMath::Lerp(SqS, D.AxleShearLp[A][S], ShearLpMix4[Lane]);
+                        }
+                        Out4[Lane] += SqS * ShearG4[Lane];
+                    }
+                }
+
+                TireBus.BufL[I] += (Out4[0] * TA::FrontPanMain + Out4[1] * TA::FrontPanCross)
+                                 + (Out4[2] * TA::RearPanMain  + Out4[3] * TA::RearPanCross);
+                TireBus.BufR[I] += (Out4[1] * TA::FrontPanMain + Out4[0] * TA::FrontPanCross)
+                                 + (Out4[3] * TA::RearPanMain  + Out4[2] * TA::RearPanCross);
+            }
+            if (bAnyCarc) D.AxleCarcassBp4.EndBlock(CarcReg);
+            if (bAnyChat)
+            {
+                D.AxleChatterBp0_4.EndBlock(Chat0Reg);
+                D.AxleChatterBp1_4.EndBlock(Chat1Reg);
+            }
         }
     }
 
@@ -1194,11 +1310,10 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
         for (int32 I = 0; I < Count; ++I)
         {
-            float SideL = 0.f, SideR = 0.f, Tmp = 0.f;
+            float SideL = 0.f, SideR = 0.f;
             if (BGL > TA::ActiveSampleEpsilon)
             {
-                float RawScrubL = 0.f;
-                SampleLoopCubic(Bank->TrackTireScrub, D.BurnoutScrubPosL, BedStepL, RawScrubL, Tmp);
+                const float RawScrubL = SampleLoopLinearChannel(Bank->TrackTireScrub, 0, D.BurnoutScrubPosL, BedStepL);
                 D.BurnoutBedLpL += BedLpCoefL * (RawScrubL - D.BurnoutBedLpL);
                 const float Nz = Rng.NextSigned();
                 D.BurnoutFlutterLpL += BurnFlutCoefL * (Nz - D.BurnoutFlutterLpL);
@@ -1209,8 +1324,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             }
             if (BGR > TA::ActiveSampleEpsilon)
             {
-                float RawScrubR = 0.f;
-                SampleLoopCubic(Bank->TrackTireScrub, D.BurnoutScrubPosR, BedStepR, Tmp, RawScrubR);
+                const float RawScrubR = SampleLoopLinearChannel(Bank->TrackTireScrub, 1, D.BurnoutScrubPosR, BedStepR);
                 D.BurnoutBedLpR += BedLpCoefR * (RawScrubR - D.BurnoutBedLpR);
                 const float Nz = Rng.NextSigned();
                 D.BurnoutFlutterLpR += BurnFlutCoefR * (Nz - D.BurnoutFlutterLpR);
@@ -1224,7 +1338,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         }
     }
 
-    // 3) Decoupled Distance-Locked Kerb Engine (procedural rib-strike impulses + TrackKerbRumble layer)
+    // 3) Decoupled Distance-Locked Kerb Engine (4-wide SIMD chassis thud + sidewall impact + linear TrackKerbRumble)
     const bool bAnyKerb =
         (D.AxleKerbGain[0][0] > TA::ActiveGainEpsilon || D.AxleKerbGain[0][1] > TA::ActiveGainEpsilon ||
          D.AxleKerbGain[1][0] > TA::ActiveGainEpsilon || D.AxleKerbGain[1][1] > TA::ActiveGainEpsilon ||
@@ -1238,55 +1352,59 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         const float StrikeDecay = FMath::Exp(-Dt / 0.011f);
         const float GLTotal = D.AxleKerbGain[0][0] + D.AxleKerbGain[1][0];
         const float GRTotal = D.AxleKerbGain[0][1] + D.AxleKerbGain[1][1];
+        const VectorRegister4Float VKerbThudG = VectorLoadFloat1(&TA::KerbChassisThudGain);
+        const VectorRegister4Float VSidewallG = MakeVectorRegisterFloatConstant(0.55f, 0.55f, 0.55f, 0.55f);
+        FBand4Simd::FRegState KerbThudReg = D.AxleKerbChassisBp4.BeginBlock();
+        FBand4Simd::FRegState KerbSwReg   = D.KerbSidewallBp4.BeginBlock();
+
         for (int32 I = 0; I < Count; ++I)
         {
-            float KL = 0.f, KR = 0.f, Tmp = 0.f;
-            if (GLTotal > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackKerbRumble, D.KerbPosL, KerbStep, KL, Tmp);
-            if (GRTotal > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackKerbRumble, D.KerbPosR, KerbStep * double(TA::KerbRightDetune), Tmp, KR);
+            const float KL = (GLTotal > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackKerbRumble, 0, D.KerbPosL, KerbStep) : 0.f;
+            const float KR = (GRTotal > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackKerbRumble, 1, D.KerbPosR, KerbStep * double(TA::KerbRightDetune)) : 0.f;
 
-            float OutL = 0.f, OutR = 0.f;
-            for (int32 A = 0; A < 2; ++A)
+            alignas(16) float ThudIn4[4] = {};
+            alignas(16) float SwIn4[4] = {};
+            alignas(16) float BaseK4[4] = {};
+            alignas(16) float GainK4[4] = {};
+
+            for (int32 Lane = 0; Lane < 4; ++Lane)
             {
-                const int32 WI_L = (A << 1);
-                const int32 WI_R = (A << 1) | 1;
-                const float gL = D.AxleKerbGain[A][0];
-                const float gR = D.AxleKerbGain[A][1];
-                if (gL > TA::ActiveSampleEpsilon || D.WheelKerbImpactEnv[WI_L] > TA::ActiveSampleEpsilon)
+                const int32 A = (Lane >> 1);
+                const int32 S = (Lane & 1);
+                const float gK = D.AxleKerbGain[A][S];
+                const float Strike = D.WheelKerbImpactEnv[Lane];
+                if (gK > TA::ActiveSampleEpsilon || Strike > TA::ActiveSampleEpsilon)
                 {
-                    const float AbsK = FMath::Abs(KL);
-                    D.AxleKerbRibEnv[A][0] += RibEnvCoef * (AbsK - D.AxleKerbRibEnv[A][0]);
-                    const float PulseL = FMath::Max(AbsK - D.AxleKerbRibEnv[A][0], 0.f) * AxleKerbRelief[A][0];
-                    const float StrikeL = D.WheelKerbImpactEnv[WI_L];
-                    const float NzL = Rng.NextSigned();
-                    const float ThudL = D.AxleKerbChassisBp[A][0].Tick((PulseL * 0.65f + StrikeL * 0.95f) * NzL * TS::KerbChassisExciteScale) * TA::KerbChassisThudGain;
-                    const float SidewallL = (StrikeL > 0.002f) ? (D.KerbSidewallBp[A][0].Tick(StrikeL * NzL * 2.2f) * 0.55f) : 0.f;
-                    OutL += (KL * (TA::KerbRibGain * 0.65f) + ThudL + SidewallL) * FMath::Max(gL, StrikeL * 0.45f);
-                    if (StrikeL > 0.f)
+                    const float KSample = (S == 0) ? KL : KR;
+                    const float AbsK = FMath::Abs(KSample);
+                    D.AxleKerbRibEnv[A][S] += RibEnvCoef * (AbsK - D.AxleKerbRibEnv[A][S]);
+                    const float Pulse = FMath::Max(AbsK - D.AxleKerbRibEnv[A][S], 0.f) * AxleKerbRelief[A][S];
+                    const float Nz = Rng.NextSigned();
+                    ThudIn4[Lane] = (Pulse * 0.65f + Strike * 0.95f) * Nz * TS::KerbChassisExciteScale;
+                    SwIn4[Lane] = (Strike > 0.002f) ? (Strike * Nz * 2.2f) : 0.f;
+                    BaseK4[Lane] = KSample * (TA::KerbRibGain * 0.65f);
+                    GainK4[Lane] = FMath::Max(gK, Strike * 0.45f);
+                    if (Strike > 0.f)
                     {
-                        D.WheelKerbImpactEnv[WI_L] = StrikeL * StrikeDecay;
-                        if (D.WheelKerbImpactEnv[WI_L] < TA::ActiveSampleEpsilon) D.WheelKerbImpactEnv[WI_L] = 0.f;
-                    }
-                }
-                if (gR > TA::ActiveSampleEpsilon || D.WheelKerbImpactEnv[WI_R] > TA::ActiveSampleEpsilon)
-                {
-                    const float AbsK = FMath::Abs(KR);
-                    D.AxleKerbRibEnv[A][1] += RibEnvCoef * (AbsK - D.AxleKerbRibEnv[A][1]);
-                    const float PulseR = FMath::Max(AbsK - D.AxleKerbRibEnv[A][1], 0.f) * AxleKerbRelief[A][1];
-                    const float StrikeR = D.WheelKerbImpactEnv[WI_R];
-                    const float NzR = Rng.NextSigned();
-                    const float ThudR = D.AxleKerbChassisBp[A][1].Tick((PulseR * 0.65f + StrikeR * 0.95f) * NzR * TS::KerbChassisExciteScale) * TA::KerbChassisThudGain;
-                    const float SidewallR = (StrikeR > 0.002f) ? (D.KerbSidewallBp[A][1].Tick(StrikeR * NzR * 2.2f) * 0.55f) : 0.f;
-                    OutR += (KR * (TA::KerbRibGain * 0.65f) + ThudR + SidewallR) * FMath::Max(gR, StrikeR * 0.45f);
-                    if (StrikeR > 0.f)
-                    {
-                        D.WheelKerbImpactEnv[WI_R] = StrikeR * StrikeDecay;
-                        if (D.WheelKerbImpactEnv[WI_R] < TA::ActiveSampleEpsilon) D.WheelKerbImpactEnv[WI_R] = 0.f;
+                        D.WheelKerbImpactEnv[Lane] = Strike * StrikeDecay;
+                        if (D.WheelKerbImpactEnv[Lane] < TA::ActiveSampleEpsilon) D.WheelKerbImpactEnv[Lane] = 0.f;
                     }
                 }
             }
+
+            const VectorRegister4Float VThud = VectorMultiply(KerbThudReg.Tick(VectorLoadAligned(ThudIn4)), VKerbThudG);
+            const VectorRegister4Float VSw = VectorMultiply(KerbSwReg.Tick(VectorLoadAligned(SwIn4)), VSidewallG);
+            const VectorRegister4Float VKOut = VectorMultiply(VectorAdd(VectorLoadAligned(BaseK4), VectorAdd(VThud, VSw)), VectorLoadAligned(GainK4));
+            alignas(16) float OutK4[4];
+            VectorStoreAligned(VKOut, OutK4);
+
+            const float OutL = OutK4[0] + OutK4[2];
+            const float OutR = OutK4[1] + OutK4[3];
             TireBus.BufL[I] += OutL * TA::KerbPanMain + OutR * TA::KerbPanCross;
             TireBus.BufR[I] += OutR * TA::KerbPanMain + OutL * TA::KerbPanCross;
         }
+        D.AxleKerbChassisBp4.EndBlock(KerbThudReg);
+        D.KerbSidewallBp4.EndBlock(KerbSwReg);
     }
 
     // 3b) Audio 2.1 Pillar D: Post-Lockup Persistent Wheel-Synchronous Flat-Spot Carcass Thump (0 CPU when undamaged)
@@ -1345,9 +1463,8 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         const float GR = D.GrassGainR * TA::GrassBedGain;
         for (int32 I = 0; I < Count; ++I)
         {
-            float TL = 0.f, TR = 0.f, Tmp = 0.f;
-            if (GL > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackGrassTurf, D.GrassPosL, TurfStepL, TL, Tmp);
-            if (GR > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackGrassTurf, D.GrassPosR, TurfStepR, Tmp, TR);
+            const float TL = (GL > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackGrassTurf, 0, D.GrassPosL, TurfStepL) : 0.f;
+            const float TR = (GR > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackGrassTurf, 1, D.GrassPosR, TurfStepR) : 0.f;
             const float OutL = TL * GL;
             const float OutR = TR * GR;
             TireBus.BufL[I] += OutL * TA::SidePanMain + OutR * TA::SidePanCross;
@@ -1387,9 +1504,9 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
         for (int32 I = 0; I < Count; ++I)
         {
-            float SideL = 0.f, SideR = 0.f, Tmp = 0.f;
-            if (GL > TA::ActiveSampleEpsilon) { float SampleL = 0.f; SampleLoopCubic(Bank->TrackGravelLoose, D.GravelPosL, GrStepL, SampleL, Tmp); SideL += SampleL * GL; }
-            if (GR > TA::ActiveSampleEpsilon) { float SampleR = 0.f; SampleLoopCubic(Bank->TrackGravelLoose, D.GravelPosR, GrStepR, Tmp, SampleR); SideR += SampleR * GR; }
+            float SideL = 0.f, SideR = 0.f;
+            if (GL > TA::ActiveSampleEpsilon) SideL += SampleLoopLinearChannel(Bank->TrackGravelLoose, 0, D.GravelPosL, GrStepL) * GL;
+            if (GR > TA::ActiveSampleEpsilon) SideR += SampleLoopLinearChannel(Bank->TrackGravelLoose, 1, D.GravelPosR, GrStepR) * GR;
             if (D.PingEnvL > TA::ActiveSampleEpsilon)
             {
                 D.PingPhaseL += PingStepL; if (D.PingPhaseL >= 1.f) D.PingPhaseL -= 1.f;
@@ -1674,6 +1791,101 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             D.TireHoodAirLpR += AirSoftCoef * (CondR - D.TireHoodAirLpR);
             TireBus.BufL[I] = FMath::Lerp(CondL, D.TireHoodAirLpL, AirBlend);
             TireBus.BufR[I] = FMath::Lerp(CondR, D.TireHoodAirLpR, AirBlend);
+        }
+    }
+
+    // 7b) Audio 3.0 Wave 3.0A Pillar 3: Unified 4-Corner SIMD Carbon-Tub Monocoque Structural Road Tactility (45-220 Hz)
+    //     + Painted White-Line Strip Buzz (SurfaceKind == 6) + Crest Unload Rebound Thump (0-cost bypass when smooth/stationary).
+    {
+        const bool bAnyRoadMono = (D.MonocoqueRoadEnv[0] > 1e-4f || D.MonocoqueRoadEnv[1] > 1e-4f ||
+                                   D.MonocoqueRoadEnv[2] > 1e-4f || D.MonocoqueRoadEnv[3] > 1e-4f);
+        const bool bAnyPaint    = (D.PaintedLineEnv[0] > 1e-4f   || D.PaintedLineEnv[1] > 1e-4f ||
+                                   D.PaintedLineEnv[2] > 1e-4f   || D.PaintedLineEnv[3] > 1e-4f);
+        const bool bAnyCrest    = (D.CrestReboundEnv[0] > 1e-4f  || D.CrestReboundEnv[1] > 1e-4f ||
+                                   D.CrestReboundEnv[2] > 1e-4f  || D.CrestReboundEnv[3] > 1e-4f);
+        if (bAnyRoadMono || bAnyPaint || bAnyCrest)
+        {
+            const float ConductScale = FMath::Lerp(MA::ChaseConductionScale, MA::HoodConductionBoost, HoodPersp);
+            const float CrestDecay = FMath::Exp(-Dt / MA::CrestReboundDecaySec);
+            alignas(16) float RoadG4[4] = {
+                D.MonocoqueRoadEnv[0] * MA::RoadRoughnessMasterGain * ConductScale,
+                D.MonocoqueRoadEnv[1] * MA::RoadRoughnessMasterGain * ConductScale,
+                D.MonocoqueRoadEnv[2] * MA::RoadRoughnessMasterGain * ConductScale,
+                D.MonocoqueRoadEnv[3] * MA::RoadRoughnessMasterGain * ConductScale
+            };
+            alignas(16) float PaintG4[4] = {
+                D.PaintedLineEnv[0] * MA::PaintedLineGain * ConductScale,
+                D.PaintedLineEnv[1] * MA::PaintedLineGain * ConductScale,
+                D.PaintedLineEnv[2] * MA::PaintedLineGain * ConductScale,
+                D.PaintedLineEnv[3] * MA::PaintedLineGain * ConductScale
+            };
+            const VectorRegister4Float VRoadG = VectorLoadAligned(RoadG4);
+            const VectorRegister4Float VPaintG = VectorLoadAligned(PaintG4);
+            const VectorRegister4Float VLoW = VectorLoadFloat1(&MA::LowModeWeight);
+            const VectorRegister4Float VMidW = VectorLoadFloat1(&MA::MidModeWeight);
+            const VectorRegister4Float VDrv = VectorLoadFloat1(&MA::DriveSaturation);
+            const VectorRegister4Float VCrestGain = MakeVectorRegisterFloatConstant(
+                MA::CrestReboundGain * ConductScale, MA::CrestReboundGain * ConductScale,
+                MA::CrestReboundGain * ConductScale, MA::CrestReboundGain * ConductScale);
+            FAudioBusStrip& ImpBus = Mixer.Bus(EAudioBus::ImpactsAndScrapes);
+            FBand4Simd::FRegState Mono0Reg = D.MonocoqueRoadBp0_4.BeginBlock();
+            FBand4Simd::FRegState Mono1Reg = D.MonocoqueRoadBp1_4.BeginBlock();
+            FBand4Simd::FRegState PaintReg = D.PaintedLineBp4.BeginBlock();
+
+            for (int32 I = 0; I < Count; ++I)
+            {
+                alignas(16) float Nz4[4] = { Rng.NextSigned(), Rng.NextSigned(), Rng.NextSigned(), Rng.NextSigned() };
+                const VectorRegister4Float VNz = VectorLoadAligned(Nz4);
+                VectorRegister4Float VTireOut = VectorZeroFloat();
+
+                if (bAnyRoadMono || bAnyCrest)
+                {
+                    const VectorRegister4Float VLo = Mono0Reg.Tick(VNz);
+                    const VectorRegister4Float VMid = Mono1Reg.Tick(VNz);
+                    const VectorRegister4Float VTub = FastTanh4(VectorMultiply(VectorMultiplyAdd(VLo, VLoW, VectorMultiply(VMid, VMidW)), VDrv));
+                    if (bAnyRoadMono)
+                    {
+                        VTireOut = VectorMultiplyAdd(VTub, VRoadG, VTireOut);
+                    }
+                    if (bAnyCrest)
+                    {
+                        alignas(16) float CrestE4[4] = { D.CrestReboundEnv[0], D.CrestReboundEnv[1], D.CrestReboundEnv[2], D.CrestReboundEnv[3] };
+                        const VectorRegister4Float VCr = VectorMultiply(VectorMultiply(VLo, VectorLoadAligned(CrestE4)), VCrestGain);
+                        alignas(16) float CrOut[4];
+                        VectorStoreAligned(VCr, CrOut);
+                        const float CrL = CrOut[0] + CrOut[2];
+                        const float CrR = CrOut[1] + CrOut[3];
+                        ImpBus.BufL[I] += CrL * TA::SidePanMain + CrR * TA::SidePanCross;
+                        ImpBus.BufR[I] += CrR * TA::SidePanMain + CrL * TA::SidePanCross;
+                        for (int32 C = 0; C < NumWheels; ++C)
+                        {
+                            D.CrestReboundEnv[C] *= CrestDecay;
+                            if (D.CrestReboundEnv[C] < 1e-4f) D.CrestReboundEnv[C] = 0.f;
+                        }
+                    }
+                }
+                if (bAnyPaint)
+                {
+                    const VectorRegister4Float VPnt = PaintReg.Tick(VNz);
+                    VTireOut = VectorMultiplyAdd(VPnt, VPaintG, VTireOut);
+                }
+
+                alignas(16) float TOut[4];
+                VectorStoreAligned(VTireOut, TOut);
+                const float SumL = TOut[0] + TOut[2];
+                const float SumR = TOut[1] + TOut[3];
+                TireBus.BufL[I] += SumL * TA::SidePanMain + SumR * TA::SidePanCross;
+                TireBus.BufR[I] += SumR * TA::SidePanMain + SumL * TA::SidePanCross;
+            }
+            if (bAnyRoadMono || bAnyCrest)
+            {
+                D.MonocoqueRoadBp0_4.EndBlock(Mono0Reg);
+                D.MonocoqueRoadBp1_4.EndBlock(Mono1Reg);
+            }
+            if (bAnyPaint)
+            {
+                D.PaintedLineBp4.EndBlock(PaintReg);
+            }
         }
     }
 

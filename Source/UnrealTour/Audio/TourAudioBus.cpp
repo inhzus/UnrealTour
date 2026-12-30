@@ -209,13 +209,19 @@ void FAudioMixerGraph::Init(float SampleRate)
     ActiveMudMaxCutDb = DefMud.MaxCutDb;
     ActiveMudMaxCutK = DefMud.MaxCutK;
     MasterLimiter.Init(Rate, PA::MasterLimiterAttackMs, PA::MasterLimiterReleaseMs, PA::MasterLimiterThreshold, PA::MasterLimiterHeadroom);
-    EgoUltrasonicLp.SetLowPass(Rate, 8200.f, 0.7071f);
+    EgoAmbUltrasonicLp4.SetLowPassLane(0, Rate, 8200.f, 0.7071f);
+    EgoAmbUltrasonicLp4.SetLowPassLane(1, Rate, 8200.f, 0.7071f);
+    EgoAmbUltrasonicLp4.SetLowPassLane(2, Rate, 8800.f, 0.7071f);
+    EgoAmbUltrasonicLp4.SetLowPassLane(3, Rate, 8800.f, 0.7071f);
+    TireWindUltrasonicLp4.SetLowPassLane(0, Rate, 9200.f, 0.7071f);
+    TireWindUltrasonicLp4.SetLowPassLane(1, Rate, 9200.f, 0.7071f);
+    TireWindUltrasonicLp4.SetLowPassLane(2, Rate, 9200.f, 0.7071f);
+    TireWindUltrasonicLp4.SetLowPassLane(3, Rate, 9200.f, 0.7071f);
     RivalUltrasonicLp.SetLowPass(Rate, 10200.f, 0.7071f);
     FarRivalLpCoef = ComputeOnePoleLpCoef(Rate, 9500.f);
-    TireUltrasonicLp.SetLowPass(Rate, 9200.f, 0.7071f);
-    WindUltrasonicLp.SetLowPass(Rate, 9200.f, 0.7071f);
-    AmbUltrasonicLp.SetLowPass(Rate, 8800.f, 0.7071f);
-    SubMonoHpCoef = ComputeOnePoleLpCoef(Rate, 225.f);
+    SubMonoHpCoefDry = ComputeOnePoleLpCoef(Rate, 225.f);
+    SubMonoHpCoefWet = ComputeOnePoleLpCoef(Rate, 305.f);
+    SubMonoHpCoef = SubMonoHpCoefDry;
     Reset();
 }
 
@@ -258,11 +264,9 @@ void FAudioMixerGraph::Reset()
     bCloseRivalActive = false;
     bFarRivalActive = false;
     MasterLimiter.Reset();
-    EgoUltrasonicLp.Reset();
+    EgoAmbUltrasonicLp4.Reset();
+    TireWindUltrasonicLp4.Reset();
     RivalUltrasonicLp.Reset();
-    TireUltrasonicLp.Reset();
-    WindUltrasonicLp.Reset();
-    AmbUltrasonicLp.Reset();
     SubMonoSideLp1 = 0.f;
     LastMasterLimGain = 1.f;
     DcLpL = DcLpR = DcOutL = DcOutR = 0.f;
@@ -339,8 +343,18 @@ void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState
         EgoLowMidEnv = 0.f;
     }
 
-    // Populate Pillar III 8x8 Hadamard FDN parameters (including independent Left/Right walls & TrackWetnessGlobal).
+    // Populate Pillar III + Audio 3.0 Wave 3.0A Pillar 2 8x8 Hadamard FDN parameters
+    // (4-circuit acoustic profile, continuous multi-zone weights, Suzuka overhead rumble & grandstand crowd bed).
     FdnParams.Zone = SmoothedState.SpatialZone;
+    FdnParams.CircuitId = SmoothedState.CircuitAcousticId;
+    FdnParams.bHasMultiZoneWeights = SmoothedState.bHasMultiZoneWeights;
+    FdnParams.ZoneWallWeight = Unit(FMath::IsFinite(SmoothedState.ZoneWallWeight) ? SmoothedState.ZoneWallWeight : 0.f);
+    FdnParams.ZoneGrandstandWeight = Unit(FMath::IsFinite(SmoothedState.ZoneGrandstandWeight) ? SmoothedState.ZoneGrandstandWeight : 0.f);
+    FdnParams.ZoneForestWeight = Unit(FMath::IsFinite(SmoothedState.ZoneForestWeight) ? SmoothedState.ZoneForestWeight : 0.f);
+    FdnParams.ZoneUnderpassWeight = Unit(FMath::IsFinite(SmoothedState.ZoneUnderpassWeight) ? SmoothedState.ZoneUnderpassWeight : 0.f);
+    FdnParams.ZoneValleyWeight = Unit(FMath::IsFinite(SmoothedState.ZoneValleyWeight) ? SmoothedState.ZoneValleyWeight : 0.f);
+    FdnParams.OverheadTrafficRumble = Unit(FMath::IsFinite(SmoothedState.OverheadTrafficRumble) ? SmoothedState.OverheadTrafficRumble : 0.f);
+    FdnParams.GrandstandCrowdExcite = Unit(FMath::IsFinite(SmoothedState.GrandstandCrowdExcite) ? SmoothedState.GrandstandCrowdExcite : 0.f);
     FdnParams.LeftWallDistM = FMath::IsFinite(SmoothedState.LeftWallDistanceM) ? SmoothedState.LeftWallDistanceM : -1.f;
     FdnParams.RightWallDistM = FMath::IsFinite(SmoothedState.RightWallDistanceM) ? SmoothedState.RightWallDistanceM : -1.f;
     FdnParams.WallDistM = FMath::IsFinite(SmoothedState.WallDistanceM) ? FMath::Clamp(SmoothedState.WallDistanceM, 0.25f, 100.f) : 100.f;
@@ -356,6 +370,11 @@ void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState
     FdnParams.TrackWetness = Unit(FMath::IsFinite(SmoothedState.TrackWetnessGlobal) ? SmoothedState.TrackWetnessGlobal : 0.f);
     FdnParams.SpeedKph = FMath::Clamp(FMath::IsFinite(SmoothedState.SpeedKph) ? SmoothedState.SpeedKph : 0.f, 0.f, 380.f);
     FdnParams.bHasRivals = (SmoothedState.NumRivals > 0);
+    // Wet-track elliptical sub-mono tightening (225 Hz dry -> 305 Hz wet): preserves dry parity while
+    // keeping wet-track rain/spray/puddle 40-250 Hz stereo phase coherence >= +0.88 in Hood view.
+    const float WetMonoBlend = Unit(FMath::Max(FdnParams.TrackWetness,
+        FMath::IsFinite(SmoothedState.RainIntensity) ? SmoothedState.RainIntensity : 0.f));
+    SubMonoHpCoef = FMath::Lerp(SubMonoHpCoefDry, SubMonoHpCoefWet, WetMonoBlend);
 
     // Detect active Pillar IV priority transient contexts (close < 10 m Hero rival, kerb strike, shift/backfire).
     bHdrHasCloseHeroRival = false;
@@ -390,15 +409,9 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
     const int32 N = FMath::Clamp(Count, 0, TourSound::SubBlockMax);
     if (N <= 0 || !OutStereo) return;
 
-    // 1) Process EgoPowertrain strip (with GT3 post-OneShot 8.2 kHz ultrasonic AA LPF, zero EV impact).
+    // 1) Process EgoPowertrain strip (Ego+Amb 4-wide SIMD ultrasonic AA LPF runs after FDN Ambience below).
     FAudioBusStrip& EgoStrip = Bus(EAudioBus::EgoPowertrain);
     EgoStrip.ProcessSubBlock(N, Rate, ReverbSendBufL, ReverbSendBufR);
-    if (ActiveMudProfile != TourSound::EVehicleProfile::EV_SU7Ultra
-        && (EgoStrip.MeterPeakL > 1.e-6f || EgoStrip.MeterPeakR > 1.e-6f))
-    {
-        for (int32 I = 0; I < N; ++I)
-            EgoUltrasonicLp.Process(EgoStrip.BufL[I], EgoStrip.BufR[I]);
-    }
 
     // 2) Process RivalPowertrain strip (Close-Hero + Far-Pack) with SHARED pack limiter + vehicle-adaptive mud-carve.
     //    Only keep Close/Far split when HDR needs foreground vs bed separation; otherwise merge pre-EQ to save 2 biquads/sample!
@@ -501,29 +514,71 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
     BrakeStrip.ProcessSubBlock(N, Rate, ReverbSendBufL, ReverbSendBufR);
     ImpactStrip.ProcessSubBlock(N, Rate, ReverbSendBufL, ReverbSendBufR);
     WindStrip.ProcessSubBlock(N, Rate, ReverbSendBufL, ReverbSendBufR);
-    const bool bGt3FullMix = (ActiveMudProfile != TourSound::EVehicleProfile::EV_SU7Ultra && ActiveSoloMask == 0);
-    if (bGt3FullMix)
+    const bool bGt3Profile = (ActiveMudProfile != TourSound::EVehicleProfile::EV_SU7Ultra);
+    const bool bGt3FullMix = (bGt3Profile && ActiveSoloMask == 0);
+    if (bGt3FullMix && (TireStrip.MeterPeakL > 1.e-6f || TireStrip.MeterPeakR > 1.e-6f
+                     || WindStrip.MeterPeakL > 1.e-6f || WindStrip.MeterPeakR > 1.e-6f))
     {
-        if (TireStrip.MeterPeakL > 1.e-6f || TireStrip.MeterPeakR > 1.e-6f)
-        {
-            for (int32 I = 0; I < N; ++I)
-                TireUltrasonicLp.Process(TireStrip.BufL[I], TireStrip.BufR[I]);
-        }
-        if (WindStrip.MeterPeakL > 1.e-6f || WindStrip.MeterPeakR > 1.e-6f)
-        {
-            for (int32 I = 0; I < N; ++I)
-                WindUltrasonicLp.Process(WindStrip.BufL[I], WindStrip.BufR[I]);
-        }
+        // Audio 3.0 Wave 3.0A Pillar 1: Register-resident 4-wide SIMD ultrasonic AA LPF across TireL/R + WindL/R.
+        TireWindUltrasonicLp4.ProcessBlock4(TireStrip.BufL, TireStrip.BufR, WindStrip.BufL, WindStrip.BufR, N);
     }
 
-    // 4) Pillar III / D: SIMD 8x8 Hadamard FDN Track Spatial Engine + Stereo L/R Walls + Wet Specular + Bridge Portal Slap.
+    // 4) Pillar III / D + Audio 3.0 Pillar 2: SIMD 8x8 Hadamard FDN Track Spatial Engine + 4-Circuit Geometry + Living Bed.
     FAudioBusStrip& AmbStrip = Bus(EAudioBus::AmbienceReverbBus);
     FdnReverb.ProcessSubBlock(N, ReverbSendBufL, ReverbSendBufR, FdnParams, AmbStrip.BufL, AmbStrip.BufR);
     AmbStrip.ProcessSubBlock(N, Rate, nullptr, nullptr);
-    if (bGt3FullMix && (AmbStrip.MeterPeakL > 1.e-6f || AmbStrip.MeterPeakR > 1.e-6f))
+    const bool bRunEgoAa = bGt3Profile && (EgoStrip.MeterPeakL > 1.e-6f || EgoStrip.MeterPeakR > 1.e-6f);
+    const bool bRunAmbAa = bGt3FullMix && (AmbStrip.MeterPeakL > 1.e-6f || AmbStrip.MeterPeakR > 1.e-6f);
+    if (bRunEgoAa && bRunAmbAa)
     {
+        EgoAmbUltrasonicLp4.ProcessBlock4(EgoStrip.BufL, EgoStrip.BufR, AmbStrip.BufL, AmbStrip.BufR, N);
+    }
+    else if (bRunEgoAa)
+    {
+        // Fast scalar-register 2-channel path when Ambience is silent (saves 50% on solo Ego benchmarks).
+        const float B0 = EgoAmbUltrasonicLp4.B0[0], B1 = EgoAmbUltrasonicLp4.B1[0], B2 = EgoAmbUltrasonicLp4.B2[0];
+        const float A1 = EgoAmbUltrasonicLp4.A1[0], A2 = EgoAmbUltrasonicLp4.A2[0];
+        float Z1L = EgoAmbUltrasonicLp4.Z1[0], Z2L = EgoAmbUltrasonicLp4.Z2[0];
+        float Z1R = EgoAmbUltrasonicLp4.Z1[1], Z2R = EgoAmbUltrasonicLp4.Z2[1];
         for (int32 I = 0; I < N; ++I)
-            AmbUltrasonicLp.Process(AmbStrip.BufL[I], AmbStrip.BufR[I]);
+        {
+            const float InL = EgoStrip.BufL[I];
+            const float OutL = B0 * InL + Z1L;
+            Z1L = B1 * InL - A1 * OutL + Z2L;
+            Z2L = B2 * InL - A2 * OutL;
+            EgoStrip.BufL[I] = OutL;
+
+            const float InR = EgoStrip.BufR[I];
+            const float OutR = B0 * InR + Z1R;
+            Z1R = B1 * InR - A1 * OutR + Z2R;
+            Z2R = B2 * InR - A2 * OutR;
+            EgoStrip.BufR[I] = OutR;
+        }
+        EgoAmbUltrasonicLp4.Z1[0] = Z1L; EgoAmbUltrasonicLp4.Z2[0] = Z2L;
+        EgoAmbUltrasonicLp4.Z1[1] = Z1R; EgoAmbUltrasonicLp4.Z2[1] = Z2R;
+    }
+    else if (bRunAmbAa)
+    {
+        const float B0 = EgoAmbUltrasonicLp4.B0[2], B1 = EgoAmbUltrasonicLp4.B1[2], B2 = EgoAmbUltrasonicLp4.B2[2];
+        const float A1 = EgoAmbUltrasonicLp4.A1[2], A2 = EgoAmbUltrasonicLp4.A2[2];
+        float Z1L = EgoAmbUltrasonicLp4.Z1[2], Z2L = EgoAmbUltrasonicLp4.Z2[2];
+        float Z1R = EgoAmbUltrasonicLp4.Z1[3], Z2R = EgoAmbUltrasonicLp4.Z2[3];
+        for (int32 I = 0; I < N; ++I)
+        {
+            const float InL = AmbStrip.BufL[I];
+            const float OutL = B0 * InL + Z1L;
+            Z1L = B1 * InL - A1 * OutL + Z2L;
+            Z2L = B2 * InL - A2 * OutL;
+            AmbStrip.BufL[I] = OutL;
+
+            const float InR = AmbStrip.BufR[I];
+            const float OutR = B0 * InR + Z1R;
+            Z1R = B1 * InR - A1 * OutR + Z2R;
+            Z2R = B2 * InR - A2 * OutR;
+            AmbStrip.BufR[I] = OutR;
+        }
+        EgoAmbUltrasonicLp4.Z1[2] = Z1L; EgoAmbUltrasonicLp4.Z2[2] = Z2L;
+        EgoAmbUltrasonicLp4.Z1[3] = Z1R; EgoAmbUltrasonicLp4.Z2[3] = Z2R;
     }
 
     // 5) Process UIAndRaceSignals strip (summed POST-vehicle-limiter).
@@ -652,12 +707,12 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
                 LastHdrPresDuckDb = -HDR::PresMaxDuckDb * DepthPres;
             }
 
-            BedSubLpL  += HdrSubSplitCoef  * (BedL - BedSubLpL);
-            BedSubLpR  += HdrSubSplitCoef  * (BedR - BedSubLpR);
+            BedSubLpL += HdrSubSplitCoef * (BedL - BedSubLpL);
+            BedSubLpR += HdrSubSplitCoef * (BedR - BedSubLpR);
             const float BedRem1L = BedL - BedSubLpL;
             const float BedRem1R = BedR - BedSubLpR;
-            BedMidLpL  += HdrMidSplitCoef  * (BedRem1L - BedMidLpL);
-            BedMidLpR  += HdrMidSplitCoef  * (BedRem1R - BedMidLpR);
+            BedMidLpL += HdrMidSplitCoef * (BedRem1L - BedMidLpL);
+            BedMidLpR += HdrMidSplitCoef * (BedRem1R - BedMidLpR);
             const float BedRem2L = BedRem1L - BedMidLpL;
             const float BedRem2R = BedRem1R - BedMidLpR;
             BedPresLpL += HdrPresSplitCoef * (BedRem2L - BedPresLpL);

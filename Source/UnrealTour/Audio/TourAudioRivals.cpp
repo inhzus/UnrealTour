@@ -366,6 +366,30 @@ void FVoice::RenderRivalSubBlock(int32 Count)
             * PA::RivalZoneWallSendScale * FMath::Lerp(1.f, RS::ZoneHoodScale, HoodTrim) * RivalBusScale
         : 0.f;
 
+    // Audio 3.0 Wave 3.0A Pillar 1: Collect up to 4 active GT3 Mid-Field Far rivals into a 4-wide SoA SIMD batch
+    // (SIMD waveguide + SIMD MidFieldFormant + SIMD AirLp, zero heap allocation).
+    struct FDeferredFarGt3
+    {
+        int32 SlotIdx = 0;
+        FFarRivalBatchParams WaveParams;
+        float MidOrientGain = 1.f;
+        float MidNose = 0.f;
+        float MidNoseWet = 0.f;
+        float MidNoseLpCoef = 0.f;
+        float AirCoef = 0.5f;
+        float GainL = 0.f, StepGainL = 0.f;
+        float GainR = 0.f, StepGainR = 0.f;
+        float RefGain = 0.f, StepRefGain = 0.f;
+        float RevPanL = 0.7071f, RevPanR = 0.7071f;
+        float ItdDelaySamples = 0.f;
+        bool bDelayLeft = false;
+        float* OutL = nullptr;
+        float* OutR = nullptr;
+        double T2CrankInc = 0.0;
+    };
+    FDeferredFarGt3 FarBatch[4];
+    int32 FarBatchCount = 0;
+
     for (int32 V = 0; V < MaxRivals; ++V)
     {
         FRivalVoice& RV = RivalVoices[V];
@@ -982,17 +1006,18 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 const bool bUseNearLow = !RV.NearLowShelf.bBypass;
                 const bool bUseIldShadow = (IldAtten > 0.004f);
 
+                // Audio 3.0 Pillar 1: Hoist Hero rival biquads into register-resident block calls (eliminates memory aliasing reloads).
+                RV.ExhaustFormant0.ProcessBlock(WaveMono, Count);
+                RV.ExhaustFormant1.ProcessBlock(WaveMono, Count);
+                if (bUseRivNoseLp) RV.NoseLp.ProcessBlock(WaveMono, Count);
+
                 for (int32 I = 0; I < Count; ++I)
                 {
                     GainL += StepGainL;
                     GainR += StepGainR;
                     RefGain += StepRefGain;
 
-                    float ContMono = WaveMono[I];
-                    ContMono = RV.ExhaustFormant0.Process(ContMono);
-                    ContMono = RV.ExhaustFormant1.Process(ContMono);
-                    if (bUseRivNoseLp) ContMono = RV.NoseLp.Process(ContMono);
-                    ContMono *= TailpipeOrientScale;
+                    float ContMono = WaveMono[I] * TailpipeOrientScale;
                     if (bUseRivIntake && InSampleLo)
                     {
                         float InS = SampleLoopAntiAliasedMono(*InSampleLo, RV.Gt3IntakePos[InLo], InStep0) * InWLo;
@@ -1068,9 +1093,9 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                         }
                     }
                     if (bUseRivTire)
-                        ContMono += SampleLoopAntiAliasedMono(Bank->TrackTireSqueal, RV.SquealPos, TireStep) * RivalTireGain;
+                        ContMono += SampleLoopLinearChannel(Bank->TrackTireSqueal, 0, RV.SquealPos, TireStep) * RivalTireGain;
                     if (bUseRivKerb)
-                        ContMono += SampleLoopAntiAliasedMono(Bank->TrackKerbRumble, RV.KerbPos, KerbStep) * KerbGain;
+                        ContMono += SampleLoopLinearChannel(Bank->TrackKerbRumble, 0, RV.KerbPos, KerbStep) * KerbGain;
                     if (bRunRivalSpray)
                     {
                         const float SprayNz = RV.SprayRng.NextSigned();
@@ -1245,12 +1270,6 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 const float CutMul = (1.f - EngProf.ShiftCutDepth * RS::RivalMidCutScale * RV.Cut) * (1.f - RS::RivalMidOverrunCut * RV.Overrun);
                 const double T2CrankInc = 0.5 * (double(Rpm) / 60.0) * double(Dt) * double(RV.Detune * RV.Doppler);
 
-                // Item 555 Clean Fusion: Far Rival (Slots 4-6) lightweight single-bank folded pulse + 1-line waveguide.
-                float FarWaveMono[SubBlockMax];
-                RV.Waveguide.RenderFarRivalSubBlock(
-                    RV.Profile, Rate, Rpm, EngProf.RevBaseRpm, EngProf.RevBaseRpm + EngProf.RevSpanRpm,
-                    RV.LoadSmooth, RV.Overrun, CutMul, RV.Detune * RV.Doppler, FarWaveMono, Count);
-
                 if (RV.LastMidFieldProfile != RV.Profile)
                 {
                     const PTA::FTier2SignatureSpec T2Spec = PTA::GetTier2SignatureSpec(RV.Profile);
@@ -1259,33 +1278,27 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     RV.LastMidFieldProfile = RV.Profile;
                 }
 
-                const bool bMidUseNose = (MidNose > PS::LegacyPopPitchJitter);
-                const float MidNoseWet = MidNose * RS::RivalMidNoseWetScale;
-                for (int32 I = 0; I < Count; ++I)
+                // Queue into 4-wide SoA SIMD Far Rival batch (flushed cleanly after loop).
+                if (FarBatchCount < 4)
                 {
-                    GainL += StepGainL;
-                    GainR += StepGainR;
-                    RefGain += StepRefGain;
-
-                    float Sig = FarWaveMono[I] * MidOrientGain;
-                    Sig = RV.MidFieldFormant.Process(Sig);
-                    if (bMidUseNose)
-                    {
-                        RV.MidFieldNoseLp += MidNoseLpCoef * (Sig - RV.MidFieldNoseLp);
-                        Sig += MidNoseWet * (RV.MidFieldNoseLp - Sig);
-                    }
-                    RV.AirLp += AirCoef * (Sig - RV.AirLp);
-                    const float Filt = RV.AirLp;
-                    float ItdL = Filt, ItdR = Filt;
-                    RV.Itd.Process(Filt, Sp.ItdDelaySamples, Sp.bDelayLeft, ItdL, ItdR);
-                    OutL[I] += ItdL * GainL;
-                    OutR[I] += ItdR * GainR;
-                    const float RevSig = Filt * RefGain;
-                    RevSendBufL[I] += RevSig * RevPanL;
-                    RevSendBufR[I] += RevSig * RevPanR;
+                    FDeferredFarGt3& Entry = FarBatch[FarBatchCount++];
+                    Entry.SlotIdx = V;
+                    Entry.WaveParams = { RV.Profile, Rate, Rpm, EngProf.RevBaseRpm,
+                        EngProf.RevBaseRpm + EngProf.RevSpanRpm, RV.LoadSmooth, RV.Overrun, CutMul, RV.Detune * RV.Doppler };
+                    Entry.MidOrientGain = MidOrientGain;
+                    Entry.MidNose = MidNose;
+                    Entry.MidNoseWet = MidNose * RS::RivalMidNoseWetScale;
+                    Entry.MidNoseLpCoef = MidNoseLpCoef;
+                    Entry.AirCoef = AirCoef;
+                    Entry.GainL = GainL; Entry.StepGainL = StepGainL;
+                    Entry.GainR = GainR; Entry.StepGainR = StepGainR;
+                    Entry.RefGain = RefGain; Entry.StepRefGain = StepRefGain;
+                    Entry.RevPanL = RevPanL; Entry.RevPanR = RevPanR;
+                    Entry.ItdDelaySamples = Sp.ItdDelaySamples;
+                    Entry.bDelayLeft = Sp.bDelayLeft;
+                    Entry.OutL = OutL; Entry.OutR = OutR;
+                    Entry.T2CrankInc = T2CrankInc;
                 }
-                RV.Gt3CrankPhase720 += T2CrankInc * double(Count);
-                RV.Gt3CrankPhase720 -= FMath::FloorToDouble(RV.Gt3CrankPhase720);
             }
             else
             {
@@ -1317,6 +1330,94 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     RevSendBufR[I] += RevSig * RevPanR;
                 }
             }
+        }
+    }
+
+    // Audio 3.0 Wave 3.0A Pillar 1: Execute deferred 4-wide SoA SIMD Far Rival waveguide + biquad + air-LP batch.
+    if (FarBatchCount > 0)
+    {
+        FCombustionWaveguideVoice* BatchVoices[4] = {};
+        FFarRivalBatchParams BatchParams[4];
+        alignas(16) float BatchWaveBuf[4][SubBlockMax];
+        float* BatchOutPtrs[4] = { BatchWaveBuf[0], BatchWaveBuf[1], BatchWaveBuf[2], BatchWaveBuf[3] };
+        for (int32 K = 0; K < FarBatchCount; ++K)
+        {
+            BatchVoices[K] = &RivalVoices[FarBatch[K].SlotIdx].Waveguide;
+            BatchParams[K] = FarBatch[K].WaveParams;
+        }
+        FCombustionWaveguideVoice::RenderFarRivalBatch4Simd(BatchVoices, BatchParams, BatchOutPtrs, FarBatchCount, Count);
+
+        // Pack MidFieldFormant biquad + NoseLp + AirLp into 4-wide SIMD across all batched Far rivals!
+        FBiquad4Simd Formant4;
+        alignas(16) float Orient4[4]   = {};
+        alignas(16) float NoseWet4[4]  = {};
+        alignas(16) float NoseCoef4[4] = {};
+        alignas(16) float NoseLp4[4]   = {};
+        alignas(16) float AirCoef4[4]  = {};
+        alignas(16) float AirLp4[4]    = {};
+        for (int32 K = 0; K < FarBatchCount; ++K)
+        {
+            FRivalVoice& RV = RivalVoices[FarBatch[K].SlotIdx];
+            Formant4.B0[K] = RV.MidFieldFormant.B0; Formant4.B1[K] = RV.MidFieldFormant.B1;
+            Formant4.B2[K] = RV.MidFieldFormant.B2; Formant4.A1[K] = RV.MidFieldFormant.A1;
+            Formant4.A2[K] = RV.MidFieldFormant.A2; Formant4.Z1[K] = RV.MidFieldFormant.Z1;
+            Formant4.Z2[K] = RV.MidFieldFormant.Z2;
+            Orient4[K]   = FarBatch[K].MidOrientGain;
+            NoseWet4[K]  = (FarBatch[K].MidNose > PS::LegacyPopPitchJitter) ? FarBatch[K].MidNoseWet : 0.f;
+            NoseCoef4[K] = FarBatch[K].MidNoseLpCoef;
+            NoseLp4[K]   = RV.MidFieldNoseLp;
+            AirCoef4[K]  = FarBatch[K].AirCoef;
+            AirLp4[K]    = RV.AirLp;
+        }
+        const VectorRegister4Float VOrient   = VectorLoadAligned(Orient4);
+        const VectorRegister4Float VNoseWet  = VectorLoadAligned(NoseWet4);
+        const VectorRegister4Float VNoseCoef = VectorLoadAligned(NoseCoef4);
+        const VectorRegister4Float VAirCoef  = VectorLoadAligned(AirCoef4);
+        VectorRegister4Float VNoseLp = VectorLoadAligned(NoseLp4);
+        VectorRegister4Float VAirLp  = VectorLoadAligned(AirLp4);
+        FBiquad4Simd::FRegState FormantReg = Formant4.BeginBlock();
+
+        alignas(16) float Wave4[4] = {};
+        alignas(16) float Filt4[4] = {};
+        for (int32 I = 0; I < Count; ++I)
+        {
+            for (int32 K = 0; K < FarBatchCount; ++K) Wave4[K] = BatchWaveBuf[K][I];
+            VectorRegister4Float VSig = FormantReg.Process(VectorMultiply(VectorLoadAligned(Wave4), VOrient));
+            VNoseLp = VectorMultiplyAdd(VNoseCoef, VectorSubtract(VSig, VNoseLp), VNoseLp);
+            VSig    = VectorMultiplyAdd(VNoseWet, VectorSubtract(VNoseLp, VSig), VSig);
+            VAirLp  = VectorMultiplyAdd(VAirCoef, VectorSubtract(VSig, VAirLp), VAirLp);
+            VectorStoreAligned(VAirLp, Filt4);
+
+            for (int32 K = 0; K < FarBatchCount; ++K)
+            {
+                FDeferredFarGt3& E = FarBatch[K];
+                FRivalVoice& RV = RivalVoices[E.SlotIdx];
+                E.GainL += E.StepGainL;
+                E.GainR += E.StepGainR;
+                E.RefGain += E.StepRefGain;
+                const float Filt = Filt4[K];
+                float ItdL = Filt, ItdR = Filt;
+                RV.Itd.Process(Filt, E.ItdDelaySamples, E.bDelayLeft, ItdL, ItdR);
+                E.OutL[I] += ItdL * E.GainL;
+                E.OutR[I] += ItdR * E.GainR;
+                const float RevSig = Filt * E.RefGain;
+                RevSendBufL[I] += RevSig * E.RevPanL;
+                RevSendBufR[I] += RevSig * E.RevPanR;
+            }
+        }
+        Formant4.EndBlock(FormantReg);
+        VectorStoreAligned(VNoseLp, NoseLp4);
+        VectorStoreAligned(VAirLp,  AirLp4);
+        for (int32 K = 0; K < FarBatchCount; ++K)
+        {
+            FDeferredFarGt3& E = FarBatch[K];
+            FRivalVoice& RV = RivalVoices[E.SlotIdx];
+            RV.MidFieldFormant.Z1 = Formant4.Z1[K];
+            RV.MidFieldFormant.Z2 = Formant4.Z2[K];
+            RV.MidFieldNoseLp = NoseLp4[K];
+            RV.AirLp = AirLp4[K];
+            RV.Gt3CrankPhase720 += E.T2CrankInc * double(Count);
+            RV.Gt3CrankPhase720 -= FMath::FloorToDouble(RV.Gt3CrankPhase720);
         }
     }
 }

@@ -81,6 +81,12 @@ public:
     }
     float GetBridgePortalSlapEnv() const { return Mixer.GetFdnPortalSlapEnv(); }
     float GetWetDiscFilmMax() const { return FMath::Max(TiresBrakes.WetDiscFilm[0], TiresBrakes.WetDiscFilm[1]); }
+    float GetFdnOverheadRumbleEnv() const { return Mixer.GetFdnOverheadRumbleEnv(); }
+    float GetFdnGrandstandCrowdEnv() const { return Mixer.GetFdnGrandstandCrowdEnv(); }
+    ECircuitAcousticId GetFdnActiveCircuitId() const { return Mixer.GetFdnActiveCircuitId(); }
+    int32 GetFdnActiveDelayLen(int32 Ch) const { return Mixer.GetFdnActiveDelayLen(Ch); }
+    float GetMonocoqueRoadEnv() const { return TiresBrakes.LastMonocoqueRoadEnv; }
+    float GetGearboxBacklashEnv() const { return PowertrainDsp.Waveguide.GbBacklashEnv; }
     const FAudioMetersSnapshot& GetBusMetersSnapshot() const { return Meters; }
     static float DetuneForCar(int32 CarIndex);
 
@@ -294,10 +300,11 @@ private:
         float AxleMicroChirpEnv[2][2] = {};
         float PrevWheelKerb[NumWheels] = {0.f, 0.f, 0.f, 0.f};
 
-        FBand AxleCarcassBp[2][2];
+        // Audio 3.0 Wave 3.0A Pillar 1: 4-wide SIMD tire carcass, dual-modal chatter & kerb resonators (FL/FR/RL/RR).
+        TourAudio::FBand4Simd AxleCarcassBp4;
         float LastCarcassHz[2][2] = {};
-        FBand AxleChatterBp0[2][2];
-        FBand AxleChatterBp1[2][2];
+        TourAudio::FBand4Simd AxleChatterBp0_4;
+        TourAudio::FBand4Simd AxleChatterBp1_4;
         float LastChatterHz[2][2] = {};
         float LastChatterQ[2][2] = {};
         float AxleGrainLp[2][2] = {};
@@ -305,13 +312,24 @@ private:
         float AxleShearLp[2][2] = {};
         float AxleShearHpLp[2][2] = {};
 
-        // Decoupled speed-independent kerb chassis thud resonators (Front 86 Hz / Rear 68 Hz).
-        FBand AxleKerbChassisBp[2][2];
+        // Decoupled speed-independent kerb chassis thud & sidewall resonators (4-wide SIMD FL/FR/RL/RR).
+        TourAudio::FBand4Simd AxleKerbChassisBp4;
         float AxleKerbRibEnv[2][2] = {};
         // Audio 2.1 Pillar D: Distance-locked per-wheel kerb rib-strike phase & sidewall impact resonators.
         float WheelKerbPhase[NumWheels] = {};
         float WheelKerbImpactEnv[NumWheels] = {};
-        FBand KerbSidewallBp[2][2];
+        TourAudio::FBand4Simd KerbSidewallBp4;
+
+        // Audio 3.0 Wave 3.0A Pillar 3: Unified 4-corner SIMD carbon-tub monocoque road tactility (45-220 Hz)
+        // + painted white-line strip buzz + crest unload rebound.
+        TourAudio::FBand4Simd MonocoqueRoadBp0_4;
+        TourAudio::FBand4Simd MonocoqueRoadBp1_4;
+        TourAudio::FBand4Simd PaintedLineBp4;
+        float MonocoqueRoadEnv[NumWheels] = {};
+        float PrevWheelLoadRatio[NumWheels] = {1.f, 1.f, 1.f, 1.f};
+        float CrestReboundEnv[NumWheels] = {};
+        float PaintedLineEnv[NumWheels] = {};
+        float LastMonocoqueRoadEnv = 0.f;
 
         // Audio 2.1 Pillar D: Post-lockup persistent wheel-synchronous flat-spot carcass thump (0 CPU when undamaged).
         float FlatSpotSeverity[NumWheels] = {};

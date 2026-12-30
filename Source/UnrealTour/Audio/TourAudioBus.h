@@ -90,6 +90,10 @@ public:
     float GetHdrPresDuckDb() const { return LastHdrPresDuckDb; }
     float GetFdnEarlyCutoffHz() const { return FdnReverb.GetActiveEarlyCutoffHz(); }
     float GetFdnPortalSlapEnv() const { return FdnReverb.GetPortalSlapEnv(); }
+    float GetFdnOverheadRumbleEnv() const { return FdnReverb.GetOverheadRumbleEnv(); }
+    float GetFdnGrandstandCrowdEnv() const { return FdnReverb.GetGrandstandCrowdEnv(); }
+    TourSound::ECircuitAcousticId GetFdnActiveCircuitId() const { return FdnReverb.GetActiveCircuitId(); }
+    int32 GetFdnActiveDelayLen(int32 Ch) const { return FdnReverb.GetActiveDelayLen(Ch); }
     float GetMasterLimiterGain() const { return LastMasterLimGain; }
     void PopulateMeters(TourSound::FAudioMetersSnapshot& Out) const;
 
@@ -144,14 +148,15 @@ private:
     bool bHdrShiftOrBackfireActive = false;
 
     // Master vehicle bus DC blocker, ballistic HDR limiter, output DC blocker & Master meters.
-    // Item 555 Clean Fusion: ultrasonic AA LPFs (>14 kHz < -48 dB on GT3 Ego/Rival/Tire/Wind) & elliptical <260 Hz GT3 mono-maker.
-    FStereoBiquad EgoUltrasonicLp;
+    // Audio 3.0 Wave 3.0A Pillar 1: 4-wide SIMD ultrasonic AA LPFs (TireL/R+WindL/R & EgoL/R+AmbL/R)
+    // and elliptical <255 Hz GT3 mono-maker.
+    FBiquad4Simd EgoAmbUltrasonicLp4;
+    FBiquad4Simd TireWindUltrasonicLp4;
     FStereoBiquad RivalUltrasonicLp;
-    FStereoBiquad TireUltrasonicLp;
-    FStereoBiquad WindUltrasonicLp;
-    FStereoBiquad AmbUltrasonicLp;
     float SubMonoSideLp1 = 0.f;
     float SubMonoHpCoef = 0.f;
+    float SubMonoHpCoefDry = 0.f;
+    float SubMonoHpCoefWet = 0.f;
     FBallisticLimiter MasterLimiter;
     float LastMasterLimGain = 1.f;
     float DcLpL = 0.f, DcLpR = 0.f;

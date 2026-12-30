@@ -119,6 +119,16 @@ enum class ESpatialZoneKind : uint8
     ForestCorridor  = 5  // Dense forest canopy corridor (Spa Ardennes, Monza Royal Park, Suzuka woodland): 45-110 ms diffuse scatter + >2.8 kHz foliage absorption
 };
 
+// Audio 3.0 Wave 3.0A Pillar 2: Circuit-aware acoustic geometry venue identity (data-driven FDN topology).
+enum class ECircuitAcousticId : uint8
+{
+    Generic             = 0, // Legacy / synthetic test default (preserves 100% pre-3.0 parity)
+    SilverstoneAirfield = 1, // Flat WWII airfield: 0.78x compact early cluster, dry dispersion, gusty crosswind
+    SpaArdennesValley   = 2, // Ardennes valley bowl: 1.35x late hillside cluster, warm pine-canopy absorption
+    SuzukaCoastalBowl   = 3, // Coastal hillside S-curves amphitheater + 3D figure-8 crossover bridge
+    MonzaRoyalPark      = 4  // Historic Royal Park masonry straight (1.05x) + Sopraelevata viaduct
+};
+
 // Wave 0 960 Hz sequential gearbox shift phase contract (matches TourUltra::EShiftAudioPhase 1:1).
 enum class EShiftPhase : uint8
 {
@@ -405,6 +415,17 @@ struct FFrame
     // (0-default preserves 100% legacy binary Hood/Far behavior on existing tests).
     float CameraYawRelRad = 0.f;       // rad, 0=behind car looking forward, +/-PI=Look-Back, +/-PI/2=side orbit
     float CameraDistM = 0.f;           // m, <= 0 falls back to legacy Hood/Far perspective flags
+    // Audio 3.0 Wave 3.0A Pillar 2: Circuit-aware venue acoustics, continuous multi-zone blend weights,
+    // Suzuka 3D overhead bridge rumble & living trackside crowd/air modulation (trailing POD, 0-default safe).
+    ECircuitAcousticId CircuitAcousticId = ECircuitAcousticId::Generic;
+    uint8 bHasMultiZoneWeights = 0u;   // 0 = legacy SpatialZone enum fallback; 1 = continuous blend weights below
+    float ZoneWallWeight = 0.f;        // [0..1] close barrier / concrete pit wall reflection weight
+    float ZoneGrandstandWeight = 0.f;  // [0..1] covered grandstand terrace reflection weight
+    float ZoneForestWeight = 0.f;      // [0..1] dense woodland canopy scatter weight
+    float ZoneUnderpassWeight = 0.f;   // [0..1] overhead concrete bridge / underpass weight
+    float ZoneValleyWeight = 0.f;      // [0..1] open hillside / valley acoustic bowl weight
+    float OverheadTrafficRumble = 0.f; // [0..1] Suzuka crossover overhead bridge deck rumble (rival dZ > 4m, XY < 25m)
+    float GrandstandCrowdExcite = 0.f; // [0..1] subtle pack-passage crowd energy near covered grandstands
 };
 static_assert(std::is_trivially_copyable_v<FFrame>, "TourSound::FFrame must remain lock-free POD");
 

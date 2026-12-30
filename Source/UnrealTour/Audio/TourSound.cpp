@@ -157,6 +157,15 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.RightWallDistanceM = FMath::IsFinite(Target.RightWallDistanceM) ? FMath::Clamp(Target.RightWallDistanceM, -1.f, 100.f) : -1.f;
     State.CameraYawRelRad = FMath::IsFinite(Target.CameraYawRelRad) ? FMath::Clamp(Target.CameraYawRelRad, -UE_PI, UE_PI) : 0.f;
     State.CameraDistM = FMath::IsFinite(Target.CameraDistM) ? FMath::Clamp(Target.CameraDistM, 0.f, 60.f) : 0.f;
+    State.CircuitAcousticId = Target.CircuitAcousticId;
+    State.bHasMultiZoneWeights = Target.bHasMultiZoneWeights;
+    State.ZoneWallWeight = Unit(FMath::IsFinite(Target.ZoneWallWeight) ? Target.ZoneWallWeight : 0.f);
+    State.ZoneGrandstandWeight = Unit(FMath::IsFinite(Target.ZoneGrandstandWeight) ? Target.ZoneGrandstandWeight : 0.f);
+    State.ZoneForestWeight = Unit(FMath::IsFinite(Target.ZoneForestWeight) ? Target.ZoneForestWeight : 0.f);
+    State.ZoneUnderpassWeight = Unit(FMath::IsFinite(Target.ZoneUnderpassWeight) ? Target.ZoneUnderpassWeight : 0.f);
+    State.ZoneValleyWeight = Unit(FMath::IsFinite(Target.ZoneValleyWeight) ? Target.ZoneValleyWeight : 0.f);
+    State.OverheadTrafficRumble = Unit(FMath::IsFinite(Target.OverheadTrafficRumble) ? Target.OverheadTrafficRumble : 0.f);
+    State.GrandstandCrowdExcite = Unit(FMath::IsFinite(Target.GrandstandCrowdExcite) ? Target.GrandstandCrowdExcite : 0.f);
     State.Road = Target.Road;
 
     Gt3TurboSpoolPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
@@ -606,6 +615,15 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         else if (State.CameraYawRelRad < -UE_PI) State.CameraYawRelRad += 2.f * UE_PI;
         const float TargetCamDist = FMath::IsFinite(Target.CameraDistM) ? FMath::Clamp(Target.CameraDistM, 0.f, 60.f) : 0.f;
         State.CameraDistM += SubSlow * (TargetCamDist - State.CameraDistM);
+        State.CircuitAcousticId = Target.CircuitAcousticId;
+        State.bHasMultiZoneWeights = Target.bHasMultiZoneWeights;
+        State.ZoneWallWeight += SubSlow * (Unit(FMath::IsFinite(Target.ZoneWallWeight) ? Target.ZoneWallWeight : 0.f) - State.ZoneWallWeight);
+        State.ZoneGrandstandWeight += SubSlow * (Unit(FMath::IsFinite(Target.ZoneGrandstandWeight) ? Target.ZoneGrandstandWeight : 0.f) - State.ZoneGrandstandWeight);
+        State.ZoneForestWeight += SubSlow * (Unit(FMath::IsFinite(Target.ZoneForestWeight) ? Target.ZoneForestWeight : 0.f) - State.ZoneForestWeight);
+        State.ZoneUnderpassWeight += SubFast * (Unit(FMath::IsFinite(Target.ZoneUnderpassWeight) ? Target.ZoneUnderpassWeight : 0.f) - State.ZoneUnderpassWeight);
+        State.ZoneValleyWeight += SubSlow * (Unit(FMath::IsFinite(Target.ZoneValleyWeight) ? Target.ZoneValleyWeight : 0.f) - State.ZoneValleyWeight);
+        State.OverheadTrafficRumble += SubFast * (Unit(FMath::IsFinite(Target.OverheadTrafficRumble) ? Target.OverheadTrafficRumble : 0.f) - State.OverheadTrafficRumble);
+        State.GrandstandCrowdExcite += SubSlow * (Unit(FMath::IsFinite(Target.GrandstandCrowdExcite) ? Target.GrandstandCrowdExcite : 0.f) - State.GrandstandCrowdExcite);
     }
 
     Mixer.BeginSubBlock(SubCount);
@@ -741,7 +759,13 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
             const float Prox = Unit(1.f - State.WallDistanceM / FMath::Max(State.WallMaxDistM, 1.f));
             ZoneTireSend = FMath::Max(ZoneTireSend, Prox * 0.40f * State.WallReflScale * HoodAtten);
         }
-        if (State.SpatialZone == ESpatialZoneKind::Grandstand)
+        if (State.bHasMultiZoneWeights != 0u)
+        {
+            ZoneTireSend = FMath::Max(ZoneTireSend, State.ZoneGrandstandWeight * 0.36f * HoodAtten);
+            ZoneTireSend = FMath::Max(ZoneTireSend, State.ZoneWallWeight * 0.28f * HoodAtten);
+            ZoneTireSend = FMath::Max(ZoneTireSend, State.ZoneUnderpassWeight * 0.62f * FMath::Lerp(0.80f, 1.0f, Unit(EffWetForReverb)));
+        }
+        else if (State.SpatialZone == ESpatialZoneKind::Grandstand)
         {
             ZoneTireSend = FMath::Max(ZoneTireSend, 0.36f * HoodAtten);
         }

@@ -45,6 +45,44 @@ inline constexpr float DamperValveDecaySec     = 0.032f;   // s
 }
 
 // =============================================================================
+// Audio 3.0 Wave 3.0A Pillar 3: Unified 4-Corner Carbon-Tub Monocoque Road
+// Tactility (45-220 Hz) — continuous SuspVelMps, HeightRangeM micro-roughness,
+// painted white-line strips (SurfaceKind == 6) & crest unload rebound.
+// =============================================================================
+namespace MonocoqueRoadAcoustics
+{
+inline constexpr float MinSpeedKph             = 3.0f;     // km/h, exact 0.0 bypass at standstill
+inline constexpr float FullSpeedKph            = 45.0f;    // km/h
+inline constexpr float SuspVelOnsetMps         = 0.06f;    // m/s, continuous road undulation onset
+inline constexpr float SuspVelFullMps          = 0.48f;    // m/s, brisk circuit bump saturation
+inline constexpr float MicroRoughnessOnsetM    = 0.002f;   // m (2 mm), glass-smooth floor
+inline constexpr float MicroRoughnessFullM     = 0.025f;   // m (25 mm), coarse/broken asphalt crown
+inline constexpr float LowModeHz[4]            = { 64.0f,  68.0f,  54.0f,  58.0f };  // FL, FR, RL, RR carbon tub fundamental
+inline constexpr float MidModeHz[4]            = {155.0f, 164.0f, 132.0f, 140.0f };  // FL, FR, RL, RR 2nd structural mode
+inline constexpr float LowModeQ                = 1.55f;
+inline constexpr float MidModeQ                = 1.85f;
+inline constexpr float LowModeWeight           = 0.86f;
+inline constexpr float MidModeWeight           = 0.52f;
+inline constexpr float RoadRoughnessMasterGain = 0.74f;    // calibrated for >= +3 dB rough vs smooth contrast
+inline constexpr float HoodConductionBoost     = 1.48f;    // +3.4 dB tub structural coupling in Hood/Cockpit
+inline constexpr float ChaseConductionScale    = 0.72f;    // Chase exterior radiation balance
+inline constexpr float SmoothAtkRateHz         = 44.0f;    // 1/s
+inline constexpr float SmoothRelRateHz         = 18.0f;    // 1/s
+inline constexpr float DriveSaturation         = 1.25f;
+
+// Painted white-line / track-edge strip buzz (SurfaceKind == 6)
+inline constexpr float PaintedLineHz[4]        = {340.0f, 365.0f, 300.0f, 322.0f };
+inline constexpr float PaintedLineQ            = 2.15f;
+inline constexpr float PaintedLineGain         = 0.36f;
+
+// Crest unload suspension top-out / rebound thump (Eau Rouge / Schwedenkreuz crests)
+inline constexpr float CrestReboundVelThreshMps = -0.18f;  // m/s (negative = rapid wheel extension/unload)
+inline constexpr float CrestLoadDropThresh     = 0.22f;    // normalized Fz/Fz_nom sudden unload
+inline constexpr float CrestReboundDecaySec    = 0.048f;   // s
+inline constexpr float CrestReboundGain        = 0.44f;
+}
+
+// =============================================================================
 // Brake Disc & Pad Material Acoustic Profile (Cast-Iron GT3 vs Carbon-Ceramic SU7)
 // =============================================================================
 struct FBrakeMaterialAcousticProfile

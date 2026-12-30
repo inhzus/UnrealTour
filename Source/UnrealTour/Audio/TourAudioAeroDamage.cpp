@@ -219,7 +219,7 @@ void FVoice::RenderAeroWindSubBlock(int32 Count)
     for (int32 I = 0; I < Count; ++I)
     {
         float WL = 0.f, WR = 0.f;
-        SampleLoopCubic(Bank->TrackAeroWind, WindPos, WindStep, WL, WR);
+        SampleLoopLinearStereo(Bank->TrackAeroWind, WindPos, WindStep, WL, WR);
 
         const float GustNz = Rng.NextSigned();
         GustLp1 += GustLpCoef * (GustNz - GustLp1);

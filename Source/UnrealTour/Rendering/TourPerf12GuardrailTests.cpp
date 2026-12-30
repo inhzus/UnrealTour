@@ -34,9 +34,9 @@ namespace TourPerf12Guardrails
 	inline constexpr float ExpectedEpicRtCullRadiusCm           = 26000.0f;
 	inline constexpr float ExpectedEpicRtCullAngleDeg           = 1.0f;
 	inline constexpr int32 ExpectedEpicRadianceCacheEnable      = 1;
-	inline constexpr float ExpectedEpicRadianceCacheMinRough    = 0.32f;
+	inline constexpr float ExpectedEpicRadianceCacheMinRough    = 0.24f; // Visuals 3.0 Wave 2: overlaps MaxRoughnessToTraceClamp=0.36
 	inline constexpr float MinSafeRadianceCacheMinRoughness     = 0.16f; // strictly forbids aggressive 0.10 darkening
-	inline constexpr float ExpectedEpicRadianceCacheMaxRough    = 0.45f;
+	inline constexpr float ExpectedEpicRadianceCacheMaxRough    = 0.38f;
 	inline constexpr float ExpectedEpicRadianceCacheMinDistCm   = 400.0f;
 	inline constexpr float ExpectedEpicRadianceCacheMaxDistCm   = 1600.0f;
 	inline constexpr float ExpectedEpicVsmLocalLodBias          = 2.0f;
@@ -146,11 +146,11 @@ bool FTourPerf12GuardrailTest::RunTest(const FString&)
 		TestTrue(TEXT("P1.2-A1: ReflectionQuality@3 RadianceCache == 1"),
 			ScalabilityIni.GetInt(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache"), EpicRadCache)
 			&& EpicRadCache == ExpectedEpicRadianceCacheEnable);
-		TestTrue(TEXT("P1.2-A1: ReflectionQuality@3 RadianceCache.MinRoughness == 0.32 (>= 0.16 anti-darkening guard)"),
+		TestTrue(TEXT("P1.2-A1/V30-W2: ReflectionQuality@3 RadianceCache.MinRoughness == 0.24 (>= 0.16 anti-darkening guard)"),
 			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache.MinRoughness"), EpicMinRough)
 			&& EpicMinRough >= MinSafeRadianceCacheMinRoughness
 			&& FMath::IsNearlyEqual(EpicMinRough, ExpectedEpicRadianceCacheMinRough, 1.e-4f));
-		TestTrue(TEXT("P1.2-A1: ReflectionQuality@3 RadianceCache.MaxRoughness == 0.45"),
+		TestTrue(TEXT("P1.2-A1/V30-W2: ReflectionQuality@3 RadianceCache.MaxRoughness == 0.38"),
 			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache.MaxRoughness"), EpicMaxRough)
 			&& FMath::IsNearlyEqual(EpicMaxRough, ExpectedEpicRadianceCacheMaxRough, 1.e-4f));
 		TestTrue(TEXT("P1.2-A1: ReflectionQuality@3 RadianceCache.MinTraceDistance == 400"),

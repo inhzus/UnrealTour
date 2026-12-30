@@ -110,6 +110,9 @@ namespace TourTrackRegistry
         // (defaults match TourLookDev neutral baseline so Silverstone/Spa/Suzuka are bit-identical)
         bool bOverrideLowerHemisphereTint = false;
         FLinearColor LowerHemisphereTint = FLinearColor(0.16f, 0.15f, 0.135f);
+        // Visuals 3.0 Wave 1: Circuit-specific physical ground albedo & broadband atmospheric turbidity (tau)
+        FLinearColor PhysicalGroundAlbedo = FLinearColor(0.160f, 0.150f, 0.135f);
+        float AtmosphericTurbidity = 0.215f;
         float OnTrackExposureBiasOffset = 0.0f;
         float OnTrackAutoExposureSpeedUp = 2.5f;
         float OnTrackAutoExposureSpeedDown = 1.2f;

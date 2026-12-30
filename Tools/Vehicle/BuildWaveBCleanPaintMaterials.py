@@ -30,6 +30,7 @@ import sys
 import unreal as u
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import VehicleMicroFlakeHelper as vflake
 import VehicleWetnessHelper as vwet
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -184,9 +185,10 @@ def build_wave_b_body_material(spec, paint_mask_tex, clean_base_tex):
         mat_name, dest, u.Material, u.MaterialFactoryNew()
     )
     lib.delete_all_material_expressions(mat)
-    mat.set_editor_property("two_sided", True)
-    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
-    mat.set_editor_property("opacity_mask_clip_value", 0.333)
+    # Visuals 3.0 Wave 2: Primary painted GT3 shell runs BLEND_OPAQUE + two_sided=False for Early-Z
+    # and fast HWRT reflections (alpha-cutout grille meshes route into sibling M_*_GrilleMasked).
+    mat.set_editor_property("two_sided", False)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
     mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
 
     multi_uv = spec["multi_uv"]
@@ -230,25 +232,26 @@ def build_wave_b_body_material(spec, paint_mask_tex, clean_base_tex):
     )
     wire(normal_ws, local_normal, "")
 
-    # Procedural micro-surface detail (GT7 metallic flake sparkle + 2x2 twill satin carbon weave)
+    flake_tex = vflake.create_flake_tex_object(mat, -940, 1020)
+
+    # Visuals 3.0 Wave 2: Mip-filtered stochastic metallic micro-flake + 2x2 twill carbon weave
     # Returns float4(flakeMul, flakeRoughDelta, carbonColorMul, carbonRoughDelta)
     micro_detail = custom(
-        mat, -640, 1000, "GT7 flake sparkle & 2x2 carbon twill weave", """
+        mat, -640, 1000, "Visuals 3.0 Mip-filtered flake sparkle & 2x2 carbon twill weave", """
 float ndv = saturate(dot(normalize(N), normalize(V)));
+float3 an = abs(normalize(LN));
+float2 uv = (an.z > an.x && an.z > an.y) ? LP.xy : ((an.y > an.x) ? LP.xz : LP.yz);
+
 float flakeMul = 1.0;
 float flakeRough = 0.0;
 if (Flake > 0.01)
 {
-    float3 cell = floor(LP * 7.5);
-    float h1 = frac(sin(dot(cell, float3(127.1, 311.7, 74.7))) * 43758.5453);
-    float h2 = frac(sin(dot(cell, float3(269.5, 183.3, 246.1))) * 43758.5453);
-    float sp = pow(h1, 14.0) * (0.40 + 0.60 * ndv) * (0.75 + 0.50 * h2);
-    flakeMul += Flake * sp * 0.16;
-    flakeRough -= Flake * sp * 0.018;
+    float3 fN = Texture2DSample(FlakeTex, FlakeTexSampler, uv * (1.0 / 4.8)).xyz * 2.0 - 1.0;
+    float sp = saturate(length(fN.xy) * 2.4) * (0.45 + 0.55 * ndv);
+    flakeMul += Flake * sp * 0.09;
+    flakeRough -= Flake * sp * 0.014;
 }
 
-float3 an = abs(normalize(LN));
-float2 uv = (an.z > an.x && an.z > an.y) ? LP.xy : ((an.y > an.x) ? LP.xz : LP.yz);
 float2 ruv = float2(uv.x * 0.866 - uv.y * 0.5, uv.x * 0.5 + uv.y * 0.866) * 1.90;
 // Distance anti-aliasing fade: preserves crisp 2x2 weave in Showroom & close-ups while
 // eliminating high-frequency moire shimmer on thin carbon endplates/mirrors at Far Chase.
@@ -269,7 +272,37 @@ float carbonMul = lerp(carbonMulAvg, carbonMulRaw, weaveFade);
 float carbonRough = lerp(0.08, -0.05, towCrown) * weaveFade;
 return float4(flakeMul, flakeRough, carbonMul, carbonRough);
 """,
-        4, LP=local_pos, LN=local_normal, N=normal_ws, V=cam_vec, Flake=flake_strength,
+        4, LP=local_pos, LN=local_normal, N=normal_ws, V=cam_vec, Flake=flake_strength, FlakeTex=flake_tex,
+    )
+
+    # Bottom-layer tangent-space micro-normal (mip-filtered metallic flake on paint + 2x2 twill carbon weave on carbon)
+    bottom_nrm = custom(
+        mat, -280, 560, "Visuals 3.0 ClearCoatBottomNormal (BaseNormal + carbon weave + micro-flake)", """
+float3 an = abs(normalize(LN));
+float2 uv = (an.z > an.x && an.z > an.y) ? LP.xy : ((an.y > an.x) ? LP.xz : LP.yz);
+float2 addXY = float2(0.0, 0.0);
+
+float gCarbon = saturate(PMask.g);
+float rPaint = lerp(1.0 - gCarbon, saturate(PMask.r), saturate(Repaint));
+if (Flake > 0.01 && rPaint > 0.01)
+{
+    float3 fN = Texture2DSample(FlakeTex, FlakeTexSampler, uv * (1.0 / 4.8)).xyz * 2.0 - 1.0;
+    addXY += fN.xy * (Flake * rPaint * 0.20);
+}
+if (gCarbon > 0.01)
+{
+    float2 ruv = float2(uv.x * 0.866 - uv.y * 0.5, uv.x * 0.5 + uv.y * 0.866) * 1.90;
+    float weaveFade = 1.0 - smoothstep(0.18, 0.55, max(fwidth(ruv.x), fwidth(ruv.y)));
+    float2 f = frac(ruv);
+    float2 id = floor(ruv);
+    float isWarp = step(0.5, frac((id.x + id.y) * 0.25));
+    float uAcross = isWarp > 0.5 ? f.y : f.x;
+    float slope = (uAcross - 0.5) * 0.28 * weaveFade * gCarbon;
+    addXY += (isWarp > 0.5) ? float2(slope, -slope * 0.35) : float2(-slope * 0.35, slope);
+}
+return normalize(float3(BaseN.x + addXY.x, BaseN.y + addXY.y, max(BaseN.z, 0.25)));
+""",
+        3, BaseN=(nrm, "RGB"), LP=local_pos, LN=local_normal, PMask=(pmask, "RGB"), Repaint=repaint, Flake=flake_strength, FlakeTex=flake_tex,
     )
 
     # M2 Dynamic Vehicle Wetness: top micro-droplets + side speed-driven diagonal rivulets (0 cost/change when dry/Showroom)
@@ -480,15 +513,59 @@ return float4(outMetal, outRough, outCoat, outCoatR);
     output(ao_node, "AMBIENT_OCCLUSION", "R")
     wet_nrm = vwet.apply_wetness_to_normal(mat, (nrm, "RGB"), veh_wet, x=140, y=220)
     output(wet_nrm, "NORMAL")
-
-    # Preserve exact masked alpha cutout from BaseColorTex.A
-    op_mul = expression(mat, "Multiply", -280, 320)
-    wire(base, op_mul, "A", "A")
-    wire(opacity_scale, op_mul, "B")
-    output(op_mul, "OPACITY_MASK")
+    vflake.wire_clearcoat_bottom_normal(mat, bottom_nrm, 140, 440)
 
     assert assets.save_loaded_asset(mat, False), f"Failed saving {mat_path}"
-    u.log(f"[WaveBMat] Saved upgraded dual-path material {mat_path}")
+    u.log(f"[WaveBMat] Saved upgraded Visuals 3.0 OPAQUE dual-normal material {mat_path}")
+    return mat
+
+
+def build_grille_masked_material(spec):
+    """Visuals 3.0 Wave 2: Dedicated lean BLEND_MASKED + two_sided=True material for split GT3 grille cutouts."""
+    dest = spec["dest"]
+    prefix = spec["prefix"]
+    mat_name = f"M_{prefix}_GrilleMasked"
+    mat_path = f"{dest}/{mat_name}"
+
+    base_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_BaseColor")
+    mr_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_MetallicRoughness")
+    nrm_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_Normal")
+    assert base_tex and mr_tex and nrm_tex, f"Missing existing BODY textures for {prefix}"
+
+    mat = assets.load_asset(mat_path) if assets.does_asset_exist(mat_path) else asset_tools.create_asset(
+        mat_name, dest, u.Material, u.MaterialFactoryNew()
+    )
+    lib.delete_all_material_expressions(mat)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
+    mat.set_editor_property("opacity_mask_clip_value", 0.333)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+
+    multi_uv = spec["multi_uv"]
+    base = tex_param(mat, "BaseColorTex", base_tex, 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -600, -300)
+    mr = tex_param(mat, "MRTex", mr_tex, 1 if multi_uv else 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -600, 0)
+    nrm = tex_param(mat, "NormalTex", nrm_tex, 2 if multi_uv else 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -600, 300)
+    ao_node = tex_param(mat, "AOTex", mr_tex, 3, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -600, 560) if multi_uv else mr
+
+    output(base, "BASE_COLOR", "RGB")
+    output(mr, "METALLIC", "B")
+    output(mr, "ROUGHNESS", "G")
+    output(ao_node, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    output(base, "OPACITY_MASK", "A")
+
+    assert assets.save_loaded_asset(mat, False), f"Failed saving {mat_path}"
+    u.log(f"[WaveBMat] Saved split masked grille material {mat_path}")
+
+    # Create sibling UMaterialInstanceConstant (MI_*_GrilleMasked) so every GT3 shell slot binds an MI
+    mi_name = f"MI_{prefix}_GrilleMasked"
+    mi_path = f"{dest}/{mi_name}"
+    mi = assets.load_asset(mi_path) if assets.does_asset_exist(mi_path) else asset_tools.create_asset(
+        mi_name, dest, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew()
+    )
+    lib.set_material_instance_parent(mi, mat)
+    assert assets.save_loaded_asset(mi, False), f"Failed saving {mi_path}"
+    u.log(f"[WaveBMat] Saved split masked grille MI {mi_path}")
     return mat
 
 
@@ -557,6 +634,7 @@ def main():
             )
 
         body_mat = build_wave_b_body_material(spec, pm_tex, cb_tex)
+        build_grille_masked_material(spec)
         update_body_instance(spec, body_mat, pm_tex, cb_tex)
 
     u.log("[WaveBMat] All 5 FIA GT3 Wave B textures & dual-path shaders built successfully!")

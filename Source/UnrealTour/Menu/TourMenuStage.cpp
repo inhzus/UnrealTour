@@ -1,4 +1,5 @@
 #include "TourMenuStage.h"
+#include "../Rendering/TourRadiometry.h"
 #include "TourMenuModel.h"
 #include "TourMenuSafeFrame.h"
 #include "../Vehicle/TourCarBody.h"
@@ -1030,7 +1031,7 @@ void ATourMenuStage::ConfigureStudioLights()
         StudioOverhead->SetBarnDoorAngle(52.f);
         StudioOverhead->SetBarnDoorLength(40.f);
         StudioOverhead->SetLightColor(FLinearColor(0.99f, 0.99f, 1.0f));
-        StudioOverhead->SetIntensity(24.f);
+        StudioOverhead->SetIntensity(TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::ShowroomOverheadSoftboxPhysicalCd));
         StudioOverhead->SetSpecularScale(1.30f);
         StudioOverhead->SetCastShadows(true);
         StudioOverhead->ShadowResolutionScale = 0.5f;
@@ -1049,7 +1050,7 @@ void ATourMenuStage::ConfigureStudioLights()
         StudioKey->SetSourceHeight(180.f);
         StudioKey->SetBarnDoorAngle(54.f);
         StudioKey->SetLightColor(FLinearColor(0.98f, 0.988f, 1.0f));
-        StudioKey->SetIntensity(17.5f);
+        StudioKey->SetIntensity(TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::ShowroomKeySoftboxPhysicalCd));
         StudioKey->SetSpecularScale(1.55f);
         StudioKey->SetCastShadows(false);
         StudioKey->SetCastVolumetricShadow(false);
@@ -1066,7 +1067,7 @@ void ATourMenuStage::ConfigureStudioLights()
         StudioRim->SetSourceHeight(105.f);
         StudioRim->SetBarnDoorAngle(44.f);
         StudioRim->SetLightColor(FLinearColor(0.86f, 0.93f, 1.0f));
-        StudioRim->SetIntensity(22.f);
+        StudioRim->SetIntensity(TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::ShowroomRimSoftboxPhysicalCd));
         StudioRim->SetSpecularScale(1.55f);
         StudioRim->SetIndirectLightingIntensity(0.f);
         StudioRim->SetCastShadows(false);

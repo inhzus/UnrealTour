@@ -119,17 +119,29 @@ namespace TourAtmosphere
         bool bResolvedFromAuto = true;       // True when resolved from Auto setting
         bool bDeterministicFallback = false; // True when CI/automation fallback forced Noon
         int32 LocalHourUsed = -1;            // 0..23 (-1 when manual or deterministic fallback)
+        // Visuals 3.0 Wave 1: Optional continuous solar arc override (e.g. Golden Hour 5 deg, Twilight 1 deg)
+        bool bUseCustomSolarArc = false;
+        float SolarElevationDeg = 48.0f;     // deg above horizon [-4..85]
+        float SolarAzimuthDeg = -46.0f;      // deg world yaw [-180..180]
 
         bool VisualEquals(const FTourResolvedAtmosphere& O) const
         {
-            return TimeOfDay == O.TimeOfDay && Weather == O.Weather;
+            return TimeOfDay == O.TimeOfDay && Weather == O.Weather
+                && bUseCustomSolarArc == O.bUseCustomSolarArc
+                && (!bUseCustomSolarArc
+                    || (FMath::IsNearlyEqual(SolarElevationDeg, O.SolarElevationDeg, 1.e-2f)
+                        && FMath::IsNearlyEqual(SolarAzimuthDeg, O.SolarAzimuthDeg, 1.e-2f)));
         }
         bool operator==(const FTourResolvedAtmosphere& O) const
         {
             return TimeOfDay == O.TimeOfDay && Weather == O.Weather
                 && bResolvedFromAuto == O.bResolvedFromAuto
                 && bDeterministicFallback == O.bDeterministicFallback
-                && LocalHourUsed == O.LocalHourUsed;
+                && LocalHourUsed == O.LocalHourUsed
+                && bUseCustomSolarArc == O.bUseCustomSolarArc
+                && (!bUseCustomSolarArc
+                    || (FMath::IsNearlyEqual(SolarElevationDeg, O.SolarElevationDeg, 1.e-2f)
+                        && FMath::IsNearlyEqual(SolarAzimuthDeg, O.SolarAzimuthDeg, 1.e-2f)));
         }
         bool operator!=(const FTourResolvedAtmosphere& O) const { return !(*this == O); }
     };
@@ -143,6 +155,8 @@ namespace TourAtmosphere
         bool bHasWeatherRate   = false;
         bool bHasWeatherSeed   = false;
         bool bHasMockLocalHour = false;
+        bool bHasSolarElevation = false;
+        bool bHasSolarAzimuth   = false;
 
         ETourTimeOfDaySetting    TimeOfDay     = ETourTimeOfDaySetting::Auto;
         ETourWeather             Weather       = ETourWeather::Clear;
@@ -150,6 +164,8 @@ namespace TourAtmosphere
         ETourWeatherRate         WeatherRate   = ETourWeatherRate::Auto;
         uint32                   WeatherSeed   = DefaultWeatherSeed;
         int32                    MockLocalHour = -1;
+        float                    SolarElevationDeg = 48.0f;
+        float                    SolarAzimuthDeg   = -46.0f;
     };
 
     // --- Pure deterministic 24-hour local clock -> 3-period mapping ---
@@ -458,6 +474,18 @@ namespace TourAtmosphere
             Out.bHasMockLocalHour = true;
             Out.MockLocalHour = ParsedHour;
         }
+        float ParsedElev = 0.0f;
+        if (FParse::Value(Args, TEXT("TourSunElevation="), ParsedElev) && FMath::IsFinite(ParsedElev))
+        {
+            Out.bHasSolarElevation = true;
+            Out.SolarElevationDeg = FMath::Clamp(ParsedElev, -4.0f, 85.0f);
+        }
+        float ParsedAz = 0.0f;
+        if (FParse::Value(Args, TEXT("TourSunAzimuth="), ParsedAz) && FMath::IsFinite(ParsedAz))
+        {
+            Out.bHasSolarAzimuth = true;
+            Out.SolarAzimuthDeg = FMath::UnwindDegrees(ParsedAz);
+        }
         return Out;
     }
 
@@ -548,7 +576,8 @@ namespace TourAtmosphere
         return Out;
     }
 
-    // Runtime entry point: samples local OS clock while respecting -TourMockLocalHour=<0..23> and determinism guard.
+    // Runtime entry point: samples local OS clock while respecting -TourMockLocalHour=<0..23>,
+    // -TourSunElevation=<deg>, -TourSunAzimuth=<deg>, and determinism guard.
     inline FTourResolvedAtmosphere ResolveAtmosphereNow(
         const FTourAtmosphereSelection& Selection,
         const TCHAR* CmdLine = nullptr)
@@ -558,7 +587,20 @@ namespace TourAtmosphere
         const int32 MockHour = Cli.bHasMockLocalHour ? Cli.MockLocalHour : -1;
         const bool bDet = ShouldUseDeterministicAutoFallback(Args);
         const int32 WallHour = (MockHour >= 0 || bDet) ? 12 : FDateTime::Now().GetHour();
-        return ResolveAtmosphere(Selection, WallHour, bDet, MockHour);
+        FTourResolvedAtmosphere Resolved = ResolveAtmosphere(Selection, WallHour, bDet, MockHour);
+        if (Cli.bHasSolarElevation || Cli.bHasSolarAzimuth)
+        {
+            Resolved.bUseCustomSolarArc = true;
+            Resolved.SolarElevationDeg = Cli.bHasSolarElevation
+                ? Cli.SolarElevationDeg
+                : (Resolved.TimeOfDay == ETourResolvedTimeOfDay::Dusk ? 9.5f
+                   : (Resolved.TimeOfDay == ETourResolvedTimeOfDay::Morning ? 16.0f : 48.0f));
+            Resolved.SolarAzimuthDeg = Cli.bHasSolarAzimuth
+                ? Cli.SolarAzimuthDeg
+                : (Resolved.TimeOfDay == ETourResolvedTimeOfDay::Dusk ? -126.0f
+                   : (Resolved.TimeOfDay == ETourResolvedTimeOfDay::Morning ? 64.0f : -46.0f));
+        }
+        return Resolved;
     }
 }
 

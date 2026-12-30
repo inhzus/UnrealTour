@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "../Rendering/TourRadiometry.h"
 #include "TourVehicleTypes.h"
 #include "GameFramework/Actor.h"
 #include "TourCarBody.generated.h"
@@ -138,10 +139,10 @@ public:
 	};
 
 	// Named photometric constants for physical inverse-squared rear taillight RectLights (Candelas).
-	// Calibrated in 4K Epic ACES (Sun=1.8..3.0 in rain) so wet-road specular ribbons are rich deep crimson
-	// with ZERO pink-white overexposure and ZERO circular red floor discs.
-	static constexpr float RearRectBrakePeakCandelas = 4.2f;       // cd, total brake-bar peak (rich crimson, zero pink clip)
-	static constexpr float RearRectRainStrobePeakCandelas = 1.8f;  // cd, GT3-only 4 Hz FIA rain-light ON-pulse peak
+	// Visuals 3.0 Wave 1+2: Sourced from physical SI candelas in TourRadiometry for both Wet & Dry Dusk.
+	static constexpr float RearRectBrakePeakCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::RearBrakeRectPeakPhysicalCd);
+	static constexpr float RearRectDryDuskBrakePeakCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::RearBrakeRectDryDuskPhysicalCd);
+	static constexpr float RearRectRainStrobePeakCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::RearRainStrobePeakPhysicalCd);
 	static constexpr float RearRectRivalRoleScale = 0.85f;         // dimensionless, rival car intensity scale
 	static constexpr float RearRectDualBarSplit = 0.55f;           // dimensionless, per-bar share for dual-bar cars
 	static constexpr float RearRectActiveThresholdCd = 0.02f;      // cd, visibility gate preventing idle ground wash
@@ -155,35 +156,31 @@ public:
 		float RainStrobePulse,
 		bool bIsGT3,
 		bool bIsFocusCar,
-		bool bDualBars);
+		bool bDualBars,
+		bool bWetRoad = true);
 
-	// Item 553 Option 2A: Physical inverse-squared GT3 endurance low-beam headlight constants
-	// (eliminates flat non-inverse-squared cartoon triangle beams and dry pit-wall specular blasts).
+	// Item 553 Option 2A + Visuals 3.0 Wave 1/2: Physical inverse-squared GT3 endurance low-beam headlights
 	static constexpr float FocusHeadlightDipPitchDeg = -4.2f;       // deg, grounded road dip
 	static constexpr float FocusHeadlightInnerConeDeg = 8.0f;       // deg, soft central beam core
 	static constexpr float FocusHeadlightOuterConeDeg = 36.0f;      // deg, wide soft penumbra (zero sharp triangle edge)
 	static constexpr float FocusHeadlightSourceRadiusCm = 10.0f;    // cm, compact LED projector lens
 	static constexpr float FocusHeadlightDryRadiusCm = 3800.0f;     // cm (38 m), dry dusk low-beam reach
 	static constexpr float FocusHeadlightWetRadiusCm = 5200.0f;     // cm (52 m), wet/rain penetration reach
-	static constexpr float FocusHeadlightDryMinCandelas = 45.0f;    // cd, subtle dry dusk low-beam fill
-	static constexpr float FocusHeadlightDryMaxCandelas = 65.0f;    // cd, dusk overcast low-beam fill
-	static constexpr float FocusHeadlightWetMinCandelas = 115.0f;   // cd, light rain inverse-squared road illumination
-	static constexpr float FocusHeadlightWetMaxCandelas = 210.0f;   // cd, heavy rain inverse-squared road illumination
+	static constexpr float FocusHeadlightDryMinCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::FocusHeadlightDryMinPhysicalCd);
+	static constexpr float FocusHeadlightDryMaxCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::FocusHeadlightDryMaxPhysicalCd);
+	static constexpr float FocusHeadlightWetMinCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::FocusHeadlightWetMinPhysicalCd);
+	static constexpr float FocusHeadlightWetMaxCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::FocusHeadlightWetMaxPhysicalCd);
+	static constexpr float RivalHeadlightDryDuskCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::RivalHeadlightDryDuskPhysicalCd);
+	static constexpr float RivalHeadlightWetCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::RivalHeadlightWetPhysicalCd);
+	static constexpr float RivalHeadlightRadiusCm = 2800.0f;        // cm (28 m), close-rival forward road pool
 	static constexpr float FocusHeadlightWetSpecularScale = 0.45f;  // restrained wet specular (no wall/wing blowout)
-	static constexpr float FocusHeadlightDrySpecularScale = 0.25f;  // subtle dry low-beam specular
-	static constexpr float FocusHeadlightWetReflectThresh = 0.10f;  // [0..1], enable SetAffectReflection only on wet road
+	static constexpr float FocusHeadlightDrySpecularScale = 0.25f;  // subtle dry low-beam specular (Wave 2 reflection enabled)
+	static constexpr float FocusHeadlightWetReflectThresh = 0.10f;  // [0..1], wet vs dry road threshold
 	static constexpr float FocusHeadlightLeadCloseDistCm = 1000.0f; // cm (10 m), min close-following attenuation floor
 	static constexpr float FocusHeadlightLeadFarDistCm = 2000.0f;   // cm (20 m), full unattenuated beam distance
 	static constexpr float FocusHeadlightLeadMinAtten = 0.08f;      // 8% floor prevents blowing out leading car rear
 
-	// Wave 2A / Item 446 / Item 458 / Item 484 Q2 / Item 553 Option 2A weather lighting & M2 wetness synchronization:
-	//  - Sets staggered FIA 4 Hz rain-light phase offset (CarIndex * 0.19 s) on GT3 BRAKELIGHT MID
-	//  - Pushes live per-car CarSpeedMps onto Paint & Glass MIDs for M2 side rivulet airflow slant
-	//  - Preserves >35 m headlights in rain / M_Gt3Mirror
-	//  - Enables 2 non-shadow IES-profiled endurance SpotLights ONLY on the focus car
-	//  - Drives physical horizontal URectLightComponent taillight reflection bar(s) with separated
-	//    BrakeIntensity & 4 Hz FIA RainStrobePulse (zero idle red floor / zero circular SpotLight disc)
-	//  - Enables directional lens glare cards + subtle wet ground pools on rivals in rain (0 headlight dynamic lights)
+	// Wave 2A / Item 446 / Item 458 / Item 484 Q2 / Item 553 Option 2A / Visuals 3.0 Wave 2 weather lighting:
 	void SetWeatherLightingState(
 		int32 InCarIndex,
 		bool bInIsFocusCar,
@@ -198,7 +195,8 @@ public:
 		float InBrakeDrive = -1.0f,
 		float InRainStrobeDrive = -1.0f,
 		bool bInUseExternalBatchedHalos = false,
-		float InGlobalWetness = -1.0f);
+		float InGlobalWetness = -1.0f,
+		bool bInAllowRivalHeadlightSpot = false);
 
 	int32 GetActiveHeadlightSpotCount() const;
 	bool AreHeadlightHalosVisible() const;
@@ -286,6 +284,7 @@ private:
 	void ApplyDetailTier(ERivalDetailTier NewTier);
 	void RefreshGlassSlotMaterial();
 	void EnsureFocusHeadlightSpots();
+	void EnsureRivalHeadlightSpot();
 	void EnsureRearTaillightRectLights();
 	void EnsureRivalHeadlightHalos();
 	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1);
@@ -315,6 +314,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTourExhaustBackfireComponent> ExhaustBackfire;
 	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotL;
 	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotR;
+	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> RivalHeadlightSpot;
 	UPROPERTY(Transient) TObjectPtr<URectLightComponent> RearTaillightRectLightL;
 	UPROPERTY(Transient) TObjectPtr<URectLightComponent> RearTaillightRectLightR;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> HeadlightHaloMesh;

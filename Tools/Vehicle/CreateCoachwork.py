@@ -19,6 +19,7 @@ import sys
 import unreal as u
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import VehicleMicroFlakeHelper as vflake
 import VehicleWetnessHelper as vwet
 
 lib = u.MaterialEditingLibrary
@@ -107,14 +108,17 @@ coat = custom(
     1, Lacquer=lacquer,
 )
 
-# Unified procedural micro-surface helper:
-# Outputs float4(colorMul, roughDelta, normX, normY) in one lean ALU pass.
-# - Paint (Flake > 0): high-freq 3D metallic flake sparkle + subtle clearcoat orange-peel normal.
-# - Carbon (Carbon > 0): triplanar 2x2 twill weave modulating color, weave normal, and resin roughness.
+flake_tex = vflake.create_flake_tex_object(mat, -1180, 560)
+
+# Visuals 3.0 Wave 2: Unified procedural micro-surface helper with mip-filtered T_MicroFlakeNormal_256
+# and separated clearcoat top vs bottom normal slopes.
+# Outputs float4(colorMul, roughDelta, bottomNx, bottomNy):
+# - Paint (Flake > 0): hardware mip-filtered stochastic metallic micro-flake normal + energy-conserving sparkle.
+# - Carbon (Carbon > 0): triplanar 2x2 twill weave modulating color, bottom weave normal, and resin roughness.
 # - BrushedMetal (Brushed > 0): subtle CNC/rotor directional sheen modulated by wheel SpinSpeed.
 # - Rubber (Rubber > 0): vulcanized satin-rubber micro-roughness grain softened under wheel SpinSpeed.
 surface_detail = custom(
-    -820, 280, "Automotive procedural surface craft", """
+    -820, 280, "Visuals 3.0 Automotive dual-lobe micro-flake & carbon weave craft", """
 float colorMul = 1.0;
 float roughDelta = 0.0;
 float nx = 0.0;
@@ -128,23 +132,19 @@ float2 uvXZ = LP.xz;
 float2 uvYZ = LP.yz;
 float spin = saturate(Spin);
 
-// 1. Clear-coat metallic flake sparkle + subtle orange-peel micro-normal
+// 1. Mip-filtered stochastic metallic micro-flake normal + sparkle (replaces floor(LP*7.5) box-grid aliasing!)
 if (Flake > 0.01)
 {
-    float3 cell = floor(LP * 7.5);
-    float h1 = frac(sin(dot(cell, float3(127.1, 311.7, 74.7))) * 43758.5453);
-    float h2 = frac(sin(dot(cell, float3(269.5, 183.3, 246.1))) * 43758.5453);
+    float2 fUV = ((an.z > an.x && an.z > an.y) ? uvXY : ((an.y > an.x) ? uvXZ : uvYZ)) * (1.0 / 4.8);
+    float3 fN = Texture2DSample(FlakeTex, FlakeTexSampler, fUV).xyz * 2.0 - 1.0;
+    float flakeTilt = length(fN.xy);
     float ndv = saturate(dot(normalize(N), normalize(V)));
-    float sparkle = pow(h1, 14.0) * (0.40 + 0.60 * ndv) * (0.75 + 0.5 * h2);
-    colorMul += Flake * sparkle * 0.16;
-    roughDelta -= Flake * sparkle * 0.018;
-
-    // Ultra-subtle ~1.8 cm clearcoat micro-orange-peel ripple (keeps sky reflections glassy)
-    float2 pPeel = uvXY * blend.z + uvXZ * blend.y + uvYZ * blend.x;
-    float p1 = sin(pPeel.x * 3.4 + cos(pPeel.y * 2.9));
-    float p2 = cos(pPeel.y * 3.7 - sin(pPeel.x * 2.6));
-    nx += Flake * p1 * 0.0014;
-    ny += Flake * p2 * 0.0014;
+    float sparkle = saturate(flakeTilt * 2.4) * (0.45 + 0.55 * ndv);
+    colorMul += Flake * sparkle * 0.09;
+    roughDelta -= Flake * sparkle * 0.014;
+    // Route stochastic micro-flake tilt cleanly into ClearCoatBottomNormal (smooth top coat stays glassy!)
+    nx += Flake * fN.x * 0.22;
+    ny += Flake * fN.y * 0.22;
 }
 
 // 2. Triplanar 2x2 twill woven carbon fiber (~0.60 cm per tow, 2.4 cm repeat)
@@ -214,6 +214,7 @@ return float4(colorMul, roughDelta, nx, ny);
     Brushed=brushed_metal,
     Rubber=rubber_grain,
     Spin=spin_speed,
+    FlakeTex=flake_tex,
 )
 
 # M2 Dynamic Vehicle Wetness: top micro-droplets + side speed-driven diagonal rivulets (0 cost/change when dry/Showroom)
@@ -289,11 +290,24 @@ return sqrt(saturate(r * r + SpecAA));
 )
 output(base_rough, "ROUGHNESS")
 
-# Tangent-space micro-normal (orange peel / 2x2 carbon twill / brushed metal / M2 wet droplets & rivulets)
-micro_normal = custom(
-    -380, 280, "Automotive micro-normal + M2 wet droplets & rivulets", """
-float nx = Detail.z;
-float ny = Detail.w;
+# Visuals 3.0 Wave 2 Dual-Normal ClearCoat:
+#  - Top coat MP_NORMAL: ultra-smooth urethane clearcoat + subtle micro-orange-peel + tangent-space wet droplets.
+#  - Bottom coat ClearCoatNormalCustomOutput: 2x2 twill carbon weave + mip-filtered metallic micro-flake + brushed CNC.
+top_coat_normal = custom(
+    -380, 280, "Visuals 3.0 Top urethane clearcoat normal + tangent-space wet droplets", """
+float nx = 0.0;
+float ny = 0.0;
+if (Flake > 0.01)
+{
+    float3 an = abs(normalize(LN));
+    float2 pPeel = (an.z > an.x && an.z > an.y) ? LP.xy : ((an.y > an.x) ? LP.xz : LP.yz);
+    nx += Flake * sin(pPeel.x * 3.4 + cos(pPeel.y * 2.9)) * 0.0012;
+    ny += Flake * cos(pPeel.y * 3.7 - sin(pPeel.x * 2.6)) * 0.0012;
+}
+// Non-clearcoat brushed/rubber keep their surface normal directly on top layer
+float noCoat = 1.0 - smoothstep(0.05, 0.35, Coat);
+nx += Detail.z * noCoat;
+ny += Detail.w * noCoat;
 if (Wet.w > 1e-4 && Rubber < 0.5 && Glow < 0.5)
 {
     nx += Wet.x;
@@ -301,9 +315,17 @@ if (Wet.w > 1e-4 && Rubber < 0.5 && Glow < 0.5)
 }
 return normalize(float3(nx, ny, 1.0));
 """,
-    3, Detail=surface_detail, Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
+    3, LP=local_pos, LN=local_normal, Flake=flake_strength, Coat=coat, Detail=surface_detail, Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
 )
-output(micro_normal, "NORMAL")
+output(top_coat_normal, "NORMAL")
+
+bottom_coat_normal = custom(
+    -380, 440, "Visuals 3.0 ClearCoatBottomNormal (carbon weave + mip-filtered metallic micro-flake)", """
+return normalize(float3(Detail.z, Detail.w, 1.0));
+""",
+    3, Detail=surface_detail,
+)
+vflake.wire_clearcoat_bottom_normal(mat, bottom_coat_normal, -120, 440)
 
 wet_coat = custom(
     -680, -100, "Clear coat weight + M2 wet water film", """

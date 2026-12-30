@@ -413,13 +413,16 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestTrue(TEXT("Item 295 (T3.1): Ultra (@Cine) preserves ScreenProbeGather.DownsampleFactor == 16"),
 			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@Cine"), TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), CineSpgDown) && CineSpgDown == 16);
 
-		// Item 295 (T2.2): ReflectionQuality@3 (Optimized Epic) & @Cine (Ultra)
+		// Item 295 (T2.2) + Visuals 3.0 Wave 2: ReflectionQuality@3 (Optimized Epic) & @Cine (Ultra)
 		TestTrue(TEXT("Epic Reflection DownsampleFactor == 2"),
 			ScalabilityIni.GetInt(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.DownsampleFactor"), EpicDownsample) && EpicDownsample == 2);
 		TestTrue(TEXT("Item 295: Epic FrontLayer.Allow == 0"),
 			ScalabilityIni.GetInt(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"), EpicFrontLayer) && EpicFrontLayer == 0);
-		TestTrue(TEXT("Item 295: Epic MaxRoughnessToTraceClamp == 0.25"),
-			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), EpicMaxRough) && FMath::IsNearlyEqual(EpicMaxRough, 0.25f, 1.e-4f));
+		TestTrue(TEXT("Visuals 3.0 Wave 2: Epic MaxRoughnessToTraceClamp == 0.36 (closes RadianceCache cliff)"),
+			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), EpicMaxRough) && FMath::IsNearlyEqual(EpicMaxRough, 0.36f, 1.e-4f));
+		float EpicRadCacheMin = 0.f;
+		TestTrue(TEXT("Visuals 3.0 Wave 2: Epic RadianceCache.MinRoughness == 0.24 (< MaxRoughnessToTraceClamp)"),
+			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache.MinRoughness"), EpicRadCacheMin) && FMath::IsNearlyEqual(EpicRadCacheMin, 0.24f, 1.e-4f));
 		TestTrue(TEXT("Ultra (@Cine) Reflection DownsampleFactor preserved == 1"),
 			ScalabilityIni.GetInt(TEXT("ReflectionQuality@Cine"), TEXT("r.Lumen.Reflections.DownsampleFactor"), CineDownsample) && CineDownsample == 1);
 		TestTrue(TEXT("Ultra (@Cine) FrontLayer.Allow preserved == 1"),

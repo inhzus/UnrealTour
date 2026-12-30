@@ -2244,12 +2244,21 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 {
 	using namespace TourWeather::Constants;
 	// 1. Compute closest rival car directly ahead of the focus car (<18 m, forward cone) for smooth
-	//    close-following headlight glare attenuation, AND find up to 3 closest rivals within 40 m
-	//    for M4 unshadowed rear crimson wet-road reflection bounce lights!
+	//    close-following headlight glare attenuation, find up to 3 closest rivals within 40 m for
+	//    rear crimson brake bounce (Visuals 3.0 Wave 2: active on BOTH Wet roads AND Dry Dusk braking),
+	//    and find up to 3 closest rivals within 35 m for lightweight low-beam headlight illumination.
 	float LeadCarDistCm = -1.0f;
 	TArray<TPair<double, int32>, TInlineAllocator<MaxCachedVehicles>> CloseRivals;
+	TArray<TPair<double, int32>, TInlineAllocator<MaxCachedVehicles>> CloseHeadlightRivals;
 	const bool bWantWetCrimsonBounce = !VisualState.bShowroomIsolated
 		&& (VisualState.GlobalWetness > 0.15f || VisualState.RainLightActive > 0.5f);
+	const bool bWantDryDuskBrakeBounce = !VisualState.bShowroomIsolated
+		&& !bWantWetCrimsonBounce
+		&& (FTourLookDev::GetActiveAtmosphere().TimeOfDay == TourAtmosphere::ETourResolvedTimeOfDay::Dusk);
+	const bool bWantAnyCrimsonBounce = bWantWetCrimsonBounce || bWantDryDuskBrakeBounce;
+	const bool bWantCloseRivalHeadlights = !VisualState.bShowroomIsolated && (VisualState.HeadlightBoost > 1.25f);
+	constexpr double RivalHeadlightMaxDistCm = 3500.0;
+	constexpr int32 MaxCloseRivalHeadlights = 3;
 
 	if (IsValid(FocusCar))
 	{
@@ -2270,15 +2279,24 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 					LeadCarDistCm = (LeadCarDistCm < 0.0f) ? DistF : FMath::Min(LeadCarDistCm, DistF);
 				}
 			}
-			if (bWantWetCrimsonBounce && DistCm <= RearCrimsonBounceMaxDistCm)
+			if (bWantAnyCrimsonBounce && DistCm <= RearCrimsonBounceMaxDistCm)
 			{
 				CloseRivals.Add(TPair<double, int32>(DistCm, J));
+			}
+			if (bWantCloseRivalHeadlights && DistCm <= RivalHeadlightMaxDistCm)
+			{
+				CloseHeadlightRivals.Add(TPair<double, int32>(DistCm, J));
 			}
 		}
 		if (CloseRivals.Num() > MaxRearCrimsonBounceRivals)
 		{
 			CloseRivals.Sort([](const TPair<double, int32>& A, const TPair<double, int32>& B) { return A.Key < B.Key; });
 			CloseRivals.SetNum(MaxRearCrimsonBounceRivals);
+		}
+		if (CloseHeadlightRivals.Num() > MaxCloseRivalHeadlights)
+		{
+			CloseHeadlightRivals.Sort([](const TPair<double, int32>& A, const TPair<double, int32>& B) { return A.Key < B.Key; });
+			CloseHeadlightRivals.SetNum(MaxCloseRivalHeadlights);
 		}
 	}
 
@@ -2288,6 +2306,14 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 		if (Pair.Value >= 0 && Pair.Value < 32)
 		{
 			BounceSlotMask |= (1u << uint32(Pair.Value));
+		}
+	}
+	uint32 RivalHeadlightMask = 0u;
+	for (const TPair<double, int32>& Pair : CloseHeadlightRivals)
+	{
+		if (Pair.Value >= 0 && Pair.Value < 32)
+		{
+			RivalHeadlightMask |= (1u << uint32(Pair.Value));
 		}
 	}
 
@@ -2316,8 +2342,10 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 
 		const bool bIsFocus = (D == FocusCar);
 		const float CarSpeedMps = FMath::Clamp(float(D->Speed) * (1.0f / 3.6f), 0.0f, 120.0f);
-		const bool bAllowCrimsonBounce = bWantWetCrimsonBounce
+		const bool bAllowCrimsonBounce = bWantAnyCrimsonBounce
 			&& (bIsFocus || ((I < 32) && ((BounceSlotMask & (1u << uint32(I))) != 0u)));
+		const bool bAllowRivalSpot = bWantCloseRivalHeadlights && !bIsFocus
+			&& (I < 32) && ((RivalHeadlightMask & (1u << uint32(I))) != 0u);
 
 		// Item 484 Q2: Strictly separate braking intensity and 4 Hz FIA rain-light strobe pulse
 		// (0.0 baseline when stationary unbraked -> zero red floor wash or idle crimson disc).
@@ -2356,7 +2384,8 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 			BrakeDrive,
 			RainStrobeDrive,
 			/*bInUseExternalBatchedHalos=*/bBatchThisRivalHalo,
-			VisualState.GlobalWetness);
+			VisualState.GlobalWetness,
+			bAllowRivalSpot);
 	}
 
 	if (!BatchedHalos.IsEmpty())
@@ -2619,10 +2648,12 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		}
 	}
 
-	// Apply live dynamic atmosphere lerping with throttled static SkyLight recapture (|dCloud|>=0.12 && dt>=5s).
+	// Visuals 3.0 Wave 1: Smooth dynamic atmosphere lerping with hitch-free UE 5.9 time-sliced SkyLight
+	// capture (replaces 5 s single-frame RecaptureSky spikes; frozen cleanly during RenderStability).
 	if (VisualState.bDynamicActive && !bInShowroom && !bInCircuitShowcase && SafeDt > 0.0f)
 	{
-		const bool bDoRecapture = ShouldRecaptureSkyThrottled(
+		const bool bUseTimeSliced = !bRenderStabilityActive;
+		const bool bDoRecapture = !bUseTimeSliced && ShouldRecaptureSkyThrottled(
 			VisualState.CloudCoverage, LastCapturedCloudCoverage, ElapsedSinceSkyRecaptureS);
 		if (bDoRecapture)
 		{
@@ -2636,7 +2667,7 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		CachedComps.Fog = CachedHeightFog.Get();
 		FTourLookDev::ApplyAtmosphereRecipeLive(
 			World, CircuitId, LiveRecipe, bCloudsVisible,
-			bDoRecapture, /*bInShowroom=*/false, Phase.CurrentState, CachedComps, ActiveQuality);
+			bDoRecapture, /*bInShowroom=*/false, Phase.CurrentState, CachedComps, ActiveQuality, bUseTimeSliced);
 	}
 	else
 	{

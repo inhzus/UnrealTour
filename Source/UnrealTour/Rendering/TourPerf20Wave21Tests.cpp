@@ -231,7 +231,7 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 		FScopedCvarInt StreamTemp(TEXT("r.Streaming.MaxTempMemoryAllowed"), 16);
 		FScopedCvarInt RtPoolMin(TEXT("r.RenderTargetPoolMin"), 1000);
 		FScopedCvarInt FrontLayer(TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"), 0);
-		FScopedCvarFloat MaxRough(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), 0.25f);
+		FScopedCvarFloat MaxRough(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), 0.36f);
 		FScopedCvarInt SpgDown(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), 32);
 
 		if (SgShadow.Var && SgAA.Var && SgGI.Var && SgTex.Var && SgRefl.Var &&
@@ -248,7 +248,7 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 			AtlasSize.Var->Set(4096, ECVF_SetByScalability);
 			StreamPool.Var->Set(2048, ECVF_SetByScalability);
 			FrontLayer.Var->Set(0, ECVF_SetByScalability);
-			MaxRough.Var->Set(0.25f, ECVF_SetByScalability);
+			MaxRough.Var->Set(0.36f, ECVF_SetByScalability);
 			SpgDown.Var->Set(32, ECVF_SetByScalability);
 
 			// 2a. 16 GB+ Showroom entry: preserves FrontLayer=1, MaxRough>=0.45, Epic SPG=32,

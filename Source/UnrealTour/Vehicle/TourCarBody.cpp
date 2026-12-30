@@ -2115,6 +2115,47 @@ void ATourCarBody::EnsureFocusHeadlightSpots()
 	if (!HeadlightSpotR) HeadlightSpotR = MakeSpot(TEXT("FocusHeadlightSpotR"), +1.0);
 }
 
+void ATourCarBody::EnsureRivalHeadlightSpot()
+{
+	if (RivalHeadlightSpot)
+	{
+		return;
+	}
+	const FVector MountCm = Vehicle().HeadlightLocalOffsetCm;
+	UTextureLightProfile* EnduranceIES = LoadObject<UTextureLightProfile>(
+		nullptr, TEXT("/Game/Rendering/T_IES_GT3_Endurance.T_IES_GT3_Endurance"));
+	USpotLightComponent* Spot = NewObject<USpotLightComponent>(this, TEXT("CloseRivalHeadlightSpot"));
+	Spot->SetupAttachment(GetRootComponent());
+	Spot->SetMobility(EComponentMobility::Movable);
+	Spot->SetRelativeLocation(FVector(MountCm.X, 0.0, MountCm.Z));
+	Spot->SetRelativeRotation(FRotator(FocusHeadlightDipPitchDeg - 0.8f, 0.0f, 0.0f));
+	Spot->bUseInverseSquaredFalloff = true;
+	Spot->SetIntensityUnits(ELightUnits::Candelas);
+	Spot->SetIntensity(0.0f);
+	Spot->SetLightColor(FLinearColor(0.92f, 0.965f, 1.0f), true);
+	Spot->SetAttenuationRadius(RivalHeadlightRadiusCm);
+	Spot->SetInnerConeAngle(10.0f);
+	Spot->SetOuterConeAngle(38.0f);
+	Spot->SetSourceRadius(14.0f);
+	Spot->SetSpecularScale(FocusHeadlightDrySpecularScale);
+	if (EnduranceIES)
+	{
+		Spot->SetIESTexture(EnduranceIES);
+		Spot->SetUseIESBrightness(false);
+	}
+	Spot->SetCastShadows(false);
+	Spot->SetCastVolumetricShadow(false);
+	Spot->SetAffectGlobalIllumination(false);
+	Spot->SetAffectReflection(false);
+	Spot->SetVolumetricScatteringIntensity(0.0f);
+	Spot->SetVisibility(false, false);
+	if (GetWorld())
+	{
+		Spot->RegisterComponent();
+	}
+	RivalHeadlightSpot = Spot;
+}
+
 ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectSpec(ETourVehicleId Model)
 {
 	FTourRearTaillightRectSpec Spec;
@@ -2197,7 +2238,8 @@ float ATourCarBody::ComputeRearTaillightRectIntensityCandelas(
 	float RainStrobePulse,
 	bool bIsGT3,
 	bool bIsFocusCar,
-	bool bDualBars)
+	bool bDualBars,
+	bool bWetRoad)
 {
 	const float SafeBrake = FMath::IsFinite(BrakeIntensity) ? FMath::Clamp(BrakeIntensity, 0.0f, 1.0f) : 0.0f;
 	const float SafeStrobe = (bIsGT3 && FMath::IsFinite(RainStrobePulse))
@@ -2206,8 +2248,9 @@ float ATourCarBody::ComputeRearTaillightRectIntensityCandelas(
 
 	// Strictly zero when stationary/unbraked and 4 Hz FIA rain strobe is in OFF phase:
 	// Lumen HWRT naturally reflects the emissive DRL lamp bars without any fake floor wash.
-	const float BrakeCd = (SafeBrake > 0.04f) ? (SafeBrake * RearRectBrakePeakCandelas) : 0.0f;
-	const float StrobeCd = (SafeStrobe > 0.02f) ? (SafeStrobe * RearRectRainStrobePeakCandelas) : 0.0f;
+	const float BrakePeakCd = bWetRoad ? RearRectBrakePeakCandelas : RearRectDryDuskBrakePeakCandelas;
+	const float BrakeCd = (SafeBrake > 0.04f) ? (SafeBrake * BrakePeakCd) : 0.0f;
+	const float StrobeCd = (bWetRoad && SafeStrobe > 0.02f) ? (SafeStrobe * RearRectRainStrobePeakCandelas) : 0.0f;
 	const float TotalCd = FMath::Max(BrakeCd, StrobeCd) + FMath::Min(BrakeCd, StrobeCd) * 0.45f;
 	if (TotalCd <= RearRectActiveThresholdCd)
 	{
@@ -2378,7 +2421,8 @@ void ATourCarBody::SetWeatherLightingState(
 	float InBrakeDrive,
 	float InRainStrobeDrive,
 	bool bInUseExternalBatchedHalos,
-	float InGlobalWetness)
+	float InGlobalWetness,
+	bool bInAllowRivalHeadlightSpot)
 {
 	bLastReportedFocusCar = bInIsFocusCar;
 	const bool bSuppressed = bInShowroomSuppressed || bShowroomHeroLOD;
@@ -2476,9 +2520,11 @@ void ATourCarBody::SetWeatherLightingState(
 		{
 			if (!Spot) continue;
 			if (!Spot->IsVisible()) Spot->SetVisibility(true, false);
-			if (bool(Spot->bAffectReflection) != bWetRoad)
+			// Visuals 3.0 Wave 2: Physical TourRadiometry low-beam candelas + restrained dry SpecularScale (0.25)
+			// allow subtle asphalt/barrier reflection on Dry Dusk without Item 553 pit-wall blowout.
+			if (!Spot->bAffectReflection)
 			{
-				Spot->SetAffectReflection(bWetRoad);
+				Spot->SetAffectReflection(true);
 			}
 			if (!FMath::IsNearlyEqual(Spot->SpecularScale, TargetSpecScale, 1.e-3f))
 			{
@@ -2512,8 +2558,33 @@ void ATourCarBody::SetWeatherLightingState(
 		}
 	}
 
-	// 4b. Item 484 Q2: Physical horizontal URectLightComponent taillight reflection bar(s) with
-	//     separated braking & 4 Hz FIA rain-light drive (zero idle floor wash, zero circular disc).
+	// 4a. Visuals 3.0 Wave 2: Single lightweight centered low-beam SpotLight on nearest 2-3 close rivals (<35 m)
+	//     during Dusk/Overcast/Rain so nearby rivals cast realistic headlight pools ahead on asphalt & in mirrors.
+	const bool bWantRivalSpot = !bInIsFocusCar && bInAllowRivalHeadlightSpot && !bSuppressed && (EffBoost > 1.25f);
+	if (bWantRivalSpot)
+	{
+		EnsureRivalHeadlightSpot();
+		if (USpotLightComponent* RSpot = RivalHeadlightSpot.Get())
+		{
+			const float TargetRivalCd = bWetRoad ? RivalHeadlightWetCandelas : RivalHeadlightDryDuskCandelas;
+			const float TargetRivalSpec = bWetRoad ? FocusHeadlightWetSpecularScale * 0.85f : FocusHeadlightDrySpecularScale * 0.80f;
+			const float TargetRivalVol = bInEnableVolumetricHeadlights ? 4.5f : 0.0f;
+			if (!RSpot->IsVisible()) RSpot->SetVisibility(true, false);
+			if (bool(RSpot->bAffectReflection) != bWetRoad) RSpot->SetAffectReflection(bWetRoad);
+			if (!FMath::IsNearlyEqual(RSpot->SpecularScale, TargetRivalSpec, 1.e-3f)) RSpot->SetSpecularScale(TargetRivalSpec);
+			if (!FMath::IsNearlyEqual(RSpot->Intensity, TargetRivalCd, 0.5f)) RSpot->SetIntensity(TargetRivalCd);
+			if (!FMath::IsNearlyEqual(RSpot->VolumetricScatteringIntensity, TargetRivalVol, 0.1f)) RSpot->SetVolumetricScatteringIntensity(TargetRivalVol);
+		}
+	}
+	else if (RivalHeadlightSpot && RivalHeadlightSpot->IsVisible())
+	{
+		RivalHeadlightSpot->SetIntensity(0.0f);
+		RivalHeadlightSpot->SetVolumetricScatteringIntensity(0.0f);
+		RivalHeadlightSpot->SetVisibility(false, false);
+	}
+
+	// 4b. Item 484 Q2 + Visuals 3.0 Wave 2: Physical horizontal URectLightComponent taillight reflection bar(s)
+	//     active on both Wet roads AND Dry Dusk/Overcast braking (strictly 0 when unbraked/no rain strobe).
 	const FTourRearTaillightRectSpec TailSpec = ResolveRearTaillightRectSpec(Vehicle().Model);
 	float ResolvedBrake = InBrakeDrive;
 	float ResolvedStrobe = InRainStrobeDrive;
@@ -2525,7 +2596,7 @@ void ATourCarBody::SetWeatherLightingState(
 	}
 	const float TargetRectCd = (!bSuppressed && bInAllowRearCrimsonBounce)
 		? ComputeRearTaillightRectIntensityCandelas(
-			ResolvedBrake, ResolvedStrobe, IsGT3(), bInIsFocusCar, TailSpec.bDualBars)
+			ResolvedBrake, ResolvedStrobe, IsGT3(), bInIsFocusCar, TailSpec.bDualBars, bWetRoad)
 		: 0.0f;
 	if (TargetRectCd > RearRectActiveThresholdCd)
 	{
@@ -2534,12 +2605,18 @@ void ATourCarBody::SetWeatherLightingState(
 		const float TargetVolInt = bInEnableVolumetricHeadlights
 			? (RearRectVolumetricScatterPeak * VolDrive * (bInIsFocusCar ? 1.0f : RearRectRivalRoleScale))
 			: 0.0f;
+		// Subtle dry-dusk diffuse bounce (0.10) vs crisp wet specular ribbon (0.01) prevents dry-tarmac blackout.
+		const float TargetDiffuseScale = bWetRoad ? TailSpec.DiffuseScale : 0.10f;
 		for (URectLightComponent* Rect : { RearTaillightRectLightL.Get(), RearTaillightRectLightR.Get() })
 		{
 			if (!Rect) continue;
 			if (!Rect->IsVisible())
 			{
 				Rect->SetVisibility(true, false);
+			}
+			if (!FMath::IsNearlyEqual(Rect->DiffuseScale, TargetDiffuseScale, 1.e-3f))
+			{
+				Rect->SetDiffuseScale(TargetDiffuseScale);
 			}
 			if (!FMath::IsNearlyEqual(Rect->Intensity, TargetRectCd, 0.08f))
 			{
@@ -2617,6 +2694,7 @@ int32 ATourCarBody::GetActiveHeadlightSpotCount() const
 	int32 Count = 0;
 	if (HeadlightSpotL && HeadlightSpotL->IsVisible() && HeadlightSpotL->Intensity > 0.01f) ++Count;
 	if (HeadlightSpotR && HeadlightSpotR->IsVisible() && HeadlightSpotR->Intensity > 0.01f) ++Count;
+	if (RivalHeadlightSpot && RivalHeadlightSpot->IsVisible() && RivalHeadlightSpot->Intensity > 0.01f) ++Count;
 	return Count;
 }
 

@@ -1,4 +1,5 @@
 #include "TourLookDev.h"
+#include "TourRadiometry.h"
 #include "TourVramBudget.h"
 #include "../TourSettings.h"
 #include "../Track/TourTrack.h"
@@ -58,17 +59,22 @@ namespace
 		return nullptr;
 	}
 
-	// Creates or reuses a cached UMaterialInstanceDynamic on m_SimpleVolumetricCloud_Inst
-	// and updates all cloud coverage/density/scale/albedo and layer altitude parameters live
-	// on every time-of-day or weather switch (never early-returns stale parameters).
+	// Creates or reuses a cached UMaterialInstanceDynamic on Visuals 3.0 custom 2-layer
+	// /Game/Rendering/Clouds/M_TourVolumetricClouds (falling back cleanly to engine stock
+	// m_SimpleVolumetricCloud_Inst if absent) and drives coverage, density, cirrus veil,
+	// wind advection (frozen on RenderStability), and Epic/Ultra per-sample transmittance.
 	bool ApplyCloudRecipe(UWorld* World, UVolumetricCloudComponent* ExplicitClouds,
-		const TourLookDev::FTourAtmosphereRecipe& Recipe, bool bCloudsVisible, bool bRecaptureSky)
+		const TourLookDev::FTourAtmosphereRecipe& Recipe, bool bCloudsVisible, bool bRecaptureSky,
+		TourSettings::EQualityPreset Quality = TourSettings::EQualityPreset::Epic)
 	{
 		UVolumetricCloudComponent* Clouds = ExplicitClouds ? ExplicitClouds : FindWorldCloudComponent(World);
 		if (!Clouds)
 		{
 			return false;
 		}
+
+		static const TCHAR* CustomCloudMatPath = TEXT("/Game/Rendering/Clouds/M_TourVolumetricClouds.M_TourVolumetricClouds");
+		static const TCHAR* FallbackCloudMatPath = TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst");
 
 		UMaterialInstanceDynamic* MID = nullptr;
 		if (ConfiguredClouds.Get() == Clouds && IsValid(ConfiguredCloudMID.Get()) && Clouds->GetMaterial() == ConfiguredCloudMID.Get())
@@ -77,11 +83,14 @@ namespace
 		}
 		else
 		{
-			UMaterialInterface* Base = Clouds->GetMaterial();
+			UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, CustomCloudMatPath);
 			if (!Base)
 			{
-				Base = LoadObject<UMaterialInterface>(nullptr,
-					TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
+				Base = Clouds->GetMaterial();
+			}
+			if (!Base)
+			{
+				Base = LoadObject<UMaterialInterface>(nullptr, FallbackCloudMatPath);
 			}
 			if (Base)
 			{
@@ -93,13 +102,17 @@ namespace
 				if (MID)
 				{
 					Clouds->SetMaterial(MID);
-					UE_LOG(LogTemp, Display, TEXT("TOUR clouds configured material=%s coverage=%.2f density=%.3f"),
-						*GetNameSafe(Base), Recipe.CloudGlobalCoverageBias, Recipe.CloudGlobalDensity);
+					UE_LOG(LogTemp, Display, TEXT("TOUR clouds configured material=%s coverage=%.2f density=%.3f cirrus=%.2f"),
+						*GetNameSafe(Base), Recipe.CloudGlobalCoverageBias, Recipe.CloudGlobalDensity, Recipe.CloudCirrusCoverage);
 				}
 			}
 			ConfiguredClouds = Clouds;
 			ConfiguredCloudMID = MID;
 		}
+
+		const bool bUsingCustom2Layer = MID && MID->Parent && MID->Parent->GetPathName().Contains(TEXT("M_TourVolumetricClouds"));
+		const TCHAR* CmdLine = FCommandLine::Get();
+		const bool bFreezeWind = CmdLine && (FParse::Param(CmdLine, TEXT("TourStability")) || FParse::Param(CmdLine, TEXT("TourSequence")));
 
 		if (MID)
 		{
@@ -107,12 +120,37 @@ namespace
 			MID->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), Recipe.CloudGlobalDensity);
 			MID->SetScalarParameterValue(TEXT("Layout_CloudGlobalScale"), Recipe.CloudGlobalScale);
 			MID->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"), Recipe.CloudAlbedoColor);
+			if (bUsingCustom2Layer)
+			{
+				MID->SetScalarParameterValue(TEXT("CirrusCoverage"), Recipe.CloudCirrusCoverage);
+				MID->SetScalarParameterValue(TEXT("WindAdvectScale"), bFreezeWind ? 0.0f : 1.0f);
+			}
 		}
 
-		Clouds->SetLayerBottomAltitude(Recipe.CloudLayerBottomKm);
-		Clouds->SetLayerHeight(Recipe.CloudLayerHeightKm);
+		// Custom 2-layer master spans 1.4-9.0 km (low cumulus + high cirrus); fallback keeps recipe slab.
+		Clouds->SetLayerBottomAltitude(bUsingCustom2Layer ? 1.4f : Recipe.CloudLayerBottomKm);
+		Clouds->SetLayerHeight(bUsingCustom2Layer ? 7.6f : Recipe.CloudLayerHeightKm);
 		Clouds->SetTracingMaxDistance(Recipe.CloudTracingMaxDistanceKm);
-		Clouds->SetbUsePerSampleAtmosphericLightTransmittance(false);
+
+		// Visuals 3.0 Wave 1: Enable per-sample atmospheric light transmittance on Epic/Ultra when
+		// cloud coverage < 85% (authentic Dusk/Morning warm-rim & cool-underbelly), cleanly falling
+		// back to false on Low/Medium or >=85% Overcast/HeavyRain to prevent 4K raymarch spikes.
+		bool bAllowPerSampleTrans = bCloudsVisible && (Recipe.TargetSkyCoverageFrac < 0.85f);
+		if (Quality == TourSettings::EQualityPreset::Low || Quality == TourSettings::EQualityPreset::Medium)
+		{
+			bAllowPerSampleTrans = false;
+		}
+		else if (Quality == TourSettings::EQualityPreset::EngineDefault)
+		{
+			if (const IConsoleVariable* SgEffects = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality")))
+			{
+				if (SgEffects->GetInt() < 3)
+				{
+					bAllowPerSampleTrans = false;
+				}
+			}
+		}
+		Clouds->SetbUsePerSampleAtmosphericLightTransmittance(bAllowPerSampleTrans);
 		if (Clouds->IsVisible() != bCloudsVisible)
 		{
 			Clouds->SetVisibility(bCloudsVisible, true);
@@ -392,6 +430,9 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::LerpAtmosphereRecipe(
 	R.SunPitchDeg               = FMath::Lerp(A.SunPitchDeg, B.SunPitchDeg, T);
 	R.SunYawDeg                 = A.SunYawDeg + FMath::FindDeltaAngleDegrees(A.SunYawDeg, B.SunYawDeg) * T;
 	R.SunIntensityLux           = FMath::Lerp(A.SunIntensityLux, B.SunIntensityLux, T);
+	R.PhysicalSunIlluminanceLux = FMath::Lerp(A.PhysicalSunIlluminanceLux, B.PhysicalSunIlluminanceLux, T);
+	R.PhysicalSkyIlluminanceLux = FMath::Lerp(A.PhysicalSkyIlluminanceLux, B.PhysicalSkyIlluminanceLux, T);
+	R.PhysicalTargetEV100       = FMath::Lerp(A.PhysicalTargetEV100, B.PhysicalTargetEV100, T);
 	R.SunColor                  = FMath::Lerp(A.SunColor, B.SunColor, T);
 	R.SunSourceAngleDeg         = FMath::Lerp(A.SunSourceAngleDeg, B.SunSourceAngleDeg, T);
 	R.CloudShadowStrength       = FMath::Lerp(A.CloudShadowStrength, B.CloudShadowStrength, T);
@@ -419,6 +460,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::LerpAtmosphereRecipe(
 	R.CloudGlobalCoverageBias   = FMath::Lerp(A.CloudGlobalCoverageBias, B.CloudGlobalCoverageBias, T);
 	R.CloudGlobalDensity        = FMath::Lerp(A.CloudGlobalDensity, B.CloudGlobalDensity, T);
 	R.CloudGlobalScale          = FMath::Lerp(A.CloudGlobalScale, B.CloudGlobalScale, T);
+	R.CloudCirrusCoverage       = FMath::Lerp(A.CloudCirrusCoverage, B.CloudCirrusCoverage, T);
 	R.CloudAlbedoColor          = FMath::Lerp(A.CloudAlbedoColor, B.CloudAlbedoColor, T);
 	R.CloudLayerBottomKm        = FMath::Lerp(A.CloudLayerBottomKm, B.CloudLayerBottomKm, T);
 	R.CloudLayerHeightKm        = FMath::Lerp(A.CloudLayerHeightKm, B.CloudLayerHeightKm, T);
@@ -432,6 +474,8 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::LerpAtmosphereRecipe(
 	R.OnTrackBloomThreshold     = FMath::Lerp(A.OnTrackBloomThreshold, B.OnTrackBloomThreshold, T);
 	R.OnTrackBloomIntensity     = FMath::Lerp(A.OnTrackBloomIntensity, B.OnTrackBloomIntensity, T);
 	R.OnTrackBloomSizeScale     = FMath::Lerp(A.OnTrackBloomSizeScale, B.OnTrackBloomSizeScale, T);
+	R.LocalExposureHighlightContrast = FMath::Lerp(A.LocalExposureHighlightContrast, B.LocalExposureHighlightContrast, T);
+	R.LocalExposureShadowContrast = FMath::Lerp(A.LocalExposureShadowContrast, B.LocalExposureShadowContrast, T);
 	R.HighlightGainTint         = FMath::Lerp(A.HighlightGainTint, B.HighlightGainTint, T);
 	R.ShadowGammaTint           = FMath::Lerp(A.ShadowGammaTint, B.ShadowGammaTint, T);
 	R.SaturationScale           = FMath::Lerp(A.SaturationScale, B.SaturationScale, T);
@@ -449,7 +493,56 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipe(
 {
 	const TourAtmosphere::ETourResolvedWeatherState State =
 		TourAtmosphere::ResolveInitialWeatherState(ResolvedAtmos.Weather);
+	if (ResolvedAtmos.bUseCustomSolarArc)
+	{
+		return BuildAtmosphereRecipeForSolarArc(
+			CircuitId, ResolvedAtmos.SolarElevationDeg, ResolvedAtmos.SolarAzimuthDeg, State, bCloudsVisible);
+	}
 	return BuildAtmosphereRecipeForState(CircuitId, ResolvedAtmos.TimeOfDay, State, bCloudsVisible);
+}
+
+TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForSolarArc(
+	TourTrackRegistry::ETourCircuitId CircuitId,
+	float SolarElevationDeg,
+	float SolarAzimuthDeg,
+	TourAtmosphere::ETourResolvedWeatherState WeatherState,
+	bool bCloudsVisible)
+{
+	using TourAtmosphere::ETourResolvedTimeOfDay;
+	const float Elev = FMath::Clamp(SolarElevationDeg, -4.0f, 85.0f);
+	const ETourResolvedTimeOfDay AnchorTod = (Elev <= 12.5f)
+		? ETourResolvedTimeOfDay::Dusk
+		: ((Elev <= 26.0f) ? ETourResolvedTimeOfDay::Morning : ETourResolvedTimeOfDay::Noon);
+	TourLookDev::FTourAtmosphereRecipe R = BuildAtmosphereRecipeForState(CircuitId, AnchorTod, WeatherState, bCloudsVisible);
+
+	const TourTrackRegistry::FAtmospherePreset& P = TourTrackRegistry::ById(CircuitId).Atmosphere;
+	float CloudTrans = TourRadiometry::ClearCloudTransmittance;
+	switch (WeatherState)
+	{
+	case TourAtmosphere::ETourResolvedWeatherState::Cloudy:    CloudTrans = TourRadiometry::CloudyCloudTransmittance; break;
+	case TourAtmosphere::ETourResolvedWeatherState::Overcast:  CloudTrans = TourRadiometry::OvercastCloudTransmittance; break;
+	case TourAtmosphere::ETourResolvedWeatherState::LightRain: CloudTrans = TourRadiometry::LightRainCloudTransmittance; break;
+	case TourAtmosphere::ETourResolvedWeatherState::HeavyRain: CloudTrans = TourRadiometry::HeavyRainCloudTransmittance; break;
+	default: break;
+	}
+	if (!bCloudsVisible && WeatherState != TourAtmosphere::ETourResolvedWeatherState::Clear)
+	{
+		CloudTrans *= (WeatherState == TourAtmosphere::ETourResolvedWeatherState::Cloudy) ? 0.82f : 0.44f;
+	}
+
+	R.SunPitchDeg = -Elev;
+	R.SunYawDeg = FMath::UnwindDegrees(SolarAzimuthDeg);
+	R.PhysicalSunIlluminanceLux = TourRadiometry::ComputeDirectSolarIlluminanceLux(Elev, P.AtmosphericTurbidity, CloudTrans);
+	R.PhysicalSkyIlluminanceLux = TourRadiometry::ComputeDiffuseSkyIlluminanceLux(Elev, R.TargetSkyCoverageFrac);
+	R.PhysicalTargetEV100 = TourRadiometry::ComputeIncidentEV100(R.PhysicalSunIlluminanceLux, R.PhysicalSkyIlluminanceLux, Elev);
+	R.SunIntensityLux = FMath::Max(TourRadiometry::ComputeAtmosphereSunEngineLux(Elev, P.AtmosphericTurbidity, CloudTrans), 0.15f);
+	R.SunColor = TourRadiometry::ComputeSolarChromaticity(Elev, CloudTrans);
+	R.LowerHemisphereColor = TourRadiometry::ComputeGroundBounceColor(P.PhysicalGroundAlbedo, Elev, R.TargetSkyCoverageFrac);
+	if (Elev <= 12.5f)
+	{
+		R.LocalExposureShadowContrast = TourRadiometry::DuskLocalExposureShadowContrast;
+	}
+	return R;
 }
 
 TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
@@ -541,8 +634,10 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 	case ETourResolvedTimeOfDay::Morning:
 		R.SunPitchDeg = P.MorningSunPitchDeg;
 		R.SunYawDeg = P.MorningSunYawDeg;
-		BaseSunLux = P.MorningSunIntensityLux;
+		BaseSunLux = TourRadiometry::ComputeAtmosphereSunEngineLux(FMath::Abs(R.SunPitchDeg), P.AtmosphericTurbidity, TourRadiometry::ClearCloudTransmittance);
 		R.SunColor = FLinearColor(1.0f, 0.92f, 0.81f);
+		R.LocalExposureHighlightContrast = TourRadiometry::OnTrackLocalExposureHighlightContrast;
+		R.LocalExposureShadowContrast = TourRadiometry::OnTrackLocalExposureShadowContrast;
 		R.RayleighScale = 0.0365f;
 		R.MieScatteringScale = 0.0024f * MieCircuitRatio;
 		R.MieAbsorptionScale = 0.00032f;
@@ -568,8 +663,10 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 	case ETourResolvedTimeOfDay::Dusk:
 		R.SunPitchDeg = P.DuskSunPitchDeg;
 		R.SunYawDeg = P.DuskSunYawDeg;
-		BaseSunLux = P.DuskSunIntensityLux;
+		BaseSunLux = TourRadiometry::ComputeAtmosphereSunEngineLux(FMath::Abs(R.SunPitchDeg), P.AtmosphericTurbidity, TourRadiometry::ClearCloudTransmittance);
 		R.SunColor = FLinearColor(1.0f, 0.74f, 0.48f);
+		R.LocalExposureHighlightContrast = TourRadiometry::OnTrackLocalExposureHighlightContrast;
+		R.LocalExposureShadowContrast = TourRadiometry::DuskLocalExposureShadowContrast;
 		R.RayleighScale = 0.0380f;
 		R.MieScatteringScale = 0.0028f * MieCircuitRatio;
 		R.MieAbsorptionScale = 0.00045f;
@@ -602,7 +699,9 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 	default:
 		R.SunPitchDeg = P.NoonSunPitchDeg;
 		R.SunYawDeg = P.NoonSunYawDeg;
-		BaseSunLux = P.NoonSunIntensityLux;
+		BaseSunLux = TourRadiometry::ComputeAtmosphereSunEngineLux(FMath::Abs(R.SunPitchDeg), P.AtmosphericTurbidity, TourRadiometry::ClearCloudTransmittance);
+		R.LocalExposureHighlightContrast = TourRadiometry::OnTrackLocalExposureHighlightContrast;
+		R.LocalExposureShadowContrast = TourRadiometry::OnTrackLocalExposureShadowContrast;
 		{
 			// Visuals 2.2B Wave 1: Cool natural azure sky-fill (0.94, 0.99, 1.08) for crisp
 			// warm-sunlight vs cool-shadow separation across all 4 circuits.
@@ -669,10 +768,11 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudGlobalCoverageBias = 0.16f;
 		R.CloudGlobalDensity = 0.022f;
 		R.CloudGlobalScale = 175.0f;
+		R.CloudCirrusCoverage = 0.46f;
 		R.CloudLayerBottomKm = 1.7f;
 		R.CloudLayerHeightKm = 3.8f;
 		R.CloudTracingMaxDistanceKm = ClearCloudTracingMaxDistanceKm;
-		R.SunIntensityLux = BaseSunLux * 0.78f;
+		R.SunIntensityLux = BaseSunLux * TourRadiometry::CloudyCloudTransmittance;
 		R.SunSourceAngleDeg = (TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? CloudyDuskSunSourceAngleDeg : CloudySunSourceAngleDeg;
 		R.CloudShadowStrength = 0.36f;
 		R.CloudAOStrength = 0.34f;
@@ -721,10 +821,11 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudGlobalCoverageBias = 0.48f;
 		R.CloudGlobalDensity = 0.036f;
 		R.CloudGlobalScale = 150.0f;
+		R.CloudCirrusCoverage = 0.25f;
 		R.CloudLayerBottomKm = 1.4f;
 		R.CloudLayerHeightKm = 4.2f;
 		R.CloudTracingMaxDistanceKm = RainCloudTracingMaxDistanceKm;
-		R.SunIntensityLux = BaseSunLux * 0.345f;
+		R.SunIntensityLux = BaseSunLux * TourRadiometry::OvercastCloudTransmittance;
 		R.SunSourceAngleDeg = OvercastSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.14f;
 		R.CloudAOStrength = 0.48f;
@@ -789,10 +890,12 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudGlobalCoverageBias = 0.62f;
 		R.CloudGlobalDensity = 0.036f;
 		R.CloudGlobalScale = 152.0f;
+		R.CloudCirrusCoverage = 0.14f;
 		R.CloudLayerBottomKm = 1.55f;
 		R.CloudLayerHeightKm = 3.8f;
 		R.CloudTracingMaxDistanceKm = RainCloudTracingMaxDistanceKm;
-		R.SunIntensityLux = BaseSunLux * 0.26f;
+		R.SunIntensityLux = BaseSunLux * TourRadiometry::LightRainCloudTransmittance;
+		R.LocalExposureShadowContrast = FMath::Min(R.LocalExposureShadowContrast, TourRadiometry::RainLocalExposureShadowContrast);
 		R.SunSourceAngleDeg = LightRainSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.08f;
 		R.CloudAOStrength = 0.36f;
@@ -855,11 +958,13 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudGlobalCoverageBias = 0.82f;
 		R.CloudGlobalDensity = 0.046f;
 		R.CloudGlobalScale = 148.0f;
+		R.CloudCirrusCoverage = 0.08f;
 		R.CloudLayerBottomKm = 1.45f;
 		R.CloudLayerHeightKm = 4.0f;
 		R.CloudTracingMaxDistanceKm = RainCloudTracingMaxDistanceKm;
 		// Item 446 Q4: eliminate crushed midnight ground + 23:1 sky-to-ground ratio while keeping moody storm drama.
-		R.SunIntensityLux = BaseSunLux * 0.18f;
+		R.SunIntensityLux = BaseSunLux * TourRadiometry::HeavyRainCloudTransmittance;
+		R.LocalExposureShadowContrast = FMath::Min(R.LocalExposureShadowContrast, TourRadiometry::RainLocalExposureShadowContrast);
 		R.SunSourceAngleDeg = HeavyRainSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.04f;
 		R.CloudAOStrength = 0.34f;
@@ -927,10 +1032,11 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudGlobalCoverageBias = -0.14f;
 		R.CloudGlobalDensity = 0.012f;
 		R.CloudGlobalScale = 210.0f;
+		R.CloudCirrusCoverage = 0.34f;
 		R.CloudLayerBottomKm = 2.2f;
 		R.CloudLayerHeightKm = 3.0f;
 		R.CloudTracingMaxDistanceKm = ClearCloudTracingMaxDistanceKm;
-		R.SunIntensityLux = BaseSunLux;
+		R.SunIntensityLux = BaseSunLux * TourRadiometry::ClearCloudTransmittance;
 		R.SunSourceAngleDeg = (TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? ClearDuskSunSourceAngleDeg : ClearSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.18f;
 		R.CloudAOStrength = 0.16f;
@@ -1007,6 +1113,22 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 				? FLinearColor(0.48f, 0.53f, 0.60f)
 				: FLinearColor(0.58f, 0.63f, 0.70f);
 		}
+	}
+
+	// Visuals 3.0 Wave 1: Populate physical SI radiometry & circuit ground-albedo hemisphere bounce.
+	{
+		const float ElevDeg = FMath::Abs(R.SunPitchDeg);
+		const float CloudTrans = (BaseSunLux > 1.e-4f)
+			? FMath::Clamp(R.SunIntensityLux / BaseSunLux, 0.02f, 1.0f)
+			: TourRadiometry::ClearCloudTransmittance;
+		R.PhysicalSunIlluminanceLux = TourRadiometry::ComputeDirectSolarIlluminanceLux(ElevDeg, P.AtmosphericTurbidity, CloudTrans);
+		R.PhysicalSkyIlluminanceLux = TourRadiometry::ComputeDiffuseSkyIlluminanceLux(ElevDeg, R.TargetSkyCoverageFrac);
+		R.PhysicalTargetEV100 = TourRadiometry::ComputeIncidentEV100(R.PhysicalSunIlluminanceLux, R.PhysicalSkyIlluminanceLux, ElevDeg);
+		// Ground-albedo-derived lower hemisphere bounce blended with per-circuit physical reflectance
+		// (preserves Monza woodland bounce and dark rain asphalt contrast cleanly).
+		const FLinearColor PhysGroundBounce = TourRadiometry::ComputeGroundBounceColor(
+			P.PhysicalGroundAlbedo, ElevDeg, R.TargetSkyCoverageFrac);
+		R.LowerHemisphereColor = FMath::Lerp(R.LowerHemisphereColor, PhysGroundBounce, 0.65f);
 	}
 
 	return R;
@@ -1197,7 +1319,8 @@ void FTourLookDev::ApplyAtmosphereRecipeLive(
 	bool bInShowroom,
 	TourAtmosphere::ETourResolvedWeatherState WeatherStateHint,
 	const TourLookDev::FAtmosphereComponents& Components,
-	TourSettings::EQualityPreset Quality)
+	TourSettings::EQualityPreset Quality,
+	bool bUseTimeSlicedDynamicSky)
 {
 	const TourTrackRegistry::FAtmospherePreset& CircuitPreset = TourTrackRegistry::ById(CircuitId).Atmosphere;
 
@@ -1296,8 +1419,23 @@ void FTourLookDev::ApplyAtmosphereRecipeLive(
 	if (SkyLight)
 	{
 		SkyLight->SetMobility(EComponentMobility::Movable);
-		// Static sun & sky: NEVER enable continuous RealTimeCapture (prevents 1.2-2.2 ms GPU spikes).
-		SkyLight->SetRealTimeCapture(false);
+		// Visuals 3.0 Wave 1: Static weather keeps RealTimeCapture=false (one-shot 512px capture, 0 ms steady);
+		// active Dynamic weather transitions use UE 5.9 time-sliced RealTimeCapture (eliminates 5 s single-frame hitches).
+		const bool bWantTimeSliced = bUseTimeSlicedDynamicSky && !bInShowroom;
+		if (bWantTimeSliced)
+		{
+			if (IConsoleVariable* TimeSliceVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.SkyLight.RealTimeReflectionCapture.TimeSlice")))
+			{
+				if ((TimeSliceVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && TimeSliceVar->GetInt() != 1)
+				{
+					TimeSliceVar->Set(1, ECVF_SetByCode);
+				}
+			}
+		}
+		if (SkyLight->IsRealTimeCaptureEnabled() != bWantTimeSliced)
+		{
+			SkyLight->SetRealTimeCapture(bWantTimeSliced);
+		}
 		SkyLight->SourceType = SLS_CapturedScene;
 		if (FIntProperty* ResolutionProp = FindFProperty<FIntProperty>(USkyLightComponent::StaticClass(), TEXT("CubemapResolution")))
 		{
@@ -1329,11 +1467,11 @@ void FTourLookDev::ApplyAtmosphereRecipeLive(
 
 	if (Clouds || World)
 	{
-		ApplyCloudRecipe(World, Clouds, Recipe, bCloudsVisible, /*bRecaptureSky=*/false);
+		ApplyCloudRecipe(World, Clouds, Recipe, bCloudsVisible, /*bRecaptureSky=*/false, Quality);
 	}
 
-	// Single static one-shot SkyLight recapture strictly when requested (init / throttled |dCloud|>=0.12 && dt>=5s).
-	if (bRecaptureSky && World && World->HasBegunPlay())
+	// Single static one-shot SkyLight recapture strictly when requested and time-sliced capture is not active.
+	if (bRecaptureSky && !bUseTimeSlicedDynamicSky && World && World->HasBegunPlay())
 	{
 		if (SkyLight && SkyLight->IsRegistered() && !SkyLight->IsRealTimeCaptureEnabled())
 		{
@@ -1477,6 +1615,14 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 	PP.BloomThreshold = Recipe.OnTrackBloomThreshold;
 	PP.BloomIntensity = Recipe.OnTrackBloomIntensity;
 	PP.BloomSizeScale = Recipe.OnTrackBloomSizeScale;
+	PP.bOverride_LocalExposureHighlightContrastScale = true;
+	PP.LocalExposureHighlightContrastScale = Recipe.LocalExposureHighlightContrast;
+	PP.bOverride_LocalExposureShadowContrastScale = true;
+	PP.LocalExposureShadowContrastScale = Recipe.LocalExposureShadowContrast;
+	PP.bOverride_LocalExposureBlurredLuminanceBlend = true;
+	PP.LocalExposureBlurredLuminanceBlend = TourRadiometry::OnTrackLocalExposureBlurredLumaBlend;
+	PP.bOverride_LocalExposureDetailStrength = true;
+	PP.LocalExposureDetailStrength = TourRadiometry::OnTrackLocalExposureDetailStrength;
 }
 
 void FTourLookDev::ApplyAtmospherePostProcess(
@@ -1530,6 +1676,17 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.HistogramLogMin = -6.0f;
 	PP.bOverride_HistogramLogMax = true;
 	PP.HistogramLogMax = 8.0f;
+
+	// Visuals 3.0 Wave 1: UE 5.9 Local Exposure spatial tone mapping preserves sky/horizon highlights
+	// while lifting rear diffusers, wheel arches, and shaded forest/underpass corridors cleanly (~0.06 ms).
+	PP.bOverride_LocalExposureHighlightContrastScale = true;
+	PP.LocalExposureHighlightContrastScale = TourRadiometry::OnTrackLocalExposureHighlightContrast;
+	PP.bOverride_LocalExposureShadowContrastScale = true;
+	PP.LocalExposureShadowContrastScale = TourRadiometry::OnTrackLocalExposureShadowContrast;
+	PP.bOverride_LocalExposureBlurredLuminanceBlend = true;
+	PP.LocalExposureBlurredLuminanceBlend = TourRadiometry::OnTrackLocalExposureBlurredLumaBlend;
+	PP.bOverride_LocalExposureDetailStrength = true;
+	PP.LocalExposureDetailStrength = TourRadiometry::OnTrackLocalExposureDetailStrength;
 
 	// Neutral GT7-inspired ACES filmic tone curve: balanced toe restores micro-contrast
 	// on rival diffusers, grilles, and tires without crushing dark channels.
@@ -1631,6 +1788,17 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 	PP.AutoExposureApplyPhysicalCameraExposure = false;
 	PP.bOverride_AutoExposureBias = true;
 	PP.AutoExposureBias = -0.86f;
+
+	// Visuals 3.0 Wave 1: Subtle Showroom Local Exposure preserves rich studio wheel-arch contrast
+	// and guarantees 0% highlight clipping on bright GT3/SU7 paints.
+	PP.bOverride_LocalExposureHighlightContrastScale = true;
+	PP.LocalExposureHighlightContrastScale = TourRadiometry::ShowroomLocalExposureHighlightContrast;
+	PP.bOverride_LocalExposureShadowContrastScale = true;
+	PP.LocalExposureShadowContrastScale = TourRadiometry::ShowroomLocalExposureShadowContrast;
+	PP.bOverride_LocalExposureBlurredLuminanceBlend = true;
+	PP.LocalExposureBlurredLuminanceBlend = TourRadiometry::ShowroomLocalExposureBlurredLumaBlend;
+	PP.bOverride_LocalExposureDetailStrength = true;
+	PP.LocalExposureDetailStrength = TourRadiometry::ShowroomLocalExposureDetailStrength;
 
 	// Neutral GT7-inspired ACES filmic curve matching on-track look-dev: smooth highlight
 	// rolloff without neon channel clipping and relaxed toe preserving tire/carbon detail.
@@ -1762,7 +1930,7 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 	const FString GiSection = MakeSectionName(TEXT("GlobalIlluminationQuality"), GiLevel);
 
 	int32 TierFrontLayer = (ReflLevel >= 4) ? 1 : 0;
-	float TierMaxRough = (ReflLevel >= 4) ? 0.45f : (ReflLevel == 3 ? 0.25f : 0.20f);
+	float TierMaxRough = (ReflLevel >= 4) ? 0.45f : (ReflLevel == 3 ? 0.36f : 0.20f);
 	int32 TierSpgDownsample = (GiLevel >= 4) ? 16 : 32;
 	if (GConfig)
 	{
@@ -2278,9 +2446,9 @@ void FTourLookDev::ApplyDlssModeCVars(TourSettings::EUpscaler Mode)
 	{
 		PresetVar->Set(Preset, ECVF_SetByCode);
 	}
-	// Item 298/299 (Option A): Disable DLSS internal auto-exposure whenever DLSS is active
-	// to match UnrealTour's fixed manual exposure (r.DefaultFeature.AutoExposure=False) and
-	// eliminate exposure lag across bright-asphalt / dark-shadow transitions.
+	// Visuals 3.0 Wave 1: Disable DLSS redundant internal auto-exposure whenever DLSS is active
+	// so UnrealTour's TourRadiometry post-process exposure + Local Exposure remains the single
+	// authoritative exposure pipeline across TSR and DLSS with zero transition lag.
 	if (IConsoleVariable* AutoExpVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.AutoExposure")))
 	{
 		AutoExpVar->Set(0, ECVF_SetByCode);

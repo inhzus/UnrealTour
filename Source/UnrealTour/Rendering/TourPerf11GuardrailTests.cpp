@@ -765,12 +765,34 @@ bool FTourPerf11GuardrailTest::RunTest(const FString&)
 			}
 		}
 
-		// Thin bodywork/grilles & BMW M4 open-spoke wheel (3,678 boundary edges) MUST remain two-sided (0 holes!).
-		const TCHAR* PreservedTwoSidedMaterials[] = {
+		// Visuals 3.0 Wave 2: Painted GT3 body shells are now BLEND_Opaque + single-sided (Early-Z);
+		// alpha-masked grilles are split into dedicated M_*_GrilleMasked (two-sided) slots.
+		const TCHAR* OpaqueSingleSidedBodyMaterials[] = {
 			TEXT("/Game/Vehicle/GT3/M_GT3Body.M_GT3Body"),
-			TEXT("/Game/Vehicle/GT3/M_GT3Coachwork.M_GT3Coachwork"),
 			TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_Body.M_Porsche992GT3R_Body"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/M_MercedesAmgGT3Evo_Body.M_MercedesAmgGT3Evo_Body"),
+			TEXT("/Game/Vehicle/BmwM4GT3/M_BmwM4GT3_Body.M_BmwM4GT3_Body"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/M_McLaren720SGT3_Body.M_McLaren720SGT3_Body"),
+		};
+		for (const TCHAR* MatPath : OpaqueSingleSidedBodyMaterials)
+		{
+			UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, MatPath);
+			if (TestNotNull(FString::Printf(TEXT("Visuals30-W2: Load opaque body %s"), MatPath), Mat))
+			{
+				TestEqual(FString::Printf(TEXT("Visuals30-W2: %s is BLEND_Opaque"), MatPath),
+					static_cast<int32>(Mat->GetBlendMode()), static_cast<int32>(BLEND_Opaque));
+				TestFalse(FString::Printf(TEXT("Visuals30-W2: %s is single-sided (Early-Z)"), MatPath),
+					Mat->IsTwoSided());
+			}
+		}
+
+		// Thin split grilles, chassis undersides, & BMW M4 open-spoke wheel MUST remain two-sided (0 holes!).
+		const TCHAR* PreservedTwoSidedMaterials[] = {
+			TEXT("/Game/Vehicle/GT3/M_GT3_GrilleMasked.M_GT3_GrilleMasked"),
+			TEXT("/Game/Vehicle/GT3/M_GT3Coachwork.M_GT3Coachwork"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_GrilleMasked.M_Porsche992GT3R_GrilleMasked"),
 			TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_Chassis.M_Porsche992GT3R_Chassis"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/M_McLaren720SGT3_GrilleMasked.M_McLaren720SGT3_GrilleMasked"),
 			TEXT("/Game/Vehicle/BmwM4GT3/MI_BmwM4GT3_Wheel.MI_BmwM4GT3_Wheel"),
 		};
 		for (const TCHAR* MatPath : PreservedTwoSidedMaterials)

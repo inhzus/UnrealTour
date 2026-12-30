@@ -609,17 +609,24 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 			TestTrue(TEXT("CarIndex 0 phase offset == 0.0"),
 				FMath::IsNearlyEqual(FocusCar->GetAppliedRainLightPhaseOffset(), 0.0f, 1e-4f));
 
-			// Item 553 Option 2A: Dry Dusk+Cloudy disables SetAffectReflection(false) so dry walls/wings never catch specular blasts.
-			FocusCar->SetWeatherLightingState(0, true, 0.0f, 1.55f, false, -1.0f, 45.0f, false, 1.0f, false, /*InGlobalWetness=*/0.0f);
-			TestEqual(TEXT("Item 553 2A: Focus car keeps 2 inverse-squared SpotLights active in dry Dusk"),
+			// Visuals 3.0 Wave 2: Physical TourRadiometry Dry Dusk low-beams keep restrained SetAffectReflection(true)
+			// (SpecularScale=0.25, -4.2 deg dip) + allow Dry Dusk rear brake crimson bounce when braking.
+			FocusCar->SetWeatherLightingState(0, true, 0.0f, 1.55f, false, -1.0f, 45.0f, true, 0.85f, false, 0.85f, 0.0f, false, /*InGlobalWetness=*/0.0f);
+			TestEqual(TEXT("Visuals 3.0 W2: Focus car keeps 2 inverse-squared SpotLights active in dry Dusk"),
 				FocusCar->GetActiveHeadlightSpotCount(), 2);
-			TestFalse(TEXT("Item 553 2A: Dry Dusk disables SetAffectReflection(false) on focus headlights (eliminates wall/wing blasts)"),
+			TestTrue(TEXT("Visuals 3.0 W2: Physical Dry Dusk enables restrained SetAffectReflection(true) on focus headlights"),
 				FocusCar->DoesHeadlightSpotAffectReflection());
+			TestTrue(TEXT("Visuals 3.0 W2: Dry Dusk braking activates subtle rear crimson bounce on tarmac"),
+				FocusCar->IsRearCrimsonBounceActive());
 
-			// Rival car index 3 in HeavyRain -> 0 headlight SpotLights, unlit halos + rear crimson bounce visible
-			RivalCar->SetWeatherLightingState(3, false, 1.0f, 2.6f, false, -1.0f, 48.0f, true, 1.10f, true);
-			TestEqual(TEXT("Rival car NEVER enables dynamic SpotLights (0)"),
+			// Rival car index 3 in HeavyRain without close-rival headlight slot -> 0 dynamic SpotLights;
+			// with close-rival slot (nearest 3 within 35 m) -> 1 lightweight low-beam SpotLight.
+			RivalCar->SetWeatherLightingState(3, false, 1.0f, 2.6f, false, -1.0f, 48.0f, true, 1.10f, true, -1.0f, -1.0f, false, 0.85f, false);
+			TestEqual(TEXT("Distant rival car keeps 0 dynamic SpotLights when outside close-rival 35 m budget"),
 				RivalCar->GetActiveHeadlightSpotCount(), 0);
+			RivalCar->SetWeatherLightingState(3, false, 1.0f, 2.6f, false, -1.0f, 48.0f, true, 1.10f, true, -1.0f, -1.0f, false, 0.85f, true);
+			TestEqual(TEXT("Visuals 3.0 W2: Close rival (<35 m) activates 1 lightweight low-beam SpotLight"),
+				RivalCar->GetActiveHeadlightSpotCount(), 1);
 			TestTrue(TEXT("Rival car enables cheap unlit headlight halos in rain"),
 				RivalCar->AreHeadlightHalosVisible());
 			TestTrue(TEXT("M4: Close rival enables unshadowed rear crimson wet-road reflection bounce in rain"),
@@ -629,8 +636,9 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 
 			// Showroom suppression turns off SpotLights, rival halos, AND rear crimson bounce lights
 			FocusCar->SetWeatherLightingState(0, true, 0.0f, 1.0f, true, -1.0f, 0.0f, true, 1.0f, true);
-			RivalCar->SetWeatherLightingState(3, false, 0.0f, 1.0f, true, -1.0f, 0.0f, true, 1.0f, true);
+			RivalCar->SetWeatherLightingState(3, false, 0.0f, 1.0f, true, -1.0f, 0.0f, true, 1.0f, true, -1.0f, -1.0f, false, 0.0f, true);
 			TestEqual(TEXT("Showroom suppresses focus SpotLights"), FocusCar->GetActiveHeadlightSpotCount(), 0);
+			TestEqual(TEXT("Showroom suppresses close-rival SpotLight"), RivalCar->GetActiveHeadlightSpotCount(), 0);
 			TestFalse(TEXT("Showroom suppresses rival headlight halos"), RivalCar->AreHeadlightHalosVisible());
 			TestFalse(TEXT("M4: Showroom suppresses focus rear crimson bounce"), FocusCar->IsRearCrimsonBounceActive());
 			TestFalse(TEXT("M4: Showroom suppresses rival rear crimson bounce"), RivalCar->IsRearCrimsonBounceActive());

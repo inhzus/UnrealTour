@@ -108,6 +108,8 @@ namespace
         D.Atmosphere.BaseSkyLightIntensity = 1.50f;
         D.Atmosphere.DriveShadowDistanceCm = 22000.0f;
         D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SilverstoneSkyLum;
+        D.Atmosphere.PhysicalGroundAlbedo = FLinearColor(0.160f, 0.150f, 0.135f); // Northamptonshire tarmac + parkland
+        D.Atmosphere.AtmosphericTurbidity = 0.215f;
 
         // [0] Orbit: Hero Wing, Hamilton Straight & Abbey showcase (clear of Main Grandstand & UI)
         D.ShowcaseCameras[0].TargetCm = FVector(14500.0, -9400.0, 200.0);
@@ -327,6 +329,8 @@ namespace
         D.Atmosphere.BaseSkyLightIntensity = 1.50f;
         D.Atmosphere.DriveShadowDistanceCm = 22000.0f;
         D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SilverstoneSkyLum;
+        D.Atmosphere.PhysicalGroundAlbedo = FLinearColor(0.142f, 0.152f, 0.132f); // Ardennes dark shale + conifer forest
+        D.Atmosphere.AtmosphericTurbidity = 0.228f;
 
         // [0] Orbit: Eau Rouge / Raidillon steep 16.8% uphill showcase (s = 896 m)
         D.ShowcaseCameras[0].TargetCm = FVector(-43000.0, -77800.0, 1200.0);
@@ -557,6 +561,8 @@ namespace
         D.Atmosphere.BaseSkyLightIntensity = 1.52f;
         D.Atmosphere.DriveShadowDistanceCm = 24000.0f;
         D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::MonzaSkyLum;
+        D.Atmosphere.PhysicalGroundAlbedo = FLinearColor(0.172f, 0.160f, 0.138f); // Mie autumn gravel + crisp tarmac
+        D.Atmosphere.AtmosphericTurbidity = 0.205f;
 
         // [0] Orbit: Inward-looking Main Straight, FIA Pit Complex & Suzuka Ferris Wheel
         // (faces inward across autumn Suzuka hillsides so zero outer terrain edge is ever visible).
@@ -796,6 +802,8 @@ namespace
         D.Atmosphere.NoonSkyLightTint = TourCircuit::TrackPalette::MonzaNoonSkyTint;
         D.Atmosphere.bOverrideLowerHemisphereTint = true;
         D.Atmosphere.LowerHemisphereTint = TourCircuit::TrackPalette::MonzaLowerHemiTint;
+        D.Atmosphere.PhysicalGroundAlbedo = TourCircuit::TrackPalette::MonzaLowerHemiTint; // Parco di Monza woodland bounce
+        D.Atmosphere.AtmosphericTurbidity = 0.200f;
         D.Atmosphere.OnTrackExposureBiasOffset = 0.0f;
         D.Atmosphere.OnTrackAutoExposureSpeedUp = 1.8f;
         D.Atmosphere.OnTrackAutoExposureSpeedDown = 1.1f;

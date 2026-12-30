@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "../Rendering/TourRadiometry.h"
 #include "../TourStartSequence.h"
 
 class UMaterialInstanceDynamic;
@@ -69,10 +70,9 @@ namespace TourStartGantry
         static constexpr double MonzaAnchorHeightCm         = 755.0; // [Real] cm, above Station 0 crowned tarmac on Rettifilo straight
 
         // --- ACES-Safe Emissive & Smoked-Glass PBR Parameters (for /Game/Surface/M_Car.M_Car) ---
-        // Near-zero G + slight B on crimson red counteracts UE 5.9 ACES Filmic red->orange hue twist;
-        // blue-leaning emerald green avoids ACES yellow-lime washout in bright afternoon sunlight.
-        static constexpr float RedLitGlow           = 14.0f; // [Tuned] M_Car Glow multiplier for active FIA crimson red LED pods
-        static constexpr float GreenLitGlow         = 13.0f; // [Tuned] M_Car Glow multiplier for active FIA emerald green GO pods
+        // Visuals 3.0 Wave 1: Sourced from physical SI luminance (cd/m^2) in TourRadiometry.
+        static constexpr float RedLitGlow           = TourRadiometry::PhysicalNitsToEngine(TourRadiometry::StartGantryRedLitPhysicalNits);
+        static constexpr float GreenLitGlow         = TourRadiometry::PhysicalNitsToEngine(TourRadiometry::StartGantryGreenLitPhysicalNits);
         static constexpr float OffGlow              = 0.0f;  // [Real]  Zero emissive output when unlit
 
         static constexpr float HousingRoughness     = 0.44f; // [Tuned] Matte anthracite powder-coated structural steel

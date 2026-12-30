@@ -1,4 +1,5 @@
 #include "TourExhaustBackfire.h"
+#include "TourRadiometry.h"
 #include "TourLookDev.h"
 #include "TourVfxQuadMeshComponent.h"
 
@@ -71,9 +72,9 @@ namespace TourExhaustBackfire
 		inline constexpr float  AmgDownshiftDurS         =    0.142f; // s, signature thunderous 6.2L V8 overrun detonation
 		inline constexpr float  AmgOverrunDurS           =    0.118f; // s, iconic AMG deceleration burble & bang
 		inline constexpr float  AmgLimiterDurS           =    0.082f; // s, deep cross-plane limiter crack
-		inline constexpr float  AmgCorePeakRad           =    9.4f; // linear HDR core radiance
-		inline constexpr float  AmgTailPeakRad           =    4.5f; // linear HDR rich amber-orange unburned fuel tail
-		inline constexpr float  AmgBounceCandelas        =    0.78f;// cd, 22 cm above tarmac gives subtle warm sill bounce
+		inline constexpr float  AmgCorePeakRad           =    TourRadiometry::PhysicalNitsToEngine(TourRadiometry::ExhaustCoreBasePhysicalNits); // linear HDR core radiance
+		inline constexpr float  AmgTailPeakRad           =    TourRadiometry::PhysicalNitsToEngine(TourRadiometry::ExhaustTailBasePhysicalNits); // linear HDR rich amber-orange unburned fuel tail
+		inline constexpr float  AmgBounceCandelas        =    TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::ExhaustBounceBasePhysicalCd * 0.975f);// cd, 22 cm above tarmac gives subtle warm sill bounce
 
 		// 4. BMW M4 GT3 (3.0L Twin-Turbo Inline-6 P58, 7,300 RPM):
 		//    SINGLE RIGHT-SIDE front-fender exhaust exit immediately behind the front-right wheel

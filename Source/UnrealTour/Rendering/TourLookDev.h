@@ -64,7 +64,10 @@ namespace TourLookDev
 		// Directional sun light
 		float SunPitchDeg = -48.0f;
 		float SunYawDeg = -46.0f;
-		float SunIntensityLux = 11.4f;
+		float SunIntensityLux = 11.4f;               // Engine-scaled lux = PhysicalSunIlluminanceLux * PhysicalLuxToEngineScale
+		float PhysicalSunIlluminanceLux = 96000.0f;  // True SI direct solar illuminance (lx, Kasten-Young + Beer-Lambert)
+		float PhysicalSkyIlluminanceLux = 17500.0f;  // True SI diffuse sky illuminance (lx)
+		float PhysicalTargetEV100 = 14.85f;          // True ISO 100 incident exposure value (EV100)
 		FLinearColor SunColor = FLinearColor(1.0f, 0.985f, 0.955f);
 		float SunSourceAngleDeg = 2.0f;
 		float CloudShadowStrength = 0.28f;
@@ -91,17 +94,18 @@ namespace TourLookDev
 		float FogStartDistanceCm = 22000.0f;
 		float FogMaxOpacity = 0.22f;
 
-		// VolumetricCloud (m_SimpleVolumetricCloud_Inst)
+		// VolumetricCloud (Visuals 3.0 M_TourVolumetricClouds 2-layer Cumulus + Cirrus)
 		float TargetSkyCoverageFrac = 0.16f;
 		float CloudGlobalCoverageBias = -0.14f;
 		float CloudGlobalDensity = 0.012f;
 		float CloudGlobalScale = 190.0f;
+		float CloudCirrusCoverage = 0.34f;
 		FLinearColor CloudAlbedoColor = FLinearColor(0.99f, 0.992f, 1.0f, 0.84f);
-		float CloudLayerBottomKm = 1.8f;
-		float CloudLayerHeightKm = 3.6f;
+		float CloudLayerBottomKm = 1.4f;
+		float CloudLayerHeightKm = 7.6f;
 		float CloudTracingMaxDistanceKm = 50.0f;
 
-		// Post-process deltas & optical tone/bloom targets relative to Noon + Clear baseline
+		// Post-process deltas & optical tone/bloom/LocalExposure targets relative to Noon + Clear baseline
 		float OnTrackExposureBiasDelta = 0.0f;
 		float ShowroomExposureBiasDelta = 0.0f;
 		float ShowcaseExposureBiasDelta = 0.0f;
@@ -110,6 +114,8 @@ namespace TourLookDev
 		float OnTrackBloomThreshold = 1.90f;
 		float OnTrackBloomIntensity = 0.22f;
 		float OnTrackBloomSizeScale = 2.0f;
+		float LocalExposureHighlightContrast = 0.84f;
+		float LocalExposureShadowContrast = 0.84f;
 		FLinearColor HighlightGainTint = FLinearColor(1.01f, 1.002f, 0.992f, 1.0f);
 		FLinearColor ShadowGammaTint = FLinearColor(1.00f, 1.00f, 1.00f, 1.0f);
 		float SaturationScale = 1.03f;
@@ -246,10 +252,21 @@ public:
 		bool bCloudsVisible = true);
 
 	/**
-	 * Applies an interpolated live atmosphere recipe to world components without ever
-	 * enabling SkyLight RealTimeCapture. Enables cropped VolumetricFog strictly during
-	 * outdoor LightRain/HeavyRain at High/Epic/Ultra (0.00 ms in Clear/Overcast/Showroom/Low/Med).
-	 * Pass bRecaptureSky=true only when throttled (|dCloud| >= 0.12 && dt >= 5.0 s).
+	 * Builds a continuous-solar-elevation physical atmosphere recipe via TourRadiometry
+	 * (enabling Golden Hour, Twilight, and arbitrary solar elevation/azimuth arcs).
+	 */
+	static TourLookDev::FTourAtmosphereRecipe BuildAtmosphereRecipeForSolarArc(
+		TourTrackRegistry::ETourCircuitId CircuitId,
+		float SolarElevationDeg,
+		float SolarAzimuthDeg,
+		TourAtmosphere::ETourResolvedWeatherState WeatherState,
+		bool bCloudsVisible = true);
+
+	/**
+	 * Applies an interpolated live atmosphere recipe to world components.
+	 * Static weather keeps SkyLight RealTimeCapture disabled (one-shot 512px capture);
+	 * dynamic weather transitions can pass bUseTimeSlicedDynamicSky=true to use UE 5.9's
+	 * amortized time-sliced SkyLight capture instead of 5 s single-frame recapture hitches.
 	 */
 	static void ApplyAtmosphereRecipeLive(
 		UWorld* World,
@@ -260,7 +277,8 @@ public:
 		bool bInShowroom = false,
 		TourAtmosphere::ETourResolvedWeatherState WeatherStateHint = TourAtmosphere::ETourResolvedWeatherState::Clear,
 		const TourLookDev::FAtmosphereComponents& Components = {},
-		TourSettings::EQualityPreset Quality = TourSettings::EQualityPreset::Epic);
+		TourSettings::EQualityPreset Quality = TourSettings::EQualityPreset::Epic,
+		bool bUseTimeSlicedDynamicSky = false);
 
 	/**
 	 * Configures post-processing for a live interpolated atmosphere recipe & context

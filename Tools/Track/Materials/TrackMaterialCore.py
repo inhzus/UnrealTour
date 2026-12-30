@@ -599,6 +599,42 @@ class MaterialGraphBuilder:
             0.00 ms bypass in Clear/Showroom)
         """
         uv2 = self.node("TextureCoordinate", -20, -680, coordinate_index=2)
+        wet_lut_tex = self.node(
+            "TextureObjectParameter",
+            -260,
+            -980,
+            texture=self.core.wet_puddle_cap_lut,
+            parameter_name="WetRoadPuddleCapLUT",
+            sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+        )
+        mpc_show_pre = self.node("CollectionParameter", -260, -820, collection=self.core.weather_mpc, parameter_name="ShowroomMask")
+        wpos_pre = self.node("WorldPosition", -260, -700)
+        if agg_height is None:
+            agg_height = self.node("Constant", 200, 320, r=0.5)
+
+        # Visuals 3.0 Wave 2: Micro-topography world-space UV breakup on 2048x64 TrackWetnessField
+        # dissolves ~3 m longitudinal texel stair-stepping on corner puddle & dry-line borders across all 4 circuits.
+        uv2_warped = self.shader(
+            20,
+            -840,
+            "Visuals 3.0 Micro-topography wetness UV2 border breakup (0 warp in Showroom)",
+            f"""
+if (Showroom <= 0.01) return UV2;
+float2 wpM = WPos.xy * 0.01;
+float2 lut = Texture2DSampleLevel(WetLut, WetLutSampler, wpM * {WET_PUDDLE_LUT_FINE_INV_TILE_M:.8f}, 0.0).rg * 2.0 - 1.0;
+float hOff = (0.50 - saturate(AggH)) * 0.35;
+float dStation = (lut.x * 0.72 + hOff) * 0.00028;
+float dLat = (lut.y * 0.65 + hOff * 0.5) * 0.018;
+return float2(frac(UV2.x + dStation), clamp(UV2.y + dLat, 0.008, 0.992));
+""",
+            2,
+            UV2=uv2,
+            WPos=wpos_pre,
+            Showroom=mpc_show_pre,
+            AggH=agg_height,
+            WetLut=wet_lut_tex,
+        )
+
         wet_tex = self.node(
             "TextureSampleParameter2D",
             200,
@@ -608,7 +644,7 @@ class MaterialGraphBuilder:
             sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
             sampler_source=FROM_ASSET,
         )
-        assert EDIT.connect_material_expressions(uv2, "", wet_tex, "UVs")
+        assert EDIT.connect_material_expressions(uv2_warped, "", wet_tex, "UVs")
         wet4 = self.node("AppendVector", 440, -680)
         assert EDIT.connect_material_expressions(wet_tex, "", wet4, "A")
         assert EDIT.connect_material_expressions(wet_tex, "A", wet4, "B")
@@ -621,24 +657,14 @@ class MaterialGraphBuilder:
             parameter_name="RainRipple4ChTex",
             sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
         )
-        wet_lut_tex = self.node(
-            "TextureObjectParameter",
-            200,
-            -1000,
-            texture=self.core.wet_puddle_cap_lut,
-            parameter_name="WetRoadPuddleCapLUT",
-            sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
-        )
 
         mpc_rain = self.node("CollectionParameter", 200, -520, collection=self.core.weather_mpc, parameter_name="RainIntensity")
         mpc_time = self.node("CollectionParameter", 200, -400, collection=self.core.weather_mpc, parameter_name="WeatherTime")
-        mpc_show = self.node("CollectionParameter", 200, -280, collection=self.core.weather_mpc, parameter_name="ShowroomMask")
+        mpc_show = mpc_show_pre
         mpc_wind = self.node("CollectionParameter", 200, -160, collection=self.core.weather_mpc, parameter_name="WindAndCamVel")
-        wpos = self.node("WorldPosition", 200, -40)
+        wpos = wpos_pre
         cpos = self.node("CameraPositionWS", 200, 80)
         vnorm = self.node("VertexNormalWS", 200, 200)
-        if agg_height is None:
-            agg_height = self.node("Constant", 200, 320, r=0.5)
 
         # Q4 Ultra: 4 moving-car tire-over-puddle wake diffusion wave MID parameters (0 cost when dry/idle)
         wake_pos0 = self._vec4_param("TireWakePos0", (0.0, 0.0, 0.0, 0.0), -260, 560)
@@ -3455,6 +3481,343 @@ float2 n = lerp(nGrass, nSoil, max(W.x, W.y * 0.78));
         dry_base, dry_spec, dry_rough, dry_norm,
         min_rough=0.42, albedo_dark=0.68, wet_spec=0.26, sat_boost=1.16,
         grazing_sheen=0.045, far_min_rough=0.58,
+    )
+    save_material(mat)
+    return mat
+
+
+# ==============================================================================
+# Visuals 3.0 Wave 2: Unified Silverstone M_Circuit Builder (Single TrackMaterialCore SSOT)
+# ==============================================================================
+def build_silverstone_circuit_material(
+    folder: str,
+    core: CoreEngineAssets,
+    *,
+    t_asphalt_base: u.Texture2D,
+    t_asphalt_norm: u.Texture2D,
+    t_asphalt_orm: u.Texture2D,
+    t_astro_base: u.Texture2D,
+    t_astro_norm: u.Texture2D,
+    t_astro_orm: u.Texture2D,
+    t_conc_norm: u.Texture2D,
+) -> u.Material:
+    """Unified Silverstone GP M_Circuit road + UV3 stretch-free kerb + astroturf + Wet PBR.
+
+    Consolidates Silverstone tarmac/kerb shading directly inside TrackMaterialCore.py alongside
+    Spa, Suzuka, and Monza so all 4 circuits share one maintainable wet-road + micro-topography core.
+    """
+    mat = open_material(folder, "M_Circuit")
+    b = MaterialGraphBuilder(mat, core)
+
+    def _grain(uv_in, y: int, along: float, across: float):
+        coord = b.node("Multiply", -1160, y)
+        scale = b.node("Constant2Vector", -1440, y + 65, r=along, g=across)
+        assert EDIT.connect_material_expressions(uv_in, "", coord, "A")
+        assert EDIT.connect_material_expressions(scale, "", coord, "B")
+        tex = b.node(
+            "TextureSample", -910, y, texture=core.noise,
+            sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE,
+            sampler_source=WRAP_SHARED,
+        )
+        assert EDIT.connect_material_expressions(coord, "", tex, "UVs")
+        return tex, "R"
+
+    uv = b.node("TextureCoordinate", -2250, -250, coordinate_index=0)
+    line = b.node("TextureCoordinate", -930, -330, coordinate_index=1)
+    uv3 = b.node("TextureCoordinate", -2250, 560, coordinate_index=3)
+    paint = b.node("VertexColor", -910, -600)
+
+    patch = b.shader(
+        -1940, 400, "Silverstone 3000m periodic resurfacing and moisture",
+        """
+float2 p = UV * float2(0.16, 0.34);
+p.y += 0.42 * sin(0.06283185 * UV.x);
+float2 f = smoothstep(0., 1., frac(p));
+float2 base = floor(p);
+float2 x = frac((base.x + float2(0., 1.)) / 480.) * 480.;
+float4 h = frac(x.xyxy * 0.1031 + (base.y + float4(0., 0., 1., 1.)) * 0.3179);
+h *= h + 31.7;
+h = frac(h * (h + 9.1));
+float2 row = lerp(h.xz, h.yw, f.x);
+float coarse = lerp(row.x, row.y, f.y);
+
+float2 p2 = UV * float2(0.45, 0.78);
+p2.y += 0.27 * cos(0.12566371 * UV.x);
+float2 f2 = smoothstep(0., 1., frac(p2));
+float2 b2 = floor(p2);
+float2 x2 = frac((b2.x + float2(0., 1.)) / 1350.) * 1350.;
+float4 h2 = frac(x2.xyxy * 0.1373 + (b2.y + float4(0., 0., 1., 1.)) * 0.2931);
+h2 *= h2 + 27.3;
+h2 = frac(h2 * (h2 + 11.7));
+float2 r2 = lerp(h2.xz, h2.yw, f2.x);
+return 0.62 * coarse + 0.38 * lerp(r2.x, r2.y, f2.y);
+""",
+        1, UV=uv,
+    )
+    aggregate = b.shader(-1710, -140, "Displaced grain", "return Road + float2(0.46, -0.34) * (Patch - 0.5);", 2, Road=uv, Patch=patch)
+    uv_asp_micro = b.shader(-1460, -520, "2K Asphalt micro UV", "return UV * 0.55;", 2, UV=aggregate)
+    uv_asp_mid = b.shader(
+        -1460, -360, "2K Asphalt 5.88m oblique macro UV (37 deg)",
+        "return float2(0.798 * UV.x - 0.602 * UV.y, 0.602 * UV.x + 0.798 * UV.y) * 0.170;",
+        2, UV=aggregate,
+    )
+    uv_astro = b.shader(-1460, 120, "2K Astroturf UV", "return UV * 0.62;", 2, UV=uv)
+    uv_kerb = b.shader(
+        -1460, 560, "Track 1.0 Stretch-free UV3 3D arc-length Kerb concrete UV",
+        f"float2 src = (abs(UV3.x) + abs(UV3.y) > 1e-4) ? UV3 : Road; return src * {KERB_CONCRETE_UV_SCALE:.3f};",
+        2, Road=uv, UV3=uv3,
+    )
+
+    asp_base1 = b.tex_sample(t_asphalt_base, uv_asp_micro, -1140, -640, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    asp_norm1 = b.tex_sample(t_asphalt_norm, uv_asp_micro, -1140, -480, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    asp_norm2 = b.tex_sample(t_asphalt_norm, uv_asp_mid, -1140, -320, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    asp_orm1 = b.tex_sample(t_asphalt_orm, uv_asp_micro, -1140, -160, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+    astro_base = b.tex_sample(t_astro_base, uv_astro, -1140, 80, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    astro_norm = b.tex_sample(t_astro_norm, uv_astro, -1140, 240, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    astro_orm = b.tex_sample(t_astro_orm, uv_astro, -1140, 400, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    kerb_norm = b.tex_sample(t_conc_norm, uv_kerb, -1140, 580, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+
+    streak = _grain(uv, 940, 0.026, 0.76)
+    macro_coord = b.shader(-1440, 1180, "Macro tarmac wear", "return float2(0.14 * UV.x + 0.11 * UV.y, -0.09 * UV.x + 0.17 * UV.y);", 2, UV=aggregate)
+    macro = _grain(macro_coord, 1180, 1.0, 1.0)
+
+    rubber = b.shader(
+        -550, 60, "Driven line groove, braking rubber, clustered marbles and kerb scrub",
+        """
+float s = Road.x;
+float edge = abs(Road.y);
+float wobble = 0.24 * (Patch - 0.5) + 0.06 * sin(s * 0.12566371);
+float d = Lane.x + wobble;
+float wheels = abs(abs(d) - 0.84);
+float path = 1.0 - smoothstep(0.75, 2.65, abs(d) + 0.35 * (Streak - 0.5));
+float tracks = 1.0 - smoothstep(0.06, 0.62, wheels);
+float braking = saturate(Lane.y - 1.);
+float polish = (0.21 * path + 0.16 * tracks) * (0.74 + 0.90 * saturate(Lane.y)) * (0.65 + 0.7 * Streak);
+float brakeOffset = 0.22 * (Macro - 0.5) + 0.14 * sin(s * 0.0837758);
+float w1 = abs(abs(d + brakeOffset) - 0.84);
+float w2 = abs(abs(d - brakeOffset * 0.7 + 0.42) - 0.82);
+float skidGate = smoothstep(0.24, 0.78, Lane.y) * smoothstep(0.32, 0.78, Streak + 0.35 * (Patch - 0.5));
+float skid = (1.0 - smoothstep(0.055, 0.15, w1)) * skidGate * 0.48;
+skid += (1.0 - smoothstep(0.06, 0.17, w2)) * skidGate * 0.26 * smoothstep(0.35, 0.8, Macro);
+float drift = 0.11 * sin(s * 0.104719755) + 0.13 * (Patch - .5);
+float locks = 1. - smoothstep(.085,.146, abs(abs(Lane.x + drift - .18) - .815));
+locks += .64 * (1. - smoothstep(.074,.16, abs(abs(Lane.x - drift + .29) - .86)));
+skid += braking * (.52 * locks + .17 * tracks) * smoothstep(.19,.62,Streak + .24 * Patch);
+float apexKerb = smoothstep(7.25, 7.62, edge) * (1.0 - smoothstep(8.18, 8.68, edge));
+float kerbScrub = apexKerb * saturate(Lane.y) * (0.51 * Streak + 0.47 * smoothstep(0.35, 0.86, Macro)) * (1. - smoothstep(2.4,5.,abs(Lane.x)));
+float offLine = smoothstep(4.65, 7.35, edge) * (1.0 - smoothstep(7.45, 8.20, edge));
+float debris = offLine * (0.20 + 0.42 * saturate(Lane.y)) * (0.35 * Streak + 0.48 * smoothstep(0.54, 0.88, AspH));
+float flecks = smoothstep(0.70, 0.91, AspH + 0.26 * (Patch - 0.5) + 0.16 * (Macro - 0.5));
+float marbles = saturate(flecks * offLine * (0.40 + 0.60 * saturate(Lane.y)) + debris * 0.68);
+float groove = saturate(polish * 1.05 + skid * 0.75);
+float totalWear = saturate(polish + skid + kerbScrub + .38 * debris);
+return float4(totalWear, groove, marbles, saturate(kerbScrub));
+""",
+        4, Road=uv, Lane=line, Patch=patch, Streak=streak, AspH=(asp_orm1, "B"), Macro=macro,
+    )
+
+    ss_surface_fx = b.shader(
+        -550, -240, "Silverstone Track 1.0 resurfacing slabs, tar snakes & timing-loop cuts",
+        """
+float edge = abs(Road.y);
+float onRoad = 1.0 - smoothstep(7.30, 7.52, edge);
+""" + _asphalt_patches_tar_hlsl(
+            tar_strength=0.88,
+            patch_strength=0.82,
+            timing_strength=0.68,
+            transverse_pitch_m=37.5,
+            transverse_strength=0.45,
+            repair_tint=(0.86, 0.875, 0.895),
+        ) + """
+return float4(patchMask, tarMask, timingMask, saturate(0.28 * seam + 0.32 * transverse));
+""",
+        4, Road=uv, AspORM=(asp_orm1, "RGB"), Patch=patch, Macro=macro,
+    )
+
+    circuit_dry_base = b.shader(
+        -220, -420, "Silverstone unified tarmac (patches, tar snakes, timing loops, marbles), kerbs & astroturf",
+        f"""
+float edge = abs(Road.y);
+float onRoad = 1.0 - smoothstep(7.30, 7.52, edge);
+float isKerb = smoothstep(7.48, 7.54, edge) * (1.0 - smoothstep(8.50, 8.56, edge));
+float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.44, 9.50, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float3 aspFactor = clamp(AspBase1 / 0.052, 0.62, 1.48);
+float tarmacMod = (0.98 + 0.14 * (Macro - 0.5) + 0.14 * (Patch - 0.5) + 0.06 * (Streak - 0.5)) * lerp(0.84, 1.06, AspORM.r);
+float kerbMod = (0.96 + 0.12 * (AspORM.r - 0.5) + 0.10 * (Macro - 0.5));
+float3 grainCol = lerp(aspFactor * tarmacMod, float3(kerbMod, kerbMod, kerbMod), isKerb);
+
+float crown = 1.03 - 0.075 * smoothstep(2.2, 7.3, edge);
+float chipNoise = AspORM.b + 0.34 * (Macro - 0.5) + 0.28 * (Patch - 0.5) + 0.36 * Wear.x;
+float whiteLineChip = smoothstep(0.54, 0.84, chipNoise) * smoothstep(7.28, 7.38, edge) * (1.0 - smoothstep(7.48, 7.56, edge));
+float kerbChip = smoothstep(0.68, 0.90, chipNoise) * smoothstep(7.52, 7.66, edge) * (1.0 - smoothstep(8.46, 8.56, edge));
+float3 binder = lerp(float3(.052,.052,.053), float3(.225,.214,.198), step(7.50, edge));
+
+float apron = edge - 9.57;
+float bars = abs(frac((Road.x + apron * 0.82) / 6.0) - 0.5);
+float aa = clamp(fwidth(bars), 0.002, 0.2);
+float hatch = (1.0 - smoothstep(0.135 - aa, 0.135 + aa, bars)) * smoothstep(0.85, 1.05, apron);
+float3 escapeStripe = lerp(Tint, float3(0.42, 0.44, 0.41), hatch * (0.76 + 0.18 * (AspORM.b - 0.5)));
+float isWhiteLine = smoothstep(7.28, 7.36, edge) * (1.0 - smoothstep(7.48, 7.54, edge));
+escapeStripe *= lerp(1.0, 0.82, isWhiteLine);
+float3 coat = lerp(escapeStripe, binder, saturate(whiteLineChip * 0.58 + kerbChip * 0.48));
+
+float3 astroCol = AstroBase * (0.94 + 0.14 * (Macro - 0.5));
+float outerDust = smoothstep(9.26, 9.54, edge) * (0.38 + 0.48 * Macro);
+astroCol = lerp(astroCol, float3(0.088, 0.074, 0.052), outerDust * 0.48);
+
+float fwX = fwidth(Road.x);
+float ribPhase = frac(Road.x * {KERB_PRECAST_JOINT_FREQ:.2f});
+float ribTrough = (1.0 - smoothstep(0.0, 0.10, ribPhase)) + smoothstep(0.90, 1.0, ribPhase);
+float ribCrest = smoothstep(0.24, 0.33, ribPhase) * (1.0 - smoothstep(0.33, 0.48, ribPhase));
+float ribFade = 1.0 - smoothstep(0.06, 0.40, fwX);
+float lipCrease = (1.0 - smoothstep(0.0, 0.040, abs(edge - 7.505))) + 1.00 * (1.0 - smoothstep(0.0, 0.048, abs(edge - 8.525)));
+float majorKey = abs(frac(Road.x * {KERB_MAJOR_JOINT_FREQ:.2f} + 0.5) - 0.5);
+float majorGroove = (1.0 - smoothstep(0.0, 0.022 + fwX * 0.25, majorKey)) * (1.0 - smoothstep(0.01, 0.12, fwX));
+float precastKey = abs(frac(Road.x * {KERB_PRECAST_JOINT_FREQ:.2f} + 0.5) - 0.5);
+float precastGroove = (1.0 - smoothstep(0.0, 0.026 + fwX * 0.45, precastKey)) * (1.0 - smoothstep(0.012, 0.095, fwX)) * 0.46;
+float groove = saturate(max(majorGroove, precastGroove));
+coat *= 1.0 - saturate(0.38 * groove + 0.055 * ribTrough * ribFade + 0.24 * lipCrease) * isKerb;
+coat *= 1.0 + 0.045 * ribCrest * ribFade * isKerb;
+
+float drain = max(1.-smoothstep(.043,.067,abs(edge-8.60)),(1.-smoothstep(.042,.065,abs(edge-9.49))) * step(Tint.g,.3));
+float slot = abs(frac(10.*Road.x)-.5);
+float slat = lerp(1.-smoothstep(.15,.23,slot),.38,saturate(fwX*12.));
+coat = lerp(coat, lerp(float3(.14,.15,.148),float3(.009,.009,.009),slat), drain * (1.-smoothstep(.05,.21,fwidth(edge))));
+
+coat *= lerp(float3(1.0, 0.994, 0.986), float3(0.86, 0.875, 0.895), SFX.x);
+coat *= (1.0 - {ASPHALT_TAR_SEAM_ALBEDO_DARK:.3f} * SFX.y) * (1.0 - {ASPHALT_TIMING_LOOP_DARK:.3f} * SFX.z);
+float rubberDark = lerp(0.40, 0.54, onRoad);
+float3 roadOut = coat * grainCol * crown * (1.01 - rubberDark * Wear.x) * (1.0 - SFX.w) * (1.0 - {ASPHALT_MARBLES_DARK:.3f} * Wear.z * onRoad);
+return lerp(roadOut, astroCol, isAstro * (1.0 - drain));
+""",
+        3, Tint=paint, Road=uv, AspBase1=(asp_base1, "RGB"), AspORM=(asp_orm1, "RGB"),
+        AstroBase=(astro_base, "RGB"), Patch=patch, Streak=streak, Wear=rubber, SFX=ss_surface_fx, Macro=macro,
+    )
+
+    circuit_dry_spec = b.shader(
+        -220, 225, "Silverstone unified dielectric specular",
+        f"""
+float edge = abs(Road.y);
+float isWhiteLine = smoothstep(7.28, 7.36, edge) * (1.0 - smoothstep(7.48, 7.54, edge));
+float isKerb = smoothstep(7.46, 7.56, edge) * (1.0 - smoothstep(8.50, 8.60, edge));
+float isAstro = smoothstep(8.64, 8.72, edge) * (1.0 - smoothstep(9.44, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float drain = max(1.0 - smoothstep(0.043, 0.067, abs(edge - 8.60)),
+                  (1.0 - smoothstep(0.042, 0.065, abs(edge - 9.49))) * step(Tint.g, 0.30));
+
+float chipNoise = AspORM.b + 0.34 * (Macro - 0.5) + 0.28 * (Patch - 0.5) + 0.36 * Wear.x;
+float whiteChip = smoothstep(0.54, 0.84, chipNoise) * isWhiteLine;
+float kerbChip = smoothstep(0.68, 0.90, chipNoise) * isKerb;
+float ribPhase = frac(Road.x * 1.5);
+float ribCrest = smoothstep(0.18, 0.33, ribPhase) * (1.0 - smoothstep(0.33, 0.52, ribPhase));
+float key = abs(frac(Road.x * 0.5 + 0.5) - 0.5);
+float joint = (1.0 - smoothstep(0.0, 0.022, key)) * (1.0 - smoothstep(0.01, 0.12, fwidth(Road.x)));
+
+float aspSpec = 0.32 + (Patch - 0.5) * 0.03 + (AspORM.r - 0.5) * 0.02;
+aspSpec = lerp(aspSpec, 0.41, smoothstep(0.08, 0.90, Wear.y));
+aspSpec = lerp(aspSpec, {ASPHALT_TAR_SEAM_SPEC_TARGET:.3f}, max(SFX.y, SFX.z * 0.65));
+aspSpec = lerp(aspSpec, {ASPHALT_MARBLES_SPEC:.3f}, smoothstep(0.10, 0.78, Wear.z));
+aspSpec = lerp(aspSpec, 0.42, isWhiteLine * (1.0 - whiteChip * 0.65));
+
+float kerbSpec = 0.45 + 0.03 * ribCrest;
+kerbSpec = lerp(kerbSpec, 0.28, kerbChip * 0.82);
+kerbSpec = lerp(kerbSpec, 0.40, Wear.w * 0.55);
+kerbSpec = lerp(kerbSpec, 0.24, joint * 0.80);
+
+float s = lerp(aspSpec, kerbSpec, isKerb);
+s = lerp(s, 0.16, isAstro * (1.0 - drain));
+s = lerp(s, 0.42, drain * 0.75);
+return clamp(s, 0.14, 0.52);
+""",
+        1, Tint=paint, Road=uv, AspORM=(asp_orm1, "RGB"), Patch=patch, Wear=rubber, SFX=ss_surface_fx, Macro=macro,
+    )
+
+    circuit_dry_rough = b.shader(
+        -220, 65, "Silverstone unified roughness",
+        f"""
+float edge = abs(Road.y);
+float isWhiteLine = smoothstep(7.28, 7.36, edge) * (1.0 - smoothstep(7.48, 7.54, edge));
+float isKerb = smoothstep(7.46, 7.56, edge) * (1.0 - smoothstep(8.50, 8.60, edge));
+float isAstro = smoothstep(8.64, 8.72, edge) * (1.0 - smoothstep(9.44, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float drain = max(1.0 - smoothstep(0.043, 0.067, abs(edge - 8.60)),
+                  (1.0 - smoothstep(0.042, 0.065, abs(edge - 9.49))) * step(Tint.g, 0.30));
+
+float fw = fwidth(Road.x);
+float nearFade = 1.0 - smoothstep(0.05, 0.36, fw);
+float mipComp = (1.0 - nearFade) * 0.13;
+
+float chipNoise = AspORM.b + 0.34 * (Macro - 0.5) + 0.28 * (Patch - 0.5) + 0.36 * Wear.x;
+float whiteChip = smoothstep(0.54, 0.84, chipNoise) * isWhiteLine;
+float kerbChip = smoothstep(0.68, 0.90, chipNoise) * isKerb;
+float ribPhase = frac(Road.x * 1.5);
+float ribCrest = smoothstep(0.18, 0.33, ribPhase) * (1.0 - smoothstep(0.33, 0.52, ribPhase));
+float key = abs(frac(Road.x * 0.5 + 0.5) - 0.5);
+float joint = (1.0 - smoothstep(0.0, 0.022, key)) * (1.0 - smoothstep(0.01, 0.12, fw));
+
+float patchContrast = (Patch - 0.5) * 0.07 + (SFX.x - 0.35) * {ASPHALT_PATCH_ROUGH_DELTA:.4f};
+float dryAspR = clamp(lerp(0.82, 0.88, smoothstep(2.4, 7.1, edge)) + (AspORM.g - 0.66) * 0.30 + patchContrast + (Macro - 0.5) * 0.04, 0.78, 0.93);
+float grooveAmt = smoothstep(0.08, 0.90, Wear.y);
+float grooveR = clamp(0.63 + (AspORM.g - 0.66) * 0.22 + (Macro - 0.5) * 0.04, 0.58, 0.70);
+float aspR = lerp(dryAspR, grooveR, grooveAmt);
+aspR = lerp(aspR, max(0.58, {ASPHALT_TAR_SEAM_ROUGH_TARGET:.3f}), max(SFX.y, SFX.z * 0.55) * nearFade);
+aspR = lerp(aspR, clamp({ASPHALT_MARBLES_ROUGH:.3f} + (Macro - 0.5) * 0.04, 0.88, 0.93), smoothstep(0.10, 0.78, Wear.z));
+aspR = clamp(aspR + mipComp, 0.58, 0.96);
+aspR = lerp(aspR, clamp(0.64 + (Macro - 0.5) * 0.06 + mipComp * 0.55, 0.58, 0.78), isWhiteLine * (1.0 - whiteChip * 0.65));
+
+float kerbR = 0.54 - 0.08 * ribCrest + (Macro - 0.5) * 0.06 + mipComp * 0.45;
+kerbR = lerp(kerbR, 0.88, kerbChip * 0.85);
+kerbR = lerp(kerbR, 0.66, Wear.w * 0.55);
+kerbR = lerp(kerbR, 0.92, joint * 0.82);
+
+float roadRough = clamp(lerp(aspR, kerbR, isKerb), 0.46, 0.95);
+float astroRough = clamp(0.89 + (AstroORM.g - 0.79) * 0.55 + (Macro - 0.5) * 0.04 + (1.0 - nearFade) * 0.04, 0.84, 0.94);
+float outR = lerp(roadRough, astroRough, isAstro * (1.0 - drain));
+return lerp(outR, 0.58, drain * 0.75);
+""",
+        1, Tint=paint, Road=uv, AspORM=(asp_orm1, "RGB"), AstroORM=(astro_orm, "RGB"),
+        Patch=patch, Wear=rubber, SFX=ss_surface_fx, Macro=macro,
+    )
+
+    circuit_dry_norm = b.shader(
+        -220, 410, "Silverstone unified dual-scale asphalt normal, UV3 kerb & astroturf",
+        f"""
+float edge = abs(Road.y);
+float isKerb = smoothstep(7.48, 7.56, edge) * (1.0 - smoothstep(8.50, 8.56, edge));
+float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.44, 9.50, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float fw = fwidth(Road.x);
+float nearFade = 1.0 - smoothstep(0.05, 0.36, fw);
+float midFade  = 1.0 - smoothstep(0.28, 1.55, fw);
+
+float2 nMid = float2(0.798 * AspNorm2.x + 0.602 * AspNorm2.y, -0.602 * AspNorm2.x + 0.798 * AspNorm2.y);
+// Track 3.0 Wave 1: analytical normal relief on tar snakes, paver joints, timing cuts & milled patch lips
+float defectHeight = SFX.y * 0.42 - SFX.w * 0.55 - SFX.z * 0.65 + SFX.x * 0.22;
+float2 defectGrad = clamp(float2(ddx(defectHeight), ddy(defectHeight)) * 1.45, -0.16, 0.16) * nearFade;
+float3 nAsp = float3(AspNorm.xy * (0.88 * nearFade) + nMid * (0.68 * midFade) + defectGrad, 1.0);
+
+float joint = frac({KERB_MAJOR_JOINT_FREQ:.2f} * Road.x + 0.5) - 0.5;
+float relief = sign(joint) * (1.0 - smoothstep(0.003, 0.023, abs(joint))) * isKerb;
+float pJoint = frac({KERB_PRECAST_JOINT_FREQ:.2f} * Road.x + 0.5) - 0.5;
+float pRelief = sign(pJoint) * (1.0 - smoothstep(0.004, 0.028, abs(pJoint))) * 0.42 * isKerb;
+float ribPhase = frac(Road.x * {KERB_PRECAST_JOINT_FREQ:.2f});
+float ribRamp = (1.0 - smoothstep(0.0, 0.33, ribPhase)) * 0.08 - smoothstep(0.33, 0.95, ribPhase) * 0.035;
+float lipEdge = (1.0 - smoothstep(0.0, 0.05, abs(edge - 7.54))) * 0.18 - (1.0 - smoothstep(0.0, 0.06, abs(edge - 8.48))) * 0.18;
+float kerbPersist = nearFade + 0.28 * midFade;
+float3 nKerb = float3(
+    KerbNorm.x * 0.54 * kerbPersist + (0.44 * relief + pRelief + ribRamp) * nearFade,
+    KerbNorm.y * 0.54 * kerbPersist + lipEdge * sign(Road.y) * nearFade,
+    1.0);
+float3 nAstro = float3(AstroNorm.xy * (0.95 * nearFade + 0.25 * midFade), 1.0);
+
+return normalize(lerp(lerp(nAsp, nKerb, isKerb), nAstro, isAstro));
+""",
+        3, Tint=paint, Road=uv, AspNorm=(asp_norm1, "RGB"), AspNorm2=(asp_norm2, "RGB"),
+        KerbNorm=(kerb_norm, "RGB"), AstroNorm=(astro_norm, "RGB"), SFX=ss_surface_fx,
+    )
+
+    b.output_wet_road_pbr(
+        circuit_dry_base, circuit_dry_spec, circuit_dry_rough, circuit_dry_norm,
+        uv, paint, is_kerb_only=False, agg_height=(asp_orm1, "B"),
+        astro_outer_lo=9.44, astro_outer_hi=9.50,
     )
     save_material(mat)
     return mat

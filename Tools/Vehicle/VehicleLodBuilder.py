@@ -124,36 +124,59 @@ def configure_gt3_shell_lods(sub, assets, path, spec=None, log_prefix="[VehicleL
                 for pid in polys:
                     md.delete_polygon(pid)
                     deleted_polys += 1
+                md.delete_polygon_group(u.PolygonGroupID(pgi))
 
         ext_sm.build_from_static_mesh_descriptions([md], build_simple_collision=False, fast_build=False)
         sub.set_lod_build_settings(ext_sm, 0, orig_bs)
 
-        rebuilt_ext_mats = list(ext_sm.get_editor_property("static_materials"))
-        for smat in rebuilt_ext_mats:
-            sname = str(smat.get_editor_property("material_slot_name"))
-            if sname in name_to_mi and name_to_mi[sname] is not None:
-                smat.set_editor_property("material_interface", name_to_mi[sname])
-        ext_sm.set_editor_property("static_materials", rebuilt_ext_mats)
+        # BuildFromStaticMeshDescriptions compacts non-empty polygon groups into contiguous sections
+        # [0..K-1] (e.g., BODY, CHASSIS, GLASS, BRAKELIGHT, GRILLE_MASKED). Populate ext_sm's
+        # static_materials with only those non-stripped slots in exact order and bind each section
+        # 1:1 so SetLodFromStaticMesh(reuse_existing_material_slots=True) remaps GRILLE_MASKED cleanly
+        # back to its trailing slot on sm (never colliding with stripped INTERIOR/MIRROR indices).
+        ext_only_mats = []
+        for s in orig_mats:
+            sname = str(s.get_editor_property("material_slot_name"))
+            if sname in STRIPPED_DISTANT_SLOTS:
+                continue
+            sm_copy = u.StaticMaterial()
+            sm_copy.set_editor_property("material_slot_name", s.get_editor_property("material_slot_name"))
+            sm_copy.set_editor_property("material_interface", s.get_editor_property("material_interface"))
+            ext_only_mats.append(sm_copy)
+        ext_sm.set_editor_property("static_materials", ext_only_mats)
+        num_ext_secs = int(ext_sm.get_num_sections(0))
+        assert num_ext_secs == len(ext_only_mats), (
+            f"{path}: ext_sm section count mismatch ({num_ext_secs} != {len(ext_only_mats)})"
+        )
+        for sec_i in range(num_ext_secs):
+            sub.set_lod_material_slot(ext_sm, sec_i, 0, sec_i)
 
         ext_tris = int(ext_sm.get_num_triangles(0))
-        u.log(f"{log_prefix} {mesh_name}: stripped {deleted_polys} interior/mirror polys -> exterior base {ext_tris} tris")
+        ext_names = [str(s.get_editor_property("material_slot_name")) for s in ext_only_mats]
+        u.log(f"{log_prefix} {mesh_name}: stripped {deleted_polys} interior/mirror polys -> exterior base {ext_tris} tris slots={ext_names}")
 
-        # 2. Initialize 4-LOD chain without duplicating SourceModels[3] MeshDescription (lean .uasset size).
+        # 2. Initialize 4-LOD chain without running throwaway QEM passes on LOD1..3 before injecting LOD2.
         screen_sizes = spec["screen_sizes"]
         sub.remove_lods(sm)
         opts_4 = u.StaticMeshReductionOptions()
         opts_4.auto_compute_lod_screen_size = False
         opts_4.reduction_settings = [
             u.StaticMeshReductionSettings(percent_triangles=1.00, screen_size=screen_sizes[0]),
-            u.StaticMeshReductionSettings(percent_triangles=spec["lod1_pct"], screen_size=screen_sizes[1]),
-            u.StaticMeshReductionSettings(percent_triangles=0.10, screen_size=screen_sizes[2]),
-            u.StaticMeshReductionSettings(percent_triangles=0.05, screen_size=screen_sizes[3]),
+            u.StaticMeshReductionSettings(percent_triangles=1.00, screen_size=screen_sizes[1]),
+            u.StaticMeshReductionSettings(percent_triangles=1.00, screen_size=screen_sizes[2]),
+            u.StaticMeshReductionSettings(percent_triangles=1.00, screen_size=screen_sizes[3]),
         ]
         assert sub.set_lods(sm, opts_4) == 4, f"{path}: failed initializing 4-LOD chain"
 
         # 3. Inject exterior-only mesh ONCE into LOD2 SourceModel (LOD3 reduces from base=2, zero duplicate data).
         injected_lod2 = sub.set_lod_from_static_mesh(sm, 2, ext_sm, 0, True)
         assert injected_lod2 == 2, f"{path}: set_lod_from_static_mesh(LOD2) returned {injected_lod2}"
+        # Fast pre-flight verification before QEM: LOD2 sections must map exclusively to non-stripped slots.
+        post_inj_slots = [str(s.get_editor_property("material_slot_name")) for s in sm.get_editor_property("static_materials")]
+        lod2_pre_secs = [post_inj_slots[sub.get_lod_material_slot(sm, 2, s)] for s in range(sm.get_num_sections(2))]
+        u.log(f"{log_prefix} {mesh_name}: LOD2 post-inject secs={lod2_pre_secs}")
+        for stripped in ("INTERIOR", "INSIDE", "MIRROR"):
+            assert stripped not in lod2_pre_secs, f"{path}: {stripped} leaked into LOD2 pre-QEM! secs={lod2_pre_secs}"
 
         # 4. Apply protected QEM reduction settings to LOD1 (base=0), LOD2 (base=2), and LOD3 (base=2).
         for lod_idx, base_lod, pct, weld in (

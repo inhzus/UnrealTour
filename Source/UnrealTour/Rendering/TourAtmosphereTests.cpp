@@ -588,6 +588,29 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 		}
 		TestTrue(TEXT("Item 553 1A: Orbit (non-TopDown) preserves exact recipe cloud layer bottom (1.45 km)"),
 			FMath::IsNearlyEqual(FTourLookDev::ResolveShowcaseCloudLayerBottomKm(1.45f, false, 265000.0f), 1.45f, 1e-4f));
+
+		// Visuals 3.0 Wave 1: TourRadiometry physical EV100/lux solver, continuous solar arc, and UE 5.9 Local Exposure.
+		const FTourAtmosphereRecipe NoonClearPhys = FTourLookDev::BuildAtmosphereRecipeForState(
+			ETourCircuitId::SilverstoneGP, ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::Clear, true);
+		const FTourAtmosphereRecipe GoldenHourPhys = FTourLookDev::BuildAtmosphereRecipeForSolarArc(
+			ETourCircuitId::SilverstoneGP, 5.0f, -135.0f, ETourResolvedWeatherState::Clear, true);
+		const FTourAtmosphereRecipe TwilightPhys = FTourLookDev::BuildAtmosphereRecipeForSolarArc(
+			ETourCircuitId::SilverstoneGP, 1.0f, -142.0f, ETourResolvedWeatherState::Clear, true);
+		TestTrue(TEXT("Visuals 3.0 W1: Noon Clear physical illuminance in [85000, 110000] lux & EV100 in [14.0, 15.6]"),
+			NoonClearPhys.PhysicalSunIlluminanceLux >= 85000.0f && NoonClearPhys.PhysicalSunIlluminanceLux <= 110000.0f &&
+			NoonClearPhys.PhysicalTargetEV100 >= 14.0f && NoonClearPhys.PhysicalTargetEV100 <= 15.6f);
+		TestTrue(TEXT("Visuals 3.0 W1: Continuous solar arc monotonic Noon > GoldenHour(5 deg) > Twilight(1 deg)"),
+			NoonClearPhys.PhysicalSunIlluminanceLux > GoldenHourPhys.PhysicalSunIlluminanceLux &&
+			GoldenHourPhys.PhysicalSunIlluminanceLux > TwilightPhys.PhysicalSunIlluminanceLux &&
+			FMath::IsNearlyEqual(GoldenHourPhys.SunPitchDeg, -5.0f, 1e-3f) &&
+			FMath::IsNearlyEqual(TwilightPhys.SunPitchDeg, -1.0f, 1e-3f));
+		FPostProcessSettings Wave1OnTrackPP;
+		FTourLookDev::ConfigureCameraPostProcess(Wave1OnTrackPP);
+		TestTrue(TEXT("Visuals 3.0 W1: OnTrack Local Exposure enabled with calibrated highlight/shadow contrast"),
+			Wave1OnTrackPP.bOverride_LocalExposureHighlightContrastScale &&
+			Wave1OnTrackPP.bOverride_LocalExposureShadowContrastScale &&
+			Wave1OnTrackPP.LocalExposureHighlightContrastScale < 0.95f &&
+			Wave1OnTrackPP.LocalExposureShadowContrastScale < 0.95f);
 	}
 
 	return !HasAnyErrors();

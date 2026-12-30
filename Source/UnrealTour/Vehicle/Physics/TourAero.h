@@ -415,6 +415,31 @@ struct FRelativeAirflow
 // Sea-level 0 m / 15 C returns 1.2250 kg/m^3; Spa 430 m / 16 C ~ 1.1598 kg/m^3; Monza 180 m / 26 C ~ 1.1550 kg/m^3.
 double ComputeIsaAirDensityKgM3(double AltitudeM, double AmbientTempC);
 
+// Shared pure-SI SSOT resolving FTrackEnvironment (AltitudeM, AmbientTempC, AirDensityKgM3)
+// identically for Car 0 (TourModeDrive) and AI participant cars (TourModeRace).
+inline TourPhysics::FTrackEnvironment ResolveTrackEnvironment(
+    double AltitudeM,
+    double WeatherAmbientTempC,
+    bool bHasWeatherAmbient,
+    bool bUseGt3IsaDensity)
+{
+    TourPhysics::FTrackEnvironment Env;
+    Env.AltitudeM = FMath::IsFinite(AltitudeM)
+        ? FMath::Clamp(AltitudeM, AtmosphereConstants::MinAltitudeM, AtmosphereConstants::MaxAltitudeM)
+        : 0.0;
+    Env.AmbientTempC = TourPhysics::FTrackEnvironment::DefaultDryAmbientTempC;
+    if (bHasWeatherAmbient && FMath::IsFinite(WeatherAmbientTempC)
+        && WeatherAmbientTempC > AtmosphereConstants::MinAmbientTempC
+        && WeatherAmbientTempC < AtmosphereConstants::MaxAmbientTempC)
+    {
+        Env.AmbientTempC = WeatherAmbientTempC;
+    }
+    Env.AirDensityKgM3 = bUseGt3IsaDensity
+        ? ComputeIsaAirDensityKgM3(Env.AltitudeM, Env.AmbientTempC)
+        : FSpec::AirDensity;
+    return Env;
+}
+
 // Computes vehicle airspeed and aerodynamic sideslip angle relative to an ambient wind vector.
 // When WindWorldMps is zero, recovers body-frame speed and sideslip identically.
 FRelativeAirflow ComputeRelativeAirflow(const FVector& BodyVelWorldMps,

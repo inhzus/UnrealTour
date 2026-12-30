@@ -74,7 +74,7 @@ inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
         : Constants::LowMuSurfaceStiffExponent;
     const double LowMuStiffScale = FMath::Pow(
         FMath::Clamp(SurfaceLambdaMu, 0.0, 1.0), StiffExp);
-    const double ThermalModulusScale = EvaluateThermalModulusScale(RubberTempC);
+    const double ThermalModulusScale = EvaluateThermalModulusScale(RubberTempC, P.bFullWetCompound);
     L.KxKappa = Fz * FMath::Max(Constants::MinLongStiffnessNorm, P.PKx1 + P.PKx2 * Dfz)
         * FMath::Exp(P.PKx3 * Dfz)
         * FMath::Clamp(1.0 + P.PPx1 * Dpi, Constants::MinStiffPressScale, Constants::MaxStiffPressScale)
@@ -178,21 +178,26 @@ double EvaluateRelaxationLengthLongM(double LoadN, double NominalLoadN, double P
     return FMath::Clamp(BaseLongM * LoadScale * PressureScale, Constants::RelaxLongMinM, Constants::RelaxLongMaxM);
 }
 
-double EvaluateThermalModulusScale(double RubberTempC)
+double EvaluateThermalModulusScale(double RubberTempC, bool bFullWetCompound)
 {
-    const double T = FiniteOr(RubberTempC, Constants::Gt3PeakTempC);
-    if (T >= Constants::ThermalModulusOptLowC && T <= Constants::ThermalModulusOptHighC)
+    const double OptLowC  = bFullWetCompound ? Constants::WhbOptimalLowC  : Constants::ThermalModulusOptLowC;
+    const double OptHighC = bFullWetCompound ? Constants::WhbOptimalHighC : Constants::ThermalModulusOptHighC;
+    const double ColdRefC = bFullWetCompound ? Constants::WhbColdTempC    : Constants::ThermalModulusColdRefC;
+    const double HotRefC  = bFullWetCompound ? Constants::WhbHotTempC     : Constants::ThermalModulusHotRefC;
+    const double FallbackC = bFullWetCompound ? Constants::WhbPeakTempC   : Constants::Gt3PeakTempC;
+    const double T = FiniteOr(RubberTempC, FallbackC);
+    if (T >= OptLowC && T <= OptHighC)
     {
         return 1.0;
     }
-    if (T < Constants::ThermalModulusOptLowC)
+    if (T < OptLowC)
     {
-        const double Denom = FMath::Max(1.0, Constants::ThermalModulusOptLowC - Constants::ThermalModulusColdRefC);
-        const double U = FMath::Clamp((Constants::ThermalModulusOptLowC - T) / Denom, 0.0, 1.0);
+        const double Denom = FMath::Max(1.0, OptLowC - ColdRefC);
+        const double U = FMath::Clamp((OptLowC - T) / Denom, 0.0, 1.0);
         return FMath::Lerp(1.0, Constants::ThermalModulusColdMaxScale, U);
     }
-    const double Denom = FMath::Max(1.0, Constants::ThermalModulusHotRefC - Constants::ThermalModulusOptHighC);
-    const double V = FMath::Clamp((T - Constants::ThermalModulusOptHighC) / Denom, 0.0, 1.0);
+    const double Denom = FMath::Max(1.0, HotRefC - OptHighC);
+    const double V = FMath::Clamp((T - OptHighC) / Denom, 0.0, 1.0);
     const double Q = Constants::ThermalModulusHotQuadWeight;
     const double Blend = (1.0 - Q) * V + Q * V * V;
     return FMath::Lerp(1.0, Constants::ThermalModulusHotMinScale, Blend);
@@ -253,6 +258,7 @@ FMF62Params FMF62Params::ForGt3AxleWet(ETourVehicleId VehicleId, bool bFront)
     P.PCy1 = Constants::WhbPCy1;
     P.PKx1 *= Constants::WhbLongStiffScale;
     P.PKy1 *= Constants::WhbCorneringStiffScale;
+    P.bFullWetCompound = true;
     return P;
 }
 
@@ -449,7 +455,7 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
         : Constants::LowMuSurfaceStiffExponent;
     const double LowMuStiffScale = FMath::Pow(
         FMath::Clamp(SurfLambdaMu, 0.0, 1.0), LatStiffExp);
-    const double ThermalModulusScale = EvaluateThermalModulusScale(RubberTempC);
+    const double ThermalModulusScale = EvaluateThermalModulusScale(RubberTempC, P.bFullWetCompound);
     const double LoadNormSat = Fz / FMath::Max(1.0, (P.PKy2 + P.PKy5 * Gamma * Gamma) * Fz0);
     double KyAlpha = FMath::Max(
         Constants::MinCorneringStiffNPerRad,
@@ -491,9 +497,10 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
         1.0);
 
     const double ByKappa = P.RBy1 * FMath::Cos(FMath::Atan(P.RBy2 * AlphaY));
-    const double GyMinWeight = (Kappa > Constants::LegacyWheelSpinEvalKappa)
-        ? Constants::MinCombinedWeightSpin
-        : Constants::MinCombinedWeight;
+    const double SpinFloorBlend = FMath::SmoothStep(
+        Constants::SpinWeightBlendStartKappa, Constants::SpinWeightBlendEndKappa, Kappa);
+    const double GyMinWeight = FMath::Lerp(
+        Constants::MinCombinedWeight, Constants::MinCombinedWeightSpin, SpinFloorBlend);
     const double GyKappa = FMath::Clamp(
         FMath::Cos(P.RCy1 * FMath::Atan(ByKappa * Kappa)),
         GyMinWeight,
@@ -672,8 +679,10 @@ void FThermal3ZoneState::Init(double InitialTreadC, double InitialGasRimC, const
     GasRimC = G;
     const double CavityTempC = Constants::CavityGasRimWeight * GasRimC
         + (1.0 - Constants::CavityGasRimWeight) * CarcassC;
+    const double FillRefTempC = FMath::Clamp(
+        FiniteOr(P.ColdFillRefTempC, Constants::ColdFillRefTempC), P.MinTempC, P.MaxTempC);
     PressureKPa = P.ColdPressureKPa * (CavityTempC + Constants::KelvinOffsetC)
-        / FMath::Max(1.0, P.AmbientC + Constants::KelvinOffsetC);
+        / FMath::Max(1.0, FillRefTempC + Constants::KelvinOffsetC);
     EffectiveGripScale = EvaluateThermal3ZoneGripScale(*this, P);
 }
 
@@ -967,11 +976,15 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
         }
     }
 
-    // Ideal-gas hot tire pressure driven by cavity gas + rim temperature (65%) and carcass (35%).
+    // Ideal-gas hot tire pressure driven by cavity gas + rim temperature (65%) and carcass (35%),
+    // normalized against fixed garage ColdFillRefTempC (25 C) so live ambient air temp affects
+    // convective cooling without spuriously altering fixed moles of fill gas nR/V.
     const double CavityTempC = Constants::CavityGasRimWeight * State.GasRimC
         + (1.0 - Constants::CavityGasRimWeight) * State.CarcassC;
+    const double FillRefTempC = FMath::Clamp(
+        FiniteOr(P.ColdFillRefTempC, Constants::ColdFillRefTempC), P.MinTempC, P.MaxTempC);
     State.PressureKPa = P.ColdPressureKPa * (CavityTempC + Constants::KelvinOffsetC)
-        / FMath::Max(1.0, P.AmbientC + Constants::KelvinOffsetC);
+        / FMath::Max(1.0, FillRefTempC + Constants::KelvinOffsetC);
     State.EffectiveGripScale = EvaluateThermal3ZoneGripScale(State, P);
 }
 } // namespace TourTireMF62

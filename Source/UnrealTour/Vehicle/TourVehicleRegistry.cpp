@@ -253,7 +253,6 @@ namespace TourVehicleRegistry
         static constexpr double P992ReverseRatio = 3.05;                // dimensionless, reverse gear ratio [Estimated]
         static constexpr double P992DrivetrainEff = 0.92;               // dimensionless, sequential transaxle efficiency [Estimated]
         static constexpr double P992EngineInertiaKgM2 = 0.18;           // kg*m^2, lighter 4.2L flat-6 reciprocating inertia [Real/Estimated]
-        static constexpr double P992EngineBrakeNm = 56.0;               // N*m, flat-6 pumping/friction braking torque [Estimated]
         static constexpr double P992ClutchMaxTorqueNm = 860.0;          // N*m, multi-plate carbon race clutch capacity [Real/Estimated]
         static constexpr const TourUltra::FGt3DiffProfile& P992Diff = TourUltra::FGt3DiffTable::Find(ETourVehicleId::Porsche992Gt3R);
         static constexpr double P992DisplayZeroTo100S = 3.12;           // s, UI spec 0-100 km/h [Estimated]
@@ -330,7 +329,6 @@ namespace TourVehicleRegistry
         P992.ReverseRatio = P992ReverseRatio;
         P992.DrivetrainEfficiency = P992DrivetrainEff;
         P992.EngineInertiaKgM2 = P992EngineInertiaKgM2;
-        P992.EngineBrakeNm = P992EngineBrakeNm;
         P992.ClutchMaxTorqueNm = P992ClutchMaxTorqueNm;
         P992.LsdPreloadNm = P992Diff.PreloadNm;
         P992.LsdPowerLock = P992Diff.PowerLock;
@@ -390,7 +388,6 @@ namespace TourVehicleRegistry
         static constexpr double AmgReverseRatio = 2.85;                 // dimensionless, reverse gear ratio [Estimated]
         static constexpr double AmgDrivetrainEff = 0.92;                // dimensionless, sequential transaxle efficiency [Estimated]
         static constexpr double AmgEngineInertiaKgM2 = 0.28;            // kg*m^2, heavy 6.2L cross-plane V8 reciprocating inertia [Real/Estimated]
-        static constexpr double AmgEngineBrakeNm = 74.0;                // N*m, large-displacement 6.2L V8 pumping/friction drag [Real/Estimated]
         static constexpr double AmgClutchMaxTorqueNm = 1050.0;          // N*m, heavy-duty carbon race clutch for 635 Nm V8 [Real/Estimated]
         static constexpr const TourUltra::FGt3DiffProfile& AmgDiff = TourUltra::FGt3DiffTable::Find(ETourVehicleId::MercedesAmgGt3Evo);
         static constexpr double AmgLengthM = 4.631;                     // m, Wave 1A UE-verified SM_MercedesAmgGT3Evo_Shell length [Real/Source]
@@ -487,7 +484,6 @@ namespace TourVehicleRegistry
         Amg.ReverseRatio = AmgReverseRatio;
         Amg.DrivetrainEfficiency = AmgDrivetrainEff;
         Amg.EngineInertiaKgM2 = AmgEngineInertiaKgM2;
-        Amg.EngineBrakeNm = AmgEngineBrakeNm;
         Amg.ClutchMaxTorqueNm = AmgClutchMaxTorqueNm;
         Amg.LsdPreloadNm = AmgDiff.PreloadNm;
         Amg.LsdPowerLock = AmgDiff.PowerLock;
@@ -548,7 +544,6 @@ namespace TourVehicleRegistry
         static constexpr double BmwReverseRatio = 2.90;                 // dimensionless, reverse gear ratio [Estimated]
         static constexpr double BmwDrivetrainEff = 0.92;                // dimensionless, sequential transaxle efficiency [Estimated]
         static constexpr double BmwEngineInertiaKgM2 = 0.21;            // kg*m^2, 3.0L inline-6 reciprocating inertia [Real/Estimated]
-        static constexpr double BmwEngineBrakeNm = 54.0;                // N*m, 3.0L turbocharged pumping/friction braking torque [Real/Estimated]
         static constexpr double BmwClutchMaxTorqueNm = 1000.0;          // N*m, multi-plate race clutch for 650 Nm TT I6 [Real/Estimated]
         static constexpr const TourUltra::FGt3DiffProfile& BmwDiff = TourUltra::FGt3DiffTable::Find(ETourVehicleId::BmwM4Gt3);
         static constexpr double BmwLengthM = 5.040;                     // m, Wave 1A UE-verified SM_BmwM4GT3_Shell length [Real/Source]
@@ -640,7 +635,6 @@ namespace TourVehicleRegistry
         Bmw.ReverseRatio = BmwReverseRatio;
         Bmw.DrivetrainEfficiency = BmwDrivetrainEff;
         Bmw.EngineInertiaKgM2 = BmwEngineInertiaKgM2;
-        Bmw.EngineBrakeNm = BmwEngineBrakeNm;
         Bmw.ClutchMaxTorqueNm = BmwClutchMaxTorqueNm;
         Bmw.LsdPreloadNm = BmwDiff.PreloadNm;
         Bmw.LsdPowerLock = BmwDiff.PowerLock;
@@ -707,7 +701,6 @@ namespace TourVehicleRegistry
         static constexpr double MacReverseRatio = 2.95;                 // dimensionless, reverse gear ratio [Estimated]
         static constexpr double MacDrivetrainEff = 0.92;                // dimensionless, sequential transaxle efficiency [Estimated]
         static constexpr double MacEngineInertiaKgM2 = 0.19;            // kg*m^2, light flat-plane crank reciprocating inertia [Real/Estimated]
-        static constexpr double MacEngineBrakeNm = 58.0;                // N*m, 4.0L flat-plane V8 pumping/friction drag [Real/Estimated]
         static constexpr double MacClutchMaxTorqueNm = 980.0;           // N*m, multi-plate carbon race clutch [Real/Estimated]
         static constexpr const TourUltra::FGt3DiffProfile& MacDiff = TourUltra::FGt3DiffTable::Find(ETourVehicleId::McLaren720SGt3);
         static constexpr double MacLengthM = 4.713;                     // m, Wave 1A UE-verified SM_McLaren720SGT3_Shell length [Real/Source]
@@ -804,7 +797,6 @@ namespace TourVehicleRegistry
         Mac.ReverseRatio = MacReverseRatio;
         Mac.DrivetrainEfficiency = MacDrivetrainEff;
         Mac.EngineInertiaKgM2 = MacEngineInertiaKgM2;
-        Mac.EngineBrakeNm = MacEngineBrakeNm;
         Mac.ClutchMaxTorqueNm = MacClutchMaxTorqueNm;
         Mac.LsdPreloadNm = MacDiff.PreloadNm;
         Mac.LsdPowerLock = MacDiff.PowerLock;

@@ -298,6 +298,10 @@ namespace TourTireMF62
         inline constexpr double MaxCamberRad = 0.35; // rad
         // [Tuned] Upper boundary of the bit-identical normal-racing MF6.2 slip region (dimensionless).
         inline constexpr double LegacyWheelSpinEvalKappa = 0.36; // dimensionless
+        // [Tuned] C1 smoothstep blend band [0.32, 0.44] for positive wheelspin GyMinWeight floor
+        // (eliminates C0 lateral-force step at kappa = 0.36 while preserving 0-ULP normal/braking behavior <= 0.32).
+        inline constexpr double SpinWeightBlendStartKappa = 0.32; // dimensionless
+        inline constexpr double SpinWeightBlendEndKappa = 0.44;   // dimensionless
         // [Tuned] High-slip MF6.2 wheelspin evaluation ceiling (RFC Item 198 Section 2.3):
         // raises evaluation above LegacyWheelSpinEvalKappa (0.36) up to 1.50 for authentic kinetic
         // burnout/drift plateau with zero effect on dry-asphalt racing where |kappa| <= 0.18.
@@ -363,6 +367,9 @@ namespace TourTireMF62
         // --- 3-Zone + Flash-Surface + Brake-Radiant Rim-Heat Thermal Constants ---
         // [Real] Reference ambient track air temperature (C).
         inline constexpr double DefaultAmbientC = 25.0; // C
+        // [Real] Standard garage cold-fill reference temperature for ideal-gas tire pressure (C).
+        // Fixed moles of cavity fill gas nR/V depend on cold-fill temperature (25 C), never live track ambient air.
+        inline constexpr double ColdFillRefTempC = 25.0; // C
         // [Real] Dry FIA European summer asphalt track surface temperature (C, matches TourBrakeSurface 35 C).
         inline constexpr double DefaultRoadTempC = 35.0; // C
         // [Real] Wet rain-cooled asphalt surface temperature (C).
@@ -724,6 +731,8 @@ namespace TourTireMF62
         double QEz1 = Constants::QEz1;
         double QBz9 = Constants::QBz9;
         double QBz10 = Constants::QBz10;
+        // Compound flag: true for Pirelli P Zero WHB full-wet (selects [45, 75] C viscoelastic modulus window).
+        bool bFullWetCompound = false;
 
         static FMF62Params FromAxleRow(const FGt3MF62AxleRow& Row);
         static FMF62Params PirelliDheGT3Front();
@@ -786,7 +795,8 @@ namespace TourTireMF62
     // --- 3-Zone (Inner/Middle/Outer) + Fast Flash-Surface + Brake-Radiant Rim-Heat Thermal Helper ---
     struct FThermal3ZoneParams
     {
-        double AmbientC = Constants::DefaultAmbientC;                          // C
+        double AmbientC = Constants::DefaultAmbientC;                          // C, live track air ambient for convective cooling
+        double ColdFillRefTempC = Constants::ColdFillRefTempC;                 // C, fixed ideal-gas cold-fill reference temp (25 C)
         double ColdPressureKPa = Constants::Gt3ColdPressureKPa;                // kPa
         double NominalHotPressureKPa = Constants::Gt3NominalPressureKPa;       // kPa, [Real] hot crown-neutral optimum pressure
         double PressureCrownShiftGain = Constants::PressureCrownShiftGain;     // dimensionless, [Real/Estimated] dp_i -> Mid/Shoulder share shift
@@ -928,7 +938,8 @@ namespace TourTireMF62
         double NominalPressureKPa, bool bWetCompound = false);
 
     // Evaluates physically signed viscoelastic rubber thermal modulus multiplier on K_yalpha & K_xkappa.
-    double EvaluateThermalModulusScale(double RubberTempC);
+    // bFullWetCompound selects Pirelli WHB [45, 75] C neutral window vs DHE dry slick [82, 100] C.
+    double EvaluateThermalModulusScale(double RubberTempC, bool bFullWetCompound = false);
 
     // Evaluates MF6.2 quadratic inflation-pressure peak lateral grip multiplier PressMuY(P).
     double EvaluatePressureGripScaleY(double PressureKPa, const FMF62Params& P);

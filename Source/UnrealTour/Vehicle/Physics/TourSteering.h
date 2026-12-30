@@ -312,6 +312,11 @@ namespace TourSteering
         inline constexpr double RateDampStartSpeedMps = 33.33;    // m/s (120 km/h), smooth rate-damping onset [Tuned]
         inline constexpr double RateDampEndSpeedMps = 69.44;      // m/s (250 km/h), full rate-damping speed [Tuned]
         inline constexpr double RateDampMinTurnInScale = 0.62;    // dimensionless, calm high-speed turn-in rate scale [Tuned]
+        inline constexpr double HydroplaneSteadyReserveFloor = 0.72; // dimensionless, hydroplaning steady turn-in reserve floor [Real/Tuned]
+        inline constexpr double HydroplaneFloorScaleMin = 0.75;   // dimensionless, hydroplaning minimum lock floor scale [Tuned]
+        inline constexpr double LiveFrontMuValidMin = 0.10;       // dimensionless, minimum valid live front MF6.2 MuY before fallback [Tuned]
+        inline constexpr double LiveAlphaPeakValidMinDeg = 1.5;   // deg, minimum valid live front MF6.2 EffectiveAlphaPeakDeg before fallback [Tuned]
+        inline constexpr double LiveAlphaPeakValidMaxDeg = 22.0;  // deg, upper sanity clamp on live front MF6.2 EffectiveAlphaPeakDeg [Tuned]
     }
 
     struct FLiveSteerEnvelopeInput
@@ -328,7 +333,32 @@ namespace TourSteering
         double Demand = 0.0;
         double YawRateRadS = 0.0;
         double SideslipRad = 0.0;
+        double HydroplaneFactor = 0.0; // dimensionless [0..1], NASA TN D-2056 front-axle lift ratio (0 = dry 0-ULP)
     };
+
+    // Shared pure-SI builder wiring live front MF6.2 EffectiveAlphaPeakDeg, HydroplaneFactor,
+    // live effective MuY, and live circuit-trimmed / dirty-air / damage-scaled ClA identically
+    // across TourModeDrive and TourModeRace (0-ULP parity with ParallelFor AI Car 0).
+    FLiveSteerEnvelopeInput BuildGt3LiveSteerEnvelopeInput(
+        double SpeedMps,
+        double WheelbaseM,
+        double MaxLockDeg,
+        double FallbackPeakSlipAngleDeg,
+        double LiveFrontAlphaPeakDeg,
+        double LiveFrontMuY,
+        double LiveFrontHydroplaneFactor,
+        double FallbackGripScale,
+        double FallbackFrontWetness,
+        double MassKg,
+        double AirDensityKgM3,
+        double BaseAeroClA,
+        double AeroTrimClAScale,
+        double AeroDraftFactor,
+        double DraftFrontDownforceLoss,
+        double DamageDownforceScale,
+        double Demand,
+        double YawRateRadS,
+        double SideslipRad);
 
     // Single physics-grounded road-wheel steering envelope (degrees):
     //   a_y_live(V) = mu_eff * (g + 0.5 * rho * ClA * V^2 / m)

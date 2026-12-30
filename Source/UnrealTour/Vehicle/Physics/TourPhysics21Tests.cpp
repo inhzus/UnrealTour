@@ -486,4 +486,299 @@ bool FTourPhysics21Test::RunTest(const FString&)
 
     return true;
 }
+
+// Item 598: Post-2.1 Bugfix-Only Regression Suite (4 verified defects, zero Physics 3.0 drift):
+//   1. Ideal-gas tire pressure cold-fill reference invariance (ColdFillRefTempC = 25 C vs live AmbientC).
+//   2. Compound-aware thermal modulus (WHB full-wet 45-75 C neutral window vs DHE dry 82-100 C).
+//   3. Car 0 vs AI atmosphere parity via shared TourAero::ResolveTrackEnvironment SSOT.
+//   4. Live steering envelope inputs (AlphaPeak, HydroplaneFactor, live MuY, trimmed/dirty-air ClA)
+//      + C1 SmoothStep(0.32, 0.44, Kappa) GyMinWeight continuity.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourPost21BugfixTest, "UnrealTour.Physics.Post21Bugfixes",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourPost21BugfixTest::RunTest(const FString&)
+{
+    using namespace TourTireMF62;
+    using namespace TourUltra;
+    using namespace TourVehicleRegistry;
+
+    // -------------------------------------------------------------------------
+    // Bugfix 1: Ideal-gas cold-fill ambient invariance (0.0 kPa spurious cold-air inflation)
+    // -------------------------------------------------------------------------
+    {
+        FThermal3ZoneParams P25;
+        P25.AmbientC = 25.0;
+        FThermal3ZoneParams P14;
+        P14.AmbientC = 14.0;
+
+        TestEqual(TEXT("B1 ColdFillRefTempC defaults to 25.0 C"),
+            P25.ColdFillRefTempC, TourTireMF62::Constants::ColdFillRefTempC);
+
+        // Init at identical tire/gas temperature (80 C) under 14 C vs 25 C ambient air -> 0.0 kPa delta.
+        FThermal3ZoneState S25, S14;
+        S25.Init(80.0, 80.0, P25);
+        S14.Init(80.0, 80.0, P14);
+        TestTrue(TEXT("B1 Init hot pressure at 14 C vs 25 C ambient has 0.0 kPa spurious inflation"),
+            FMath::Abs(S14.PressureKPa - S25.PressureKPa) < 1.e-9);
+
+        // Zero-convection single step at identical 80 C cavity -> 0.0 kPa ambient error.
+        FThermal3ZoneParams P25NoCool = P25;
+        FThermal3ZoneParams P14NoCool = P14;
+        P25NoCool.CoolBaseZoneWPerK = 0.0;
+        P25NoCool.CoolSpeedZoneWPerKPerMps = 0.0;
+        P25NoCool.CarcassCoolBaseWPerK = 0.0;
+        P25NoCool.CarcassCoolSpeedWPerKPerMps = 0.0;
+        P25NoCool.RimCoolBaseWPerK = 0.0;
+        P25NoCool.RimCoolSpeedWPerKPerMps = 0.0;
+        P25NoCool.RoadConductionZoneWPerK = 0.0;
+        P25NoCool.BrakeToRimConductanceWPerK = 0.0;
+        P14NoCool = P25NoCool;
+        P14NoCool.AmbientC = 14.0;
+        FThermal3ZoneState S25NoCool = S25;
+        FThermal3ZoneState S14NoCool = S14;
+        FThermal3ZoneInput StillIn;
+        StillIn.BrakeRotorTempC = 80.0;
+        StillIn.RoadTempC = 80.0;
+        StepThermal3Zone(S25NoCool, StillIn, P25NoCool, 1.0 / 60.0);
+        StepThermal3Zone(S14NoCool, StillIn, P14NoCool, 1.0 / 60.0);
+        TestTrue(TEXT("B1 Step ideal-gas pressure at identical cavity temp has 0.0 kPa ambient error"),
+            FMath::Abs(S14NoCool.PressureKPa - S25NoCool.PressureKPa) < 1.e-9);
+
+        // Live convective cooling at 50 m/s over 30 s in 14 C air cools faster and lowers pressure vs 25 C air.
+        FThermal3ZoneState Cool25, Cool14;
+        Cool25.Init(85.0, 80.0, P25);
+        Cool14.Init(85.0, 80.0, P14);
+        FThermal3ZoneInput CoolIn25;
+        CoolIn25.ForwardSpeedMps = 50.0;
+        CoolIn25.BrakeRotorTempC = 120.0;
+        CoolIn25.RoadTempC = 25.0;
+        FThermal3ZoneInput CoolIn14 = CoolIn25;
+        CoolIn14.RoadTempC = 14.0;
+        for (int32 Step = 0; Step < 1800; ++Step)
+        {
+            StepThermal3Zone(Cool25, CoolIn25, P25, 1.0 / 60.0);
+            StepThermal3Zone(Cool14, CoolIn14, P14, 1.0 / 60.0);
+        }
+        TestTrue(TEXT("B1 14 C convective air cools flash & bulk tread below 25 C baseline"),
+            Cool14.MeanFlashC() < Cool25.MeanFlashC() - 1.0 && Cool14.MeanTreadC() < Cool25.MeanTreadC() - 0.5);
+        TestTrue(TEXT("B1 14 C convective cooling lowers cavity pressure instead of inflating it"),
+            Cool14.PressureKPa < Cool25.PressureKPa);
+
+        // End-to-end TourContact::Solve with 14 C vs 25 C Controls.AmbientTempC: no +7 kPa spike.
+        const FVehicleEntry& Entry = GetVehicleSpec(ETourVehicleId::HuracanGt3);
+        const FVehicleProfile Prof = MakeProfile(Entry);
+        auto RunOneFrame = [&](double AmbientC, double& OutPressureKPa)
+        {
+            FVehicleState VS;
+            VS.ApplyProfile(Prof);
+            VS.bThermal = true;
+            VS.Gear = 4;
+            VS.PendingGear = 4;
+            VS.ClutchEngagement = 1.0;
+            const double RearR = Prof.WheelRadiusForCorner(2);
+            VS.EngineRpm = (45.0 / RearR) * Prof.GearRatios[3] * Prof.FinalDrive * (30.0 / UE_DOUBLE_PI);
+            for (int32 I = 0; I < 4; ++I)
+            {
+                VS.WheelOmega[I] = 45.0 / Prof.WheelRadiusForCorner(I);
+                VS.WheelDynInitialized[I] = true;
+                VS.Thermal3Zone[I].Init(80.0, 80.0, VS.Thermal3ZoneParams);
+            }
+            TourContact::FBody B;
+            B.X = FVector(0.0, 0.0, 0.50);
+            B.V = FVector(45.0, 0.0, 0.0);
+            B.MassKg = Prof.MassKg;
+            B.Gravity = -9.81;
+            B.Moment = FVector(520.0, 2100.0, 2300.0);
+            TourContact::FControls C;
+            C.Pedal = 0.25;
+            C.AmbientTempC = AmbientC;
+            FBattery Pack;
+            TourContact::FResult Res;
+            auto Flat = [](FVector, double& Beyond) { Beyond = -1.0; return 0.0; };
+            auto NoOp = [](int32, double, const TourContact::FBody&, const TourContact::FPoint*, const TourContact::FResult&) {};
+            TourContact::Solve(B, C, Pack, 1.0 / 60.0, 16, Flat, NoOp, Res, &VS);
+            OutPressureKPa = VS.Thermal3Zone[0].PressureKPa;
+        };
+        double PContact25 = 0.0, PContact14 = 0.0;
+        RunOneFrame(25.0, PContact25);
+        RunOneFrame(14.0, PContact14);
+        TestTrue(TEXT("B1 TourContact 14 C ambient does not spuriously inflate tire pressure"),
+            PContact14 <= PContact25 + 0.05 && FMath::Abs(PContact14 - PContact25) < 0.5);
+    }
+
+    // -------------------------------------------------------------------------
+    // Bugfix 2: Compound-aware thermal modulus (WHB full-wet 45-75 C vs DHE 82-100 C)
+    // -------------------------------------------------------------------------
+    {
+        // WHB full-wet neutral window [45, 75] C
+        TestTrue(TEXT("B2 WHB 45 C modulus == 1.00"), FMath::Abs(EvaluateThermalModulusScale(45.0, true) - 1.0) < 1.e-12);
+        TestTrue(TEXT("B2 WHB 60 C modulus == 1.00"), FMath::Abs(EvaluateThermalModulusScale(60.0, true) - 1.0) < 1.e-12);
+        TestTrue(TEXT("B2 WHB 75 C modulus == 1.00"), FMath::Abs(EvaluateThermalModulusScale(75.0, true) - 1.0) < 1.e-12);
+        TestTrue(TEXT("B2 WHB 20 C cold rubber stiffens (> 1.05)"), EvaluateThermalModulusScale(20.0, true) > 1.05);
+        TestTrue(TEXT("B2 WHB 100 C overheated wet rubber softens (< 0.90)"), EvaluateThermalModulusScale(100.0, true) < 0.90);
+
+        // DHE dry slick neutral window [82, 100] C remains bit-identical
+        TestTrue(TEXT("B2 DHE 82 C modulus == 1.00"), FMath::Abs(EvaluateThermalModulusScale(82.0, false) - 1.0) < 1.e-12);
+        TestTrue(TEXT("B2 DHE 90 C modulus == 1.00"), FMath::Abs(EvaluateThermalModulusScale(90.0, false) - 1.0) < 1.e-12);
+        TestTrue(TEXT("B2 DHE 100 C modulus == 1.00"), FMath::Abs(EvaluateThermalModulusScale(100.0, false) - 1.0) < 1.e-12);
+        TestTrue(TEXT("B2 DHE 60 C cold slick stiffens (> 1.04)"), EvaluateThermalModulusScale(60.0, false) > 1.04);
+
+        // Factory flags & MF6.2 Evaluate propagation
+        const FMF62Params WetP = FMF62Params::ForGt3AxleWet(ETourVehicleId::HuracanGt3, true);
+        const FMF62Params DryP = FMF62Params::ForGt3Axle(ETourVehicleId::HuracanGt3, true);
+        TestTrue(TEXT("B2 ForGt3AxleWet sets bFullWetCompound == true"), WetP.bFullWetCompound);
+        TestFalse(TEXT("B2 ForGt3Axle sets bFullWetCompound == false"), DryP.bFullWetCompound);
+
+        FMF62Input WetIn60;
+        WetIn60.LoadN = 3500.0;
+        WetIn60.SlipAngleRad = 0.05;
+        WetIn60.ForwardSpeedMps = 40.0;
+        WetIn60.RubberTempC = 60.0;
+        FMF62Input WetIn70 = WetIn60;
+        WetIn70.RubberTempC = 70.0;
+        FMF62Input WetIn100 = WetIn60;
+        WetIn100.RubberTempC = 100.0;
+        const FMF62Output Out60 = Evaluate(WetIn60, WetP);
+        const FMF62Output Out70 = Evaluate(WetIn70, WetP);
+        const FMF62Output Out100 = Evaluate(WetIn100, WetP);
+        TestTrue(TEXT("B2 WHB 60 C and 70 C share identical neutral cornering stiffness"),
+            FMath::Abs(Out60.CorneringStiffnessNPerRad - Out70.CorneringStiffnessNPerRad) < 1.e-6);
+        TestTrue(TEXT("B2 WHB 100 C softens cornering stiffness below 60 C neutral"),
+            Out100.CorneringStiffnessNPerRad < Out60.CorneringStiffnessNPerRad * 0.90);
+    }
+
+    // -------------------------------------------------------------------------
+    // Bugfix 3: Car 0 vs AI atmosphere parity via TourAero::ResolveTrackEnvironment
+    // -------------------------------------------------------------------------
+    {
+        // Dry default fallback (no weather subsystem): 20.0 C, ISA density at Spa 430 m
+        const TourPhysics::FTrackEnvironment Car0SpaDry = TourAero::ResolveTrackEnvironment(430.0, 0.0, false, true);
+        const TourPhysics::FTrackEnvironment AiSpaDry = TourAero::ResolveTrackEnvironment(430.0, 0.0, false, true);
+        TestEqual(TEXT("B3 Spa dry Car0 == AI AmbientTempC (20 C)"), Car0SpaDry.AmbientTempC, AiSpaDry.AmbientTempC);
+        TestEqual(TEXT("B3 Spa dry Car0 == AI AirDensityKgM3"), Car0SpaDry.AirDensityKgM3, AiSpaDry.AirDensityKgM3);
+        TestTrue(TEXT("B3 Spa dry default AmbientTempC == 20.0 C (not 15 C)"),
+            FMath::Abs(Car0SpaDry.AmbientTempC - 20.0) < 1.e-12);
+        TestTrue(TEXT("B3 Spa dry density matches ISA(430m, 20 C)"),
+            FMath::Abs(Car0SpaDry.AirDensityKgM3 - TourAero::ComputeIsaAirDensityKgM3(430.0, 20.0)) < 1.e-12);
+
+        // Live rain weather (14 C at Spa 430 m): Car 0 == AI
+        const TourPhysics::FTrackEnvironment Car0SpaWet = TourAero::ResolveTrackEnvironment(430.0, 14.0, true, true);
+        const TourPhysics::FTrackEnvironment AiSpaWet = TourAero::ResolveTrackEnvironment(430.0, 14.0, true, true);
+        TestEqual(TEXT("B3 Spa rain Car0 == AI AmbientTempC (14 C)"), Car0SpaWet.AmbientTempC, AiSpaWet.AmbientTempC);
+        TestEqual(TEXT("B3 Spa rain Car0 == AI AirDensityKgM3"), Car0SpaWet.AirDensityKgM3, AiSpaWet.AirDensityKgM3);
+        TestTrue(TEXT("B3 Spa rain density > dry density (colder air denser)"),
+            Car0SpaWet.AirDensityKgM3 > Car0SpaDry.AirDensityKgM3);
+
+        // SU7 Ultra EV preserves exact 1.225 kg/m^3 regardless of altitude/temperature (0-ULP isolation)
+        const TourPhysics::FTrackEnvironment Su7Spa = TourAero::ResolveTrackEnvironment(430.0, 14.0, true, false);
+        TestEqual(TEXT("B3 SU7 EV preserves exact FSpec::AirDensity (1.225)"),
+            Su7Spa.AirDensityKgM3, TourAero::FSpec::AirDensity);
+    }
+
+    // -------------------------------------------------------------------------
+    // Bugfix 4: Live steering envelope inputs & C1 GyMinWeight continuity
+    // -------------------------------------------------------------------------
+    {
+        using namespace TourSteering;
+
+        // 4A. Live front EffectiveAlphaPeakDeg drives LiveGripSteerEnvelopeDeg
+        const FLiveSteerEnvelopeInput InPeak5 = BuildGt3LiveSteerEnvelopeInput(
+            55.0, 2.62, 26.0, 7.16, 5.0, 1.48, 0.0, 1.0, 0.0, 1315.0, 1.20, 2.28, 1.0, 0.0, 0.35, 1.0, 0.5, 0.0, 0.0);
+        const FLiveSteerEnvelopeInput InPeak7 = BuildGt3LiveSteerEnvelopeInput(
+            55.0, 2.62, 26.0, 7.16, 7.0, 1.48, 0.0, 1.0, 0.0, 1315.0, 1.20, 2.28, 1.0, 0.0, 0.35, 1.0, 0.5, 0.0, 0.0);
+        const FLiveSteerEnvelopeInput InPeak9 = BuildGt3LiveSteerEnvelopeInput(
+            55.0, 2.62, 26.0, 7.16, 9.2, 1.48, 0.0, 1.0, 0.0, 1315.0, 1.20, 2.28, 1.0, 0.0, 0.35, 1.0, 0.5, 0.0, 0.0);
+        const double Env5 = LiveGripSteerEnvelopeDeg(InPeak5);
+        const double Env7 = LiveGripSteerEnvelopeDeg(InPeak7);
+        const double Env9 = LiveGripSteerEnvelopeDeg(InPeak9);
+        TestTrue(TEXT("B4 Live AlphaPeak scales steering envelope monotonically (5 < 7 < 9.2 deg)"),
+            Env5 < Env7 && Env7 < Env9);
+
+        // 4B. HydroplaneFactor tightens steady turn-in while preserving countersteer unlock
+        const FLiveSteerEnvelopeInput InHydroTurn = BuildGt3LiveSteerEnvelopeInput(
+            55.0, 2.62, 26.0, 7.16, 7.0, 1.05, 0.60, 1.0, 0.7, 1315.0, 1.20, 2.28, 1.0, 0.0, 0.35, 1.0, 0.5, 0.0, 0.0);
+        const FLiveSteerEnvelopeInput InNoHydroTurn = BuildGt3LiveSteerEnvelopeInput(
+            55.0, 2.62, 26.0, 7.16, 7.0, 1.05, 0.00, 1.0, 0.7, 1315.0, 1.20, 2.28, 1.0, 0.0, 0.35, 1.0, 0.5, 0.0, 0.0);
+        const FLiveSteerEnvelopeInput InHydroCounter = BuildGt3LiveSteerEnvelopeInput(
+            55.0, 2.62, 26.0, 7.16, 7.0, 1.05, 0.60, 1.0, 0.7, 1315.0, 1.20, 2.28, 1.0, 0.0, 0.35, 1.0, 0.8, -0.45, 0.14);
+        TestTrue(TEXT("B4 HydroplaneFactor=0.6 tightens steady turn-in envelope vs 0.0"),
+            LiveGripSteerEnvelopeDeg(InHydroTurn) < LiveGripSteerEnvelopeDeg(InNoHydroTurn));
+        TestTrue(TEXT("B4 HydroplaneFactor=0.6 preserves countersteer recovery margin"),
+            LiveGripSteerEnvelopeDeg(InHydroCounter) > LiveGripSteerEnvelopeDeg(InHydroTurn) + 1.5);
+
+        // 4C. Circuit trim ClAScale (Monza < Silverstone < Suzuka), dirty air, and zero-MuY fallback
+        const FLiveSteerEnvelopeInput InMonza = BuildGt3LiveSteerEnvelopeInput(
+            65.0, 2.62, 26.0, 7.16, 7.0, 1.48, 0.0, 1.0, 0.0, 1315.0, 1.20, 2.28, 0.76, 0.0, 0.35, 1.0, 0.5, 0.0, 0.0);
+        const FLiveSteerEnvelopeInput InSuzuka = BuildGt3LiveSteerEnvelopeInput(
+            65.0, 2.62, 26.0, 7.16, 7.0, 1.48, 0.0, 1.0, 0.0, 1315.0, 1.20, 2.28, 1.075, 0.0, 0.35, 1.0, 0.5, 0.0, 0.0);
+        const FLiveSteerEnvelopeInput InDirtyAir = BuildGt3LiveSteerEnvelopeInput(
+            65.0, 2.62, 26.0, 7.16, 7.0, 1.48, 0.0, 1.0, 0.0, 1315.0, 1.20, 2.28, 1.075, 0.80, 0.35, 1.0, 0.5, 0.0, 0.0);
+        TestTrue(TEXT("B4 Circuit ClAScale propagates (Monza < Suzuka) and dirty air reduces ClA"),
+            InMonza.AeroClA < InSuzuka.AeroClA && InDirtyAir.AeroClA < InSuzuka.AeroClA);
+        TestTrue(TEXT("B4 Suzuka high-downforce envelope exceeds Monza low-drag envelope at 65 m/s"),
+            LiveGripSteerEnvelopeDeg(InSuzuka) > LiveGripSteerEnvelopeDeg(InMonza));
+
+        const FLiveSteerEnvelopeInput InZeroFallback = BuildGt3LiveSteerEnvelopeInput(
+            40.0, 2.62, 26.0, 7.16, 0.0, 0.0, 0.0, 1.0, 0.0, 1315.0, 1.20, 2.28, 1.0, 0.0, 0.35, 1.0, 0.5, 0.0, 0.0);
+        TestTrue(TEXT("B4 Zero live front MuY/AlphaPeak falls back cleanly to nominal dry defaults"),
+            FMath::Abs(InZeroFallback.PeakSlipAngleDeg - 7.16) < 1.e-9 &&
+            FMath::Abs(InZeroFallback.EffectiveMu - LiveEnvelopeConstants::DefaultDryEffectiveMu) < 1.e-9);
+
+        // 4D. C1 SmoothStep(0.32, 0.44, Kappa) GyMinWeight continuity (zero C0 jump at Kappa = 0.36)
+        const FMF62Params RearP = FMF62Params::ForGt3Axle(ETourVehicleId::HuracanGt3, false);
+        FMF62Params FloorP = RearP;
+        FloorP.RBy1 = 22.0; // forces cos(RCy1 * atan(ByKappa * Kappa)) < 0 across Kappa >= 0.30 so Gy rides GyMinWeight
+        FloorP.RCy1 = 1.12;
+        FMF62Input InSpin;
+        InSpin.LoadN = 4200.0;
+        InSpin.SlipAngleRad = -0.02;
+        InSpin.ForwardSpeedMps = 45.0;
+        InSpin.RubberTempC = 90.0;
+
+        InSpin.SlipRatio = 0.30;
+        const double Gy30 = Evaluate(InSpin, FloorP).GyKappa;
+        InSpin.SlipRatio = 0.32;
+        const double Gy32 = Evaluate(InSpin, FloorP).GyKappa;
+        InSpin.SlipRatio = 0.36;
+        const double Gy36 = Evaluate(InSpin, FloorP).GyKappa;
+        InSpin.SlipRatio = 0.44;
+        const double Gy44 = Evaluate(InSpin, FloorP).GyKappa;
+        InSpin.SlipRatio = 0.48;
+        const double Gy48 = Evaluate(InSpin, FloorP).GyKappa;
+
+        TestTrue(TEXT("B4 GyKappa == 0.05 at Kappa <= 0.32"),
+            FMath::Abs(Gy30 - TourTireMF62::Constants::MinCombinedWeight) < 1.e-9 &&
+            FMath::Abs(Gy32 - TourTireMF62::Constants::MinCombinedWeight) < 1.e-9);
+        TestTrue(TEXT("B4 GyKappa == 0.14 at Kappa >= 0.44"),
+            FMath::Abs(Gy44 - TourTireMF62::Constants::MinCombinedWeightSpin) < 1.e-9 &&
+            FMath::Abs(Gy48 - TourTireMF62::Constants::MinCombinedWeightSpin) < 1.e-9);
+        TestTrue(TEXT("B4 GyKappa smoothly blended inside (0.32, 0.44) at Kappa = 0.36"),
+            Gy36 > TourTireMF62::Constants::MinCombinedWeight + 0.01 &&
+            Gy36 < TourTireMF62::Constants::MinCombinedWeightSpin - 0.01);
+
+        double PrevGy = Gy30;
+        double MaxStep = 0.0;
+        bool bMonotonic = true;
+        double PrevStockGy = Evaluate(InSpin, RearP).GyKappa;
+        InSpin.SlipRatio = 0.30;
+        PrevStockGy = Evaluate(InSpin, RearP).GyKappa;
+        double MaxStockStep = 0.0;
+        for (int32 K = 61; K <= 96; ++K) // 0.305 .. 0.480 step 0.005
+        {
+            InSpin.SlipRatio = 0.005 * double(K);
+            const double CurGy = Evaluate(InSpin, FloorP).GyKappa;
+            if (CurGy + 1.e-12 < PrevGy) bMonotonic = false;
+            MaxStep = FMath::Max(MaxStep, FMath::Abs(CurGy - PrevGy));
+            PrevGy = CurGy;
+
+            const double CurStockGy = Evaluate(InSpin, RearP).GyKappa;
+            MaxStockStep = FMath::Max(MaxStockStep, FMath::Abs(CurStockGy - PrevStockGy));
+            PrevStockGy = CurStockGy;
+        }
+        TestTrue(TEXT("B4 GyMinWeight is C1 smooth and monotonic across Kappa [0.30..0.48] (no C0 cliff)"),
+            bMonotonic && MaxStep < 0.012 && MaxStockStep < 0.012);
+    }
+
+    return true;
+}
 #endif

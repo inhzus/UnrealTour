@@ -916,28 +916,30 @@ void ATourDriver::UpdateRaceSession(float Dt, bool bAllowParallelDrivePrecompute
                 float CarLimit = 33.f;
                 if (I == 0 && Car->bGT3 && Car->bUltra && !Car->bPhysicsCompat && !bProbe)
                 {
-                    // Match Physics 2.1 StepPrimaryVehicleDrive live-grip steering envelope for Car 0 (0-ULP parity).
+                    // Match StepPrimaryVehicleDrive live-grip steering envelope for Car 0 (0-ULP parity).
                     const double SteerSideslipRad = FMath::Atan2(CarVel | Car->GetActorRightVector(),
                         FMath::Max(1., FMath::Abs(CarVel | CarFwd.GetSafeNormal2D())));
-                    TourSteering::FLiveSteerEnvelopeInput EnvIn;
-                    EnvIn.SpeedMps = CarVel.Size2D();
-                    EnvIn.WheelbaseM = Car->TireState.Profile.WheelbaseM;
-                    EnvIn.MaxLockDeg = MaxLockDeg;
-                    EnvIn.PeakSlipAngleDeg = PeakAlphaDeg;
-                    const double LiveSurfMuScale = FMath::Clamp(double(Car->GripScale), 0.35, 1.15);
                     const double FrontWet = 0.5 * (
                         (Car->TireState.BrakeSurfaceState.LastUsedWet[0].bValid ? Car->TireState.BrakeSurfaceState.LastUsedWet[0].SurfaceWetness : 0.0) +
                         (Car->TireState.BrakeSurfaceState.LastUsedWet[1].bValid ? Car->TireState.BrakeSurfaceState.LastUsedWet[1].SurfaceWetness : 0.0));
-                    const double WetMuScale = 1.0 - 0.32 * FMath::Clamp(FrontWet, 0.0, 1.0);
-                    EnvIn.EffectiveMu = TourSteering::LiveEnvelopeConstants::DefaultDryEffectiveMu * LiveSurfMuScale * WetMuScale;
-                    EnvIn.MassKg = Car->TireState.Profile.MassKg;
-                    EnvIn.AirDensityKgM3 = (Car->TireState.AeroAirDensityKgM3 > 0.2)
-                        ? Car->TireState.AeroAirDensityKgM3
-                        : TourUltra::FSpec::AirDensity;
-                    EnvIn.AeroClA = CarSpec.BaseClA;
-                    EnvIn.Demand = double(Car->SteeringInput);
-                    EnvIn.YawRateRadS = CarYawRate;
-                    EnvIn.SideslipRad = SteerSideslipRad;
+                    const double LiveFrontAlphaDeg = 0.5 * (Car->Powertrain.Wheel[0].EffectiveAlphaPeakDeg + Car->Powertrain.Wheel[1].EffectiveAlphaPeakDeg);
+                    const double LiveFrontMuY = (Car->Powertrain.Wheel[0].MuY > 0.0 && Car->Powertrain.Wheel[1].MuY > 0.0)
+                        ? (0.5 * (Car->Powertrain.Wheel[0].MuY + Car->Powertrain.Wheel[1].MuY))
+                        : FMath::Max(Car->Powertrain.Wheel[0].MuY, Car->Powertrain.Wheel[1].MuY);
+                    const double LiveFrontHydro = FMath::Max(Car->Powertrain.Wheel[0].HydroplaneFactor, Car->Powertrain.Wheel[1].HydroplaneFactor);
+                    const double TrimClAScale = TourAero::GetGt3AeroTrim(Car->TireState.AeroTrimPackage).ClAScale;
+                    const double DmgDfScale = Car->TireState.DamageState.IsActive()
+                        ? (0.5 * (Car->TireState.DamageState.FrontDownforceScale() + Car->TireState.DamageState.RearDownforceScale()))
+                        : 1.0;
+                    const double EffMassKg = Car->TireState.FuelStint.bEnabled
+                        ? Car->TireState.FuelStint.EffectiveMassKg
+                        : Car->TireState.Profile.MassKg;
+                    const TourSteering::FLiveSteerEnvelopeInput EnvIn = TourSteering::BuildGt3LiveSteerEnvelopeInput(
+                        CarVel.Size2D(), Car->TireState.Profile.WheelbaseM, MaxLockDeg, PeakAlphaDeg,
+                        LiveFrontAlphaDeg, LiveFrontMuY, LiveFrontHydro, double(Car->GripScale), FrontWet,
+                        EffMassKg, Car->TireState.AeroAirDensityKgM3, CarSpec.BaseClA, TrimClAScale,
+                        Car->TireState.AeroDraft, TourAero::Gt3DraftingFrontDownforceLoss, DmgDfScale,
+                        double(Car->SteeringInput), CarYawRate, SteerSideslipRad);
                     CarLimit = float(TourSteering::LiveGripSteerEnvelopeDeg(EnvIn));
                 }
                 else
@@ -1844,22 +1846,28 @@ void ATourDriver::TickParticipantCar(float Dt)
     const TourTrackRegistry::FTourTrackDescriptor& PartTrackDesc = IsValid(Circuit)
         ? Circuit->GetDescriptor()
         : TourTrackRegistry::ById(ActiveTrackId());
-    const double PartAirDensityKgM3 = bGT3
-        ? TourAero::ComputeIsaAirDensityKgM3(PartTrackDesc.AltitudeM, TourAero::AtmosphereConstants::SeaLevelTempC)
-        : TourUltra::FSpec::AirDensity;
     FVector PartWindWorldMps = FVector::ZeroVector;
+    double PartWeatherAmbientC = TourPhysics::FTrackEnvironment::UnsetTempSentinelC;
+    bool bHasPartWeatherAmbient = false;
+    if (const UWorld* WxWorld = GetWorld())
+    {
+        if (const UTourWeatherSubsystem* WxSub = WxWorld->GetSubsystem<UTourWeatherSubsystem>())
+        {
+            const TourWeather::FTourWeatherVisualState& WxVis = WxSub->GetVisualState();
+            PartWindWorldMps = FVector(double(WxVis.WindVelocityMps.X), double(WxVis.WindVelocityMps.Y), 0.0);
+            PartWeatherAmbientC = double(WxVis.AmbientTempC);
+            bHasPartWeatherAmbient = true;
+        }
+    }
+    // Post-2.1 Parity Bugfix: share identical ResolveTrackEnvironment SSOT across Car 0 and AI Cars 1..11.
+    const TourPhysics::FTrackEnvironment PartTrackEnv = TourAero::ResolveTrackEnvironment(
+        PartTrackDesc.AltitudeM, PartWeatherAmbientC, bHasPartWeatherAmbient, bGT3);
+    const double PartAirDensityKgM3 = PartTrackEnv.AirDensityKgM3;
     if (bGT3)
     {
-        if (const UWorld* WxWorld = GetWorld())
-        {
-            if (const UTourWeatherSubsystem* WxSub = WxWorld->GetSubsystem<UTourWeatherSubsystem>())
-            {
-                const TourWeather::FTourWeatherVisualState& WxVis = WxSub->GetVisualState();
-                PartWindWorldMps = FVector(double(WxVis.WindVelocityMps.X), double(WxVis.WindVelocityMps.Y), 0.0);
-            }
-        }
         TireState.AeroAirDensityKgM3 = PartAirDensityKgM3;
         TireState.AeroWindWorldMps = PartWindWorldMps;
+        TireState.TrackAmbientTempC = PartTrackEnv.AmbientTempC;
     }
 
     TourContact::FControls ParticipantControls{Pedal, Brake, Steer, GripScale, Wetness, AiRecoveryShift};
@@ -1867,6 +1875,10 @@ void ATourDriver::TickParticipantCar(float Dt)
     ParticipantControls.bLegacyWetnessOverride = bPartLegacyWetFallback;
     ParticipantControls.AeroAirDensityKgM3 = PartAirDensityKgM3;
     ParticipantControls.AeroWindWorldMps = bGT3 ? PartWindWorldMps : FVector::ZeroVector;
+    if (bGT3)
+    {
+        ParticipantControls.AmbientTempC = PartTrackEnv.AmbientTempC;
+    }
     auto ApplyAI2Controls = [](auto& Controls, double Draft, int32 AdvShift, bool bHold)
     {
         if constexpr (requires { Controls.AeroDraft; })

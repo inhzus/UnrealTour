@@ -1148,7 +1148,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             MF62ThermalMuScale[I]=TScale*WScale;
             MF62RubberTempC[I]=VS.bThermal
                 ? VS.Thermal3Zone[I].EffectiveModulusTempC()
-                : TourTireMF62::Constants::Gt3PeakTempC;
+                : (VS.Compound.bFullWetCompound ? TourTireMF62::Constants::WhbPeakTempC : TourTireMF62::Constants::Gt3PeakTempC);
             const double WetFilmBlend=(WheelWetness[I]>SimConstants::RatioEps && !VS.Compound.bFullWetCompound) ? WheelWetness[I] : 0.;
             TourTireMF62::FMF62Input PureLatIn;
             PureLatIn.LoadN=C[I].LoadN;

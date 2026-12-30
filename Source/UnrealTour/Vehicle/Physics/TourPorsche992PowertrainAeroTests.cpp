@@ -85,7 +85,7 @@ bool FTourPorsche992PowertrainAeroTest::RunTest(const FString&)
             FMath::IsNearlyEqual(P992Prof.MassKg, 1305.0, 1.e-6) &&
             FMath::IsNearlyEqual(P992Prof.CgHeightM, 0.41, 1.e-6) &&
             FMath::IsNearlyEqual(P992Prof.EngineInertiaKgM2, 0.18, 1.e-6) &&
-            FMath::IsNearlyEqual(P992Prof.EngineBrakeNm, 56.0, 1.e-6) &&
+            P992Prof.Powertrain.EvaluateCoastDragNm(6000.0, 0.0) > 40.0 &&
             FMath::IsNearlyEqual(P992Prof.ClutchMaxTorqueNm, 860.0, 1.e-6));
         TestTrue(TEXT("Porsche 992 mechanical LSD (100 Nm preload, 0.50 power, 0.55 coast)"),
             FMath::IsNearlyEqual(P992Prof.LsdPreloadNm, 100.0, 1.e-6) &&
@@ -131,13 +131,13 @@ bool FTourPorsche992PowertrainAeroTest::RunTest(const FString&)
             FMath::IsNearlyEqual(P992Shift.ShiftCutDurationS, 0.032, 1.e-9) &&
             FMath::IsNearlyEqual(P992Shift.ShiftEngageDurationS, 0.056, 1.e-9) &&
             FMath::IsNearlyEqual(P992Shift.ShiftBlipDurationS, 0.070, 1.e-9));
-        TestTrue(TEXT("Porsche 992 shift tuning has higher auto-up/auto-down/launch RPMs & 680 Nm LSD cap"),
+        TestTrue(TEXT("Porsche 992 shift tuning has higher auto-up/auto-down/launch RPMs & 1120 Nm Drexler LSD cap"),
             P992Shift.AutoUpMinRpm > HuracanShift.AutoUpMinRpm &&
             P992Shift.AutoDownBaseRpm > HuracanShift.AutoDownBaseRpm &&
             P992Shift.AutoDownLugRpm > HuracanShift.AutoDownLugRpm &&
             P992Shift.AutoDownBrakeRpm > HuracanShift.AutoDownBrakeRpm &&
             P992Shift.LaunchPreloadRpm > HuracanShift.LaunchPreloadRpm &&
-            FMath::IsNearlyEqual(P992Shift.LsdLockCapNm, 680.0, 1.e-6));
+            FMath::IsNearlyEqual(TourUltra::FGt3DiffTable::Find(ETourVehicleId::Porsche992Gt3R).LockCapNm, 1120.0, 1.e-6));
     }
 
     // =========================================================================

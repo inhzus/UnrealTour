@@ -214,10 +214,84 @@ double LiveGripSteerEnvelopeDeg(const FLiveSteerEnvelopeInput& In)
     // Scale peak slip reserve gently with live grip ratio so wet/loose surfaces do not
     // command excessive dry-slick slip angles while preserving full countersteer lock.
     const double GripRatio = FMath::Clamp(Mu / DefaultDryEffectiveMu, 0.45, 1.10);
-    const double BaseReserve = SteadyReserveScale * FMath::Lerp(1.0 - WetReserveGain, 1.0, FMath::Clamp(GripRatio, 0.0, 1.0));
+    const double Hydro = Clamp(In.HydroplaneFactor, 0.0, 1.0);
+    const double HydroReserveScale = (Hydro > EpsilonTiny)
+        ? FMath::Lerp(1.0, HydroplaneSteadyReserveFloor, Hydro)
+        : 1.0;
+    const double HydroFloorScale = (Hydro > EpsilonTiny)
+        ? FMath::Lerp(1.0, HydroplaneFloorScaleMin, Hydro)
+        : 1.0;
+    const double BaseReserve = SteadyReserveScale * FMath::Lerp(1.0 - WetReserveGain, 1.0, FMath::Clamp(GripRatio, 0.0, 1.0)) * HydroReserveScale;
     const double Reserve = FMath::Lerp(BaseReserve, CountersteerReserveScale, CounterBlend);
-    const double FloorDeg = PeakAlpha * DefaultMinSlipFloorScale * FMath::Lerp(0.85, 1.0, FMath::Clamp(GripRatio, 0.0, 1.0));
+    const double FloorDeg = PeakAlpha * DefaultMinSlipFloorScale * FMath::Lerp(0.85, 1.0, FMath::Clamp(GripRatio, 0.0, 1.0)) * HydroFloorScale;
     return FMath::Clamp(KinDeg + PeakAlpha * Reserve, FloorDeg, MaxLock);
+}
+
+FLiveSteerEnvelopeInput BuildGt3LiveSteerEnvelopeInput(
+    double SpeedMps,
+    double WheelbaseM,
+    double MaxLockDeg,
+    double FallbackPeakSlipAngleDeg,
+    double LiveFrontAlphaPeakDeg,
+    double LiveFrontMuY,
+    double LiveFrontHydroplaneFactor,
+    double FallbackGripScale,
+    double FallbackFrontWetness,
+    double MassKg,
+    double AirDensityKgM3,
+    double BaseAeroClA,
+    double AeroTrimClAScale,
+    double AeroDraftFactor,
+    double DraftFrontDownforceLoss,
+    double DamageDownforceScale,
+    double Demand,
+    double YawRateRadS,
+    double SideslipRad)
+{
+    using namespace LiveEnvelopeConstants;
+    FLiveSteerEnvelopeInput EnvIn;
+    EnvIn.SpeedMps = FMath::Max(0.0, FiniteOr(SpeedMps, 0.0));
+    EnvIn.WheelbaseM = WheelbaseM;
+    EnvIn.MaxLockDeg = MaxLockDeg;
+
+    const bool bValidLiveAlpha = FMath::IsFinite(LiveFrontAlphaPeakDeg)
+        && LiveFrontAlphaPeakDeg >= LiveAlphaPeakValidMinDeg
+        && LiveFrontAlphaPeakDeg <= LiveAlphaPeakValidMaxDeg;
+    EnvIn.PeakSlipAngleDeg = bValidLiveAlpha ? LiveFrontAlphaPeakDeg : FallbackPeakSlipAngleDeg;
+
+    const double Hydro = Clamp(LiveFrontHydroplaneFactor, 0.0, 1.0);
+    EnvIn.HydroplaneFactor = Hydro;
+
+    const bool bValidLiveMu = FMath::IsFinite(LiveFrontMuY) && LiveFrontMuY >= LiveFrontMuValidMin;
+    if (bValidLiveMu)
+    {
+        EnvIn.EffectiveMu = FMath::Clamp(LiveFrontMuY, MinEffectiveMu, MaxEffectiveMu);
+    }
+    else
+    {
+        const double LiveSurfMuScale = FMath::Clamp(FiniteOr(FallbackGripScale, 1.0), 0.35, 1.15);
+        const double WetMuScale = 1.0 - 0.32 * Clamp(FallbackFrontWetness, 0.0, 1.0);
+        EnvIn.EffectiveMu = FMath::Clamp(DefaultDryEffectiveMu * LiveSurfMuScale * WetMuScale,
+            MinEffectiveMu, MaxEffectiveMu);
+    }
+
+    EnvIn.MassKg = MassKg;
+    EnvIn.AirDensityKgM3 = (FMath::IsFinite(AirDensityKgM3) && AirDensityKgM3 > 0.2)
+        ? AirDensityKgM3
+        : DefaultAirDensityKgM3;
+
+    const double TrimScale = (FMath::IsFinite(AeroTrimClAScale) && AeroTrimClAScale > 0.1) ? AeroTrimClAScale : 1.0;
+    const double Draft = Clamp(AeroDraftFactor, 0.0, 1.0);
+    const double DraftLoss = FMath::Clamp(FiniteOr(DraftFrontDownforceLoss, 0.0), 0.0, 0.50);
+    const double DraftScale = (Draft > 0.0) ? FMath::Clamp(1.0 - DraftLoss * Draft, 0.40, 1.0) : 1.0;
+    const double DmgScale = (FMath::IsFinite(DamageDownforceScale) && DamageDownforceScale > 0.1)
+        ? FMath::Clamp(DamageDownforceScale, 0.20, 1.0) : 1.0;
+    EnvIn.AeroClA = FMath::Max(0.0, FiniteOr(BaseAeroClA, 0.0)) * TrimScale * DraftScale * DmgScale;
+
+    EnvIn.Demand = Demand;
+    EnvIn.YawRateRadS = YawRateRadS;
+    EnvIn.SideslipRad = SideslipRad;
+    return EnvIn;
 }
 
 void ApplyHighSpeedRateDamping(FInputFilter& InOutFilter, double SpeedMps,

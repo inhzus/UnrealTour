@@ -196,7 +196,6 @@ namespace TourUltra
     inline constexpr double Porsche992LaunchPreloadRpm = 5300.0;      // RPM, standstill launch hold for 4.2L flat-6 [Estimated]
     inline constexpr double Porsche992LaunchClutchEngageRpm = 4800.0; // RPM, multi-plate carbon launch clutch engagement ceiling matching 6,750 RPM flat-6 torque band [Real/Tuned]
     inline constexpr double Porsche992LaunchClutchFullSpeedMps = 10.5;// m/s (37.8 km/h), 1st-gear speed where flat-6 shaft reaches ~4,100 RPM for full clutch lockup [Real/Tuned]
-    inline constexpr double Porsche992LsdLockCapNm = 680.0;           // N*m, legacy shift-tuning LSD cap constant (live Drexler LSD consumes FGt3DiffTable::LockCapNm) [Estimated]
 
     // [Real/Tuned] Porsche 911 GT3 R (992) dual-stage Bosch MS6.4 TC1/TC2 calibration:
     // higher exit slip target matching planted 61% rear-engine slick traction, smoother
@@ -225,7 +224,6 @@ namespace TourUltra
     inline constexpr double MercedesAmgLaunchClutchEngageRpm = 2900.0; // RPM, crisp launch clutch bite harnessing Bosch MS6.4 1st-gear torque map [Real/Tuned]
     inline constexpr double MercedesAmgLaunchClutchFullSpeedMps = 7.0; // m/s, 1st-gear full launch clutch lockup speed [Real/Tuned]
     inline constexpr double MercedesAmgFirstGearTorqueLimitNm = 565.0; // N*m, Bosch MS6.4 1st-gear torque-by-gear ceiling (475 Nm net clutch + 82 Nm crank inertia -> 13.2 kN peak slick grip) [Real/Tuned]
-    inline constexpr double MercedesAmgLsdLockCapNm = 700.0;           // N*m, legacy shift-tuning LSD cap constant (live Drexler LSD consumes FGt3DiffTable::LockCapNm) [Estimated]
     inline constexpr double MercedesAmgTcTargetSlipRatio = 0.121;      // dimensionless, crisp rear slip target for 635 Nm V8 exit drive [Real/Tuned]
     inline constexpr double MercedesAmgDefaultTc2Level = 0.45;         // dimensionless, low-tier TC2 severity [Real/Tuned]
     inline constexpr double MercedesAmgMedTc2Level = 0.62;             // dimensionless, medium-tier TC2 severity [Real/Tuned]
@@ -258,7 +256,6 @@ namespace TourUltra
     inline constexpr double BmwM4LaunchClutchEngageRpm = 3200.0;       // RPM, crisp launch clutch bite keeping twin-turbos spooled [Real/Tuned]
     inline constexpr double BmwM4LaunchClutchFullSpeedMps = 7.5;       // m/s, 1st-gear full launch clutch lockup speed [Real/Tuned]
     inline constexpr double BmwM4FirstGearTorqueLimitNm = 535.0;       // N*m, P58 Bosch MS6.4 1st-gear boost-by-gear torque ceiling (466 Nm net clutch + 63 Nm crank inertia -> 13.4 kN peak slick grip) [Real/Tuned]
-    inline constexpr double BmwM4LsdLockCapNm = 690.0;                 // N*m, legacy shift-tuning LSD cap constant (live Drexler LSD consumes FGt3DiffTable::LockCapNm) [Estimated]
     inline constexpr double BmwM4TcTargetSlipRatio = 0.118;            // dimensionless, progressive long-WB exit slip target [Real/Tuned]
     inline constexpr double BmwM4DefaultTc2Level = 0.48;               // dimensionless, low-tier TC2 severity [Real/Tuned]
     inline constexpr double BmwM4MedTc2Level = 0.62;                   // dimensionless, medium-tier TC2 severity [Real/Tuned]
@@ -290,7 +287,6 @@ namespace TourUltra
     inline constexpr double McLaren720SLaunchPreloadRpm = 4800.0;      // RPM, standstill launch hold for flat-plane TT V8 [Estimated]
     inline constexpr double McLaren720SLaunchClutchEngageRpm = 5200.0; // RPM, launch clutch engagement ceiling keeping twin-scrolls spooled [Real/Tuned]
     inline constexpr double McLaren720SLaunchClutchFullSpeedMps = 12.0;// m/s, 1st-gear full launch clutch lockup speed [Real/Tuned]
-    inline constexpr double McLaren720SLsdLockCapNm = 660.0;           // N*m, legacy shift-tuning LSD cap constant (live Drexler LSD consumes FGt3DiffTable::LockCapNm) [Estimated]
     inline constexpr double McLaren720STcTargetSlipRatio = 0.122;      // dimensionless, agile 58% rear-weight exit slip target [Real/Tuned]
     inline constexpr double McLaren720SDefaultTc2Level = 0.46;         // dimensionless, low-tier TC2 severity [Real/Tuned]
     inline constexpr double McLaren720SMedTc2Level = 0.61;             // dimensionless, medium-tier TC2 severity [Real/Tuned]
@@ -874,7 +870,6 @@ namespace TourUltra
         inline constexpr double HuracanLaunchPreloadRpm = 4800.0;       // RPM, launch hold RPM [Estimated]
         inline constexpr double HuracanLaunchClutchEngageRpm = 3400.0;  // RPM, launch clutch bite RPM [Real/Tuned]
         inline constexpr double HuracanLaunchClutchFullSpeedMps = 7.5;  // m/s, launch clutch full lock speed [Real/Tuned]
-        inline constexpr double HuracanLegacyLsdLockCapNm = 650.0;      // N*m, legacy shift-tuning LSD cap [Estimated]
 
         // --- Default FVehicleProfile geometry & Huracan V10 fallback ---
         inline constexpr double DefaultWheelbaseM = 3.0;                // m, SU7 Ultra reference wheelbase [Real]
@@ -899,7 +894,6 @@ namespace TourUltra
         inline constexpr double DefaultGt3GearRatio6 = 0.86;            // dimensionless, 6th gear ratio [Real/Tuned]
         inline constexpr double DefaultGt3FinalDrive = 4.37;            // dimensionless, Huracan final drive [Real/Tuned]
         inline constexpr double DefaultGt3DrivetrainEff = 0.92;         // dimensionless, sequential transaxle efficiency [Estimated]
-        inline constexpr double DefaultGt3EngineBrakeNm = 62.0;         // N*m, Huracan V10 nominal engine brake [Estimated]
         inline constexpr double DefaultGt3BaseCdA = 0.95;               // m^2, Huracan GT3 EVO2 base CdA [Real/Tuned]
         inline constexpr double DefaultGt3BaseClA = 2.40;               // m^2, Huracan GT3 EVO2 base ClA [Real/Tuned]
         inline constexpr double DefaultGt3FrontAeroBalance = 0.39;      // dimensionless, Huracan 39/61 aero split [Real/Tuned]
@@ -968,7 +962,6 @@ namespace TourUltra
         double LaunchClutchEngageRpm = Constants::HuracanLaunchClutchEngageRpm;
         double LaunchClutchFullSpeedMps = Constants::HuracanLaunchClutchFullSpeedMps;
         double FirstGearTorqueLimitNm = 0.; // <= 0 disables ECU 1st-gear torque-by-gear cap (Huracan/992/720S untouched)
-        double LsdLockCapNm = Constants::HuracanLegacyLsdLockCapNm;
 
         static FShiftTuning HuracanGt3() { return FShiftTuning{}; }
 
@@ -987,7 +980,6 @@ namespace TourUltra
             T.LaunchPreloadRpm = Porsche992LaunchPreloadRpm;
             T.LaunchClutchEngageRpm = Porsche992LaunchClutchEngageRpm;
             T.LaunchClutchFullSpeedMps = Porsche992LaunchClutchFullSpeedMps;
-            T.LsdLockCapNm = Porsche992LsdLockCapNm;
             return T;
         }
 
@@ -1007,7 +999,6 @@ namespace TourUltra
             T.LaunchClutchEngageRpm = MercedesAmgLaunchClutchEngageRpm;
             T.LaunchClutchFullSpeedMps = MercedesAmgLaunchClutchFullSpeedMps;
             T.FirstGearTorqueLimitNm = MercedesAmgFirstGearTorqueLimitNm;
-            T.LsdLockCapNm = MercedesAmgLsdLockCapNm;
             return T;
         }
 
@@ -1027,7 +1018,6 @@ namespace TourUltra
             T.LaunchClutchEngageRpm = BmwM4LaunchClutchEngageRpm;
             T.LaunchClutchFullSpeedMps = BmwM4LaunchClutchFullSpeedMps;
             T.FirstGearTorqueLimitNm = BmwM4FirstGearTorqueLimitNm;
-            T.LsdLockCapNm = BmwM4LsdLockCapNm;
             return T;
         }
 
@@ -1046,7 +1036,6 @@ namespace TourUltra
             T.LaunchPreloadRpm = McLaren720SLaunchPreloadRpm;
             T.LaunchClutchEngageRpm = McLaren720SLaunchClutchEngageRpm;
             T.LaunchClutchFullSpeedMps = McLaren720SLaunchClutchFullSpeedMps;
-            T.LsdLockCapNm = McLaren720SLsdLockCapNm;
             return T;
         }
 
@@ -1103,7 +1092,6 @@ namespace TourUltra
         double FinalDrive = Constants::DefaultGt3FinalDrive;
         double DrivetrainEfficiency = Constants::DefaultGt3DrivetrainEff;
         double ShiftTimeS = Constants::HuracanShiftCutDurationS; // s, synced with FShiftTuning::ShiftCutDurationS SSOT [Real/Estimated]
-        double EngineBrakeNm = Constants::DefaultGt3EngineBrakeNm;
         double BaseCdA = Constants::DefaultGt3BaseCdA, BaseClA = Constants::DefaultGt3BaseClA,
                FrontAeroBalance = Constants::DefaultGt3FrontAeroBalance;
         // Step 4/7 GT3 realistic engine/clutch/Drexler mechanical LSD parameters.

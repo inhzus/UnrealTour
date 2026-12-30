@@ -56,10 +56,7 @@ void ATourDriver::LoadResolvedSettings()
         Settings.bClouds = (CliClouds != 0);
     }
     TourLoc::SetLanguage(Settings.Language);
-    TourUI::SetSpectateBroadcastHudEnabled(Settings.bSpectateBroadcastHud);
-    TourUI::SetStandingsGapMode(Settings.StandingsGapMode == 1
-        ? TourUI::EStandingsGapMode::IntervalToAhead
-        : TourUI::EStandingsGapMode::GapToLeader);
+    HudRuntimeState.SyncFromSettings(Settings);
     SettingsMenu.Close();
     if (const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ViewDistanceQuality")))
         DefaultScalabilityLevel = FMath::Clamp(Quality->GetInt(), 0, 4);
@@ -167,6 +164,13 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     using namespace TourSettings;
     if (bStartup || !Previous || Previous->Language != Settings.Language)
         TourLoc::SetLanguage(Settings.Language);
+    if (bStartup || !Previous ||
+        Previous->MfdPinnedPage != Settings.MfdPinnedPage ||
+        Previous->StandingsGapMode != Settings.StandingsGapMode ||
+        Previous->bSpectateBroadcastHud != Settings.bSpectateBroadcastHud)
+    {
+        HudRuntimeState.SyncFromSettings(Settings);
+    }
     const bool bPhysicsChanged = bStartup || !Previous || !Previous->PhysicsEquals(Settings);
     if (bPhysicsChanged)
     {

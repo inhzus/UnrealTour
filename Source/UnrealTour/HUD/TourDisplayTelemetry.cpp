@@ -1905,6 +1905,7 @@ uint64 FSlowHudDirtyKey::ComputeHash() const
     Mix(uint64(uint16(WindSpeedKph)) | (uint64(uint16(WindHeadingDeg)) << 16)
         | (uint64(SectorYellowMask) << 32) | (uint64(SafeZonePctInt) << 40)
         | (uint64(FlagsMask) << 48) | (uint64(VisibilityFlagsMask) << 56));
+    Mix(uint64(HudProfile));
     Mix(StandingsSignature);
     Mix(MfdContentSignature);
     Mix(PerfDetailedSignature);
@@ -1937,6 +1938,7 @@ bool FSlowHudDirtyKey::operator==(const FSlowHudDirtyKey& O) const
         && WindHeadingDeg == O.WindHeadingDeg
         && SectorYellowMask == O.SectorYellowMask
         && SafeZonePctInt == O.SafeZonePctInt
+        && HudProfile == O.HudProfile
         && FlagsMask == O.FlagsMask
         && VisibilityFlagsMask == O.VisibilityFlagsMask
         && StandingsSignature == O.StandingsSignature
@@ -1958,9 +1960,11 @@ FSlowHudDirtyKey CaptureSlowHudDirtyKey(
     };
 
     Key.TrackId = uint32(Car.ActiveTrackId());
+    const FHudProfileVisibility HudVis = EvaluateHudProfileVisibility(Car.Settings.HudProfile);
+    Key.HudProfile = uint8(Car.Settings.HudProfile);
     const auto& Rows = Car.GetStandings();
-    Key.StandingsCount = uint8(FMath::Min(Rows.Num(), 255));
-    Key.GapMode = uint8(GetStandingsGapMode());
+    Key.StandingsCount = HudVis.bShowStandings ? uint8(FMath::Min(Rows.Num(), 255)) : 0;
+    Key.GapMode = uint8(Car.GetHudRuntimeState().GetStandingsGapMode());
     Key.FocusCarIndex = uint8(FMath::Clamp(Car.GetFocusCarIndex(), 0, 255));
 
     uint64 RowSig = 14695981039346656037ULL;
@@ -1986,7 +1990,9 @@ FSlowHudDirtyKey CaptureSlowHudDirtyKey(
     }
     Key.StandingsSignature = RowSig;
 
-    const EMfdPage PinnedPage = GetMfdPinnedPage();
+    const EMfdPage PinnedPage = HudVis.bShowPinnedMfd
+        ? Car.GetHudRuntimeState().GetMfdPinnedPage()
+        : EMfdPage::Off;
     Key.MfdPinnedPage = uint8(PinnedPage);
     Key.MfdSelectedRow = uint8(View->Instruments.Mfd.SelectedRow);
     Key.MfdAlphaStep = uint8(FMath::Clamp(FMath::RoundToInt(View->Instruments.Mfd.ActiveAlpha * 32.f), 0, 32));
@@ -2161,7 +2167,7 @@ FSlowHudDirtyKey CaptureSlowHudDirtyKey(
     }
     Key.SectorYellowMask = YellowMask;
     Key.SafeZonePctInt = uint8(FMath::Clamp(FMath::RoundToInt(Car.Settings.HudSafeZoneMarginPct * 100.0), 0, 20));
-    Key.FlagsMask = (Car.Settings.bHud ? 0x01u : 0u)
+    Key.FlagsMask = (Car.Settings.IsHudEnabled() ? 0x01u : 0u)
         | (bUseBroadcastHud ? 0x02u : 0u)
         | (Car.IsSpectatorSession() ? 0x04u : 0u)
         | (Car.bAutoDrive ? 0x08u : 0u)
@@ -2180,11 +2186,6 @@ FSlowHudDirtyKey CaptureSlowHudDirtyKey(
 
 namespace
 {
-    FCriticalSection GContinuousDeltaMutex;
-    TMap<const FTourTelemetry*, FContinuousDeltaSnapshot> GContinuousDeltaMap;
-    constexpr int32 MaxContinuousDeltaEntries = 64;
-    EStandingsGapMode GStandingsGapMode = EStandingsGapMode::GapToLeader;
-
     FString FormatShortClockHud(double Seconds)
     {
         if (!FMath::IsFinite(Seconds) || Seconds <= 0.001)
@@ -2214,18 +2215,12 @@ namespace
 
 FContinuousDeltaSnapshot GetContinuousDeltaSnapshot(const FTourTelemetry& Telemetry)
 {
-    FScopeLock Lock(&GContinuousDeltaMutex);
-    if (const FContinuousDeltaSnapshot* Found = GContinuousDeltaMap.Find(&Telemetry))
-    {
-        return *Found;
-    }
-    return FContinuousDeltaSnapshot();
+    return Telemetry.ContinuousDelta;
 }
 
-void ResetContinuousDeltaSnapshot(const FTourTelemetry& Telemetry)
+void ResetContinuousDeltaSnapshot(FTourTelemetry& Telemetry)
 {
-    FScopeLock Lock(&GContinuousDeltaMutex);
-    GContinuousDeltaMap.Remove(&Telemetry);
+    Telemetry.ContinuousDelta = FTourContinuousDeltaSnapshot();
 }
 
 FDeltaBarView EvaluateDeltaBarView(
@@ -2302,22 +2297,19 @@ FDeltaBarView EvaluateDeltaBarView(
     return Out;
 }
 
-EStandingsGapMode GetStandingsGapMode()
+EStandingsGapMode GetStandingsGapMode(const ATourDriver& Car)
 {
-    return GStandingsGapMode;
+    return Car.GetHudRuntimeState().GetStandingsGapMode();
 }
 
-void SetStandingsGapMode(EStandingsGapMode Mode)
+void SetStandingsGapMode(ATourDriver& Car, EStandingsGapMode Mode)
 {
-    GStandingsGapMode = Mode;
+    Car.GetHudRuntimeState().SetStandingsGapMode(Mode);
 }
 
-EStandingsGapMode ToggleStandingsGapMode()
+EStandingsGapMode ToggleStandingsGapMode(ATourDriver& Car)
 {
-    GStandingsGapMode = (GStandingsGapMode == EStandingsGapMode::GapToLeader)
-        ? EStandingsGapMode::IntervalToAhead
-        : EStandingsGapMode::GapToLeader;
-    return GStandingsGapMode;
+    return Car.GetHudRuntimeState().ToggleStandingsGapMode();
 }
 
 const TCHAR* StandingsModeHeaderLabel(EStandingsGapMode Mode)
@@ -2478,9 +2470,6 @@ FString FormatRaceResultsBestSectorsLine(const double (&BestSectorsS)[3])
 // =========================================================================
 namespace
 {
-    EMfdPage GMfdPinnedPage = EMfdPage::Off;
-    bool GSpectateBroadcastHudEnabled = true;
-
     const TCHAR* FormatTcTierShort(int32 TcTierIndex)
     {
         switch (FMath::Clamp(TcTierIndex, 0, 3))
@@ -2531,24 +2520,19 @@ namespace
     }
 }
 
-EMfdPage GetMfdPinnedPage()
+EMfdPage GetMfdPinnedPage(const ATourDriver& Car)
 {
-    return GMfdPinnedPage;
+    return Car.GetHudRuntimeState().GetMfdPinnedPage();
 }
 
-void SetMfdPinnedPage(EMfdPage Page)
+void SetMfdPinnedPage(ATourDriver& Car, EMfdPage Page)
 {
-    const int32 Raw = int32(Page);
-    GMfdPinnedPage = (Raw >= 0 && Raw < int32(EMfdPage::Count)) ? Page : EMfdPage::Off;
+    Car.GetHudRuntimeState().SetMfdPinnedPage(Page);
 }
 
-EMfdPage CycleMfdPage(int32 Delta)
+EMfdPage CycleMfdPage(ATourDriver& Car, int32 Delta)
 {
-    const int32 Count = int32(EMfdPage::Count);
-    const int32 Step = (Delta >= 0) ? 1 : -1;
-    const int32 Next = (int32(GMfdPinnedPage) + Step + Count) % Count;
-    GMfdPinnedPage = EMfdPage(Next);
-    return GMfdPinnedPage;
+    return Car.GetHudRuntimeState().CycleMfdPage(Delta);
 }
 
 const TCHAR* MfdPageTitle(EMfdPage Page)
@@ -3087,20 +3071,19 @@ FMfdStintView EvaluateMfdStintView(
     return Out;
 }
 
-bool IsSpectateBroadcastHudEnabled()
+bool IsSpectateBroadcastHudEnabled(const ATourDriver& Car)
 {
-    return GSpectateBroadcastHudEnabled;
+    return Car.GetHudRuntimeState().IsSpectateBroadcastHudEnabled();
 }
 
-void SetSpectateBroadcastHudEnabled(bool bEnabled)
+void SetSpectateBroadcastHudEnabled(ATourDriver& Car, bool bEnabled)
 {
-    GSpectateBroadcastHudEnabled = bEnabled;
+    Car.GetHudRuntimeState().SetSpectateBroadcastHudEnabled(bEnabled);
 }
 
-bool ToggleSpectateBroadcastHud()
+bool ToggleSpectateBroadcastHud(ATourDriver& Car)
 {
-    GSpectateBroadcastHudEnabled = !GSpectateBroadcastHudEnabled;
-    return GSpectateBroadcastHudEnabled;
+    return Car.GetHudRuntimeState().ToggleSpectateBroadcastHud();
 }
 
 FString StripLeadingRacingNumber(const FString& RawName)
@@ -4035,11 +4018,7 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length, bool
         PreviousTime=PreviousBin=0.;
         if (!Lap.bValid)
         {
-            FScopeLock Lock(&TourUI::GContinuousDeltaMutex);
-            if (TourUI::FContinuousDeltaSnapshot* Snap = TourUI::GContinuousDeltaMap.Find(this))
-            {
-                Snap->bDeltaValid = false;
-            }
+            ContinuousDelta.bDeltaValid = false;
             return;
         }
     }
@@ -4056,13 +4035,8 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length, bool
             const double Target=FMath::Lerp(Reference[Index],Reference[Index+1],Bin-Index);
             Delta=(Lap.Elapsed-Current[Start])-(Target-Reference[Start]);
 
-            // Continuous full-lap delta & predicted lap time (HUD & UI 2.0 Wave 1, zero TourDisplay.h churn).
-            FScopeLock Lock(&TourUI::GContinuousDeltaMutex);
-            if (TourUI::GContinuousDeltaMap.Num() >= TourUI::MaxContinuousDeltaEntries && !TourUI::GContinuousDeltaMap.Contains(this))
-            {
-                TourUI::GContinuousDeltaMap.Reset();
-            }
-            TourUI::FContinuousDeltaSnapshot& Snap = TourUI::GContinuousDeltaMap.FindOrAdd(this);
+            // Continuous full-lap delta & predicted lap time owned directly by FTourTelemetry (HUD 2.3B).
+            FTourContinuousDeltaSnapshot& Snap = ContinuousDelta;
             Snap.bHasReference = true;
             Snap.bDeltaValid = true;
             Snap.ReferenceLapS = Reference[Bins];
@@ -4117,15 +4091,10 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length, bool
         }
         else if (bCrossedBoundary)
         {
-            // HUD 2.3A: Lightweight unfocused-car path only acquires GContinuousDeltaMutex on sector/lap crossings
-            // while keeping ReferenceLapS, RefSectorS, CurrentSectorS, and BestSectorS warm for Spectate switches
-            // and multi-car SessionBestSectorS tracking (0 heap allocs, 0 per-tick mutex lock).
-            FScopeLock Lock(&TourUI::GContinuousDeltaMutex);
-            if (TourUI::GContinuousDeltaMap.Num() >= TourUI::MaxContinuousDeltaEntries && !TourUI::GContinuousDeltaMap.Contains(this))
-            {
-                TourUI::GContinuousDeltaMap.Reset();
-            }
-            TourUI::FContinuousDeltaSnapshot& Snap = TourUI::GContinuousDeltaMap.FindOrAdd(this);
+            // HUD 2.3A/2.3B: Lightweight unfocused-car path updates ReferenceLapS, RefSectorS,
+            // CurrentSectorS, and BestSectorS on sector/lap crossings directly inside FTourTelemetry
+            // (0 heap allocs, 0 global map, 0 mutex lock).
+            FTourContinuousDeltaSnapshot& Snap = ContinuousDelta;
             Snap.bHasReference = true;
             Snap.ReferenceLapS = Reference[Bins];
             Snap.LastLapS = Lap.Last;
@@ -4175,12 +4144,7 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length, bool
     }
     else if (bCrossedBoundary)
     {
-        FScopeLock Lock(&TourUI::GContinuousDeltaMutex);
-        if (TourUI::GContinuousDeltaMap.Num() >= TourUI::MaxContinuousDeltaEntries && !TourUI::GContinuousDeltaMap.Contains(this))
-        {
-            TourUI::GContinuousDeltaMap.Reset();
-        }
-        TourUI::FContinuousDeltaSnapshot& Snap = TourUI::GContinuousDeltaMap.FindOrAdd(this);
+        FTourContinuousDeltaSnapshot& Snap = ContinuousDelta;
         if (bLapJustCompleted)
         {
             Snap.LastLapS = Lap.Last;

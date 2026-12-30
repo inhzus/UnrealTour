@@ -203,6 +203,7 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     const bool bLegacy = FParse::Param(FCommandLine::Get(), TEXT("TourLegacy"));
     bUltra = Body && (bGT3 || (!Body->IsKestrel() && !bLegacy));
     Instruments.ResetRun();
+    HudRuntimeState.ResetRun();
     Instruments.VehicleId = CarSpec.Model;
     Instruments.DisplayRedline = CarSpec.RedlineRpm;
     if (IsValid(Circuit))

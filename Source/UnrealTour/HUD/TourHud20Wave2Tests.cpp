@@ -44,19 +44,13 @@ bool FTourHud20Wave2Test::RunTest(const FString&)
     struct FScopedRestore
     {
         ETourLanguage SavedLang;
-        EMfdPage SavedMfdPage;
-        bool SavedBroadcast;
         FScopedRestore()
             : SavedLang(TourLoc::GetLanguage())
-            , SavedMfdPage(GetMfdPinnedPage())
-            , SavedBroadcast(IsSpectateBroadcastHudEnabled())
         {
         }
         ~FScopedRestore()
         {
             TourLoc::SetLanguage(SavedLang);
-            SetMfdPinnedPage(SavedMfdPage);
-            SetSpectateBroadcastHudEnabled(SavedBroadcast);
         }
     } Guard;
 
@@ -64,12 +58,13 @@ bool FTourHud20Wave2Test::RunTest(const FString&)
     // 1. Single-Slot MFD Page Cycling, Auto-Popup & Physics 1.7 Electronics Link
     // =========================================================================
     {
-        SetMfdPinnedPage(EMfdPage::Off);
-        TestEqual(TEXT("MFD cycle Off -> Electronics"), CycleMfdPage(1), EMfdPage::Electronics);
-        TestEqual(TEXT("MFD cycle Electronics -> TyresBrakes"), CycleMfdPage(1), EMfdPage::TyresBrakes);
-        TestEqual(TEXT("MFD cycle TyresBrakes -> Relative"), CycleMfdPage(1), EMfdPage::Relative);
-        TestEqual(TEXT("MFD cycle Relative -> Stint"), CycleMfdPage(1), EMfdPage::Stint);
-        TestEqual(TEXT("MFD cycle Stint -> Off"), CycleMfdPage(1), EMfdPage::Off);
+        FTourHudRuntimeState HudState;
+        HudState.SetMfdPinnedPage(EMfdPage::Off);
+        TestEqual(TEXT("MFD cycle Off -> Electronics"), HudState.CycleMfdPage(1), EMfdPage::Electronics);
+        TestEqual(TEXT("MFD cycle Electronics -> TyresBrakes"), HudState.CycleMfdPage(1), EMfdPage::TyresBrakes);
+        TestEqual(TEXT("MFD cycle TyresBrakes -> Relative"), HudState.CycleMfdPage(1), EMfdPage::Relative);
+        TestEqual(TEXT("MFD cycle Relative -> Stint"), HudState.CycleMfdPage(1), EMfdPage::Stint);
+        TestEqual(TEXT("MFD cycle Stint -> Off"), HudState.CycleMfdPage(1), EMfdPage::Off);
 
         // Auto-popup on D-Pad adjustment while unpinned (Off) uses Physics 1.7 ActiveAlpha fade-out.
         FTourMfdTelemetry Gt3Mfd;

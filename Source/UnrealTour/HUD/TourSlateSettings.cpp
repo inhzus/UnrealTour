@@ -110,9 +110,9 @@ namespace
         using TourSettings::ESettingId;
         switch (Id)
         {
-        case ESettingId::Hud:               return Draft.bHud;
-        case ESettingId::ProximityRadar:    return Draft.bShowProximityRadar;
-        case ESettingId::ManualCooldownLap: return Draft.bManualCooldownLap;
+        case ESettingId::ProximityRadar:        return Draft.bShowProximityRadar;
+        case ESettingId::SpectateBroadcastHud:  return Draft.bSpectateBroadcastHud;
+        case ESettingId::ManualCooldownLap:     return Draft.bManualCooldownLap;
         case ESettingId::VSync:             return Draft.bVSync;
         case ESettingId::Reflections:       return Draft.bReflections;
         case ESettingId::Clouds:            return Draft.bClouds;

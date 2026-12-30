@@ -13,8 +13,9 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
     const bool bMulti = Car.IsMultiCarSession();
     const bool bFooter = bSpectate || Car.bAutoDrive;
 
+    const bool bShowStandings = EvaluateHudProfileVisibility(Car.Settings.HudProfile).bShowStandings;
     const FTourHudRect OrderRect = TourHudLayout::ComputeOrderRect(
-        Car.Settings.bHud, bMulti, Rows.Num(),
+        bShowStandings, bMulti, Rows.Num(),
         Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect);
 
     if (OrderRect.bVisible)
@@ -53,7 +54,7 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
         HudRuleV(PanelX + PanelW - 1.f, PanelY, PanelH, RaceHud::Rule, 4);
 
         // Header: P8 (amber) / 8 (primary) and right-aligned GAP or INT mode toggle (100% English).
-        EStandingsGapMode GapMode = GetStandingsGapMode();
+        EStandingsGapMode GapMode = Car.GetHudRuntimeState().GetStandingsGapMode();
         bool bHud22StandingsPreview = false;
 #if WITH_DEV_AUTOMATION_TESTS
         {
@@ -231,7 +232,7 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
 
     // Flush Auto / Spectate footer directly beneath the order tower (or at y=32 if alone).
     const FTourHudRect FooterRect = TourHudLayout::ComputeLeftFooterRect(
-        Car.Settings.bHud, bMulti, Rows.Num(), bFooter,
+        bShowStandings, bMulti, Rows.Num(), bFooter,
         Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect);
     if (FooterRect.bVisible)
     {

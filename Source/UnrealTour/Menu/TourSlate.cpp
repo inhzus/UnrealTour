@@ -241,6 +241,7 @@ namespace TourSlateInternal
         uint8 Language = 0;
         uint8 InputDevice = 0;
         bool bHud = false;
+        uint8 HudProfile = 0;
         bool bShowProximityRadar = true;
         uint8 PerfOverlay = 0;
         bool bPhysicsDebug = false;
@@ -301,7 +302,8 @@ namespace TourSlateInternal
             S.CanvasSize = InCanvasSize;
             S.Language = static_cast<uint8>(TourLoc::GetLanguage());
             S.InputDevice = static_cast<uint8>(TourInput::GetActiveDevice());
-            S.bHud = Driver.Settings.bHud;
+            S.bHud = Driver.Settings.IsHudEnabled();
+            S.HudProfile = static_cast<uint8>(Driver.Settings.HudProfile);
             S.bShowProximityRadar = Driver.Settings.bShowProximityRadar;
             S.PerfOverlay = static_cast<uint8>(Driver.Settings.PerfOverlay);
             S.bPhysicsDebug = Driver.IsPhysicsDebugOpen();
@@ -320,9 +322,9 @@ namespace TourSlateInternal
             {
                 S.ResultsFocus = Driver.GetRaceResultsFocusIndex();
             }
-            S.StandingsGapMode = static_cast<uint8>(TourUI::GetStandingsGapMode());
-            S.MfdPinnedPage = static_cast<uint8>(TourUI::GetMfdPinnedPage());
-            S.bBroadcastHudEnabled = TourUI::IsSpectateBroadcastHudEnabled();
+            S.StandingsGapMode = static_cast<uint8>(Driver.GetHudRuntimeState().GetStandingsGapMode());
+            S.MfdPinnedPage = static_cast<uint8>(Driver.GetHudRuntimeState().GetMfdPinnedPage());
+            S.bBroadcastHudEnabled = Driver.GetHudRuntimeState().IsSpectateBroadcastHudEnabled();
             S.HudSafeZonePctInt = FMath::RoundToInt(Driver.Settings.HudSafeZoneMarginPct * 100.0);
             const ATourDriver* View = Driver.GetFocusedCar();
             if (!View) View = &Driver;
@@ -376,6 +378,7 @@ namespace TourSlateInternal
                 Language == O.Language &&
                 InputDevice == O.InputDevice &&
                 bHud == O.bHud &&
+                HudProfile == O.HudProfile &&
                 bShowProximityRadar == O.bShowProximityRadar &&
                 PerfOverlay == O.PerfOverlay &&
                 bPhysicsDebug == O.bPhysicsDebug &&
@@ -851,27 +854,31 @@ void ATourDisplay::DrawHUD()
             }
         };
 
-        // Wave 2 + HUD 2.1: Single-slot MFD page cycle (N / L3 in driving; conflict-free with M = Quick Return & D-Pad = BB/TC/ABS)
+        const FHudProfileVisibility HudVis = EvaluateHudProfileVisibility(Car->Settings.HudProfile);
+
+        // Wave 2 + HUD 2.1/2.3B: Single-slot MFD page cycle (N / L3 in driving; persisted in UserSettings.ini)
         // and GTWC Spectate Broadcast toggle (K / Gamepad Y in spectate).
         if (PlayerOwner && !Car->bInspect && !Car->IsFinishSequenceActive())
         {
-            if (!bSpectate && (PlayerOwner->WasInputKeyJustPressed(EKeys::N)
+            if (!bSpectate && HudVis.bShowPinnedMfd && (PlayerOwner->WasInputKeyJustPressed(EKeys::N)
                 || PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_LeftThumbstick)))
             {
-                CycleMfdPage(1);
+                const EMfdPage NewPage = Car->GetHudRuntimeState().CycleMfdPage(1);
+                Car->Settings.MfdPinnedPage = uint8(NewPage);
+                PersistHudToggleIfAllowed();
                 Root->MarkDirty();
             }
             else if (bSpectate && (PlayerOwner->WasInputKeyJustPressed(EKeys::K)
                 || PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Top)))
             {
-                Car->Settings.bSpectateBroadcastHud = ToggleSpectateBroadcastHud();
+                Car->Settings.bSpectateBroadcastHud = Car->GetHudRuntimeState().ToggleSpectateBroadcastHud();
                 PersistHudToggleIfAllowed();
                 Root->MarkDirty();
             }
         }
 
         // Optional MFD header tab direct click when pointer is visible in driving mode.
-        if (!bSpectate && HudPointer && GetMfdPinnedPage() != EMfdPage::Off)
+        if (!bSpectate && HudVis.bShowPinnedMfd && HudPointer && Car->GetHudRuntimeState().GetMfdPinnedPage() != EMfdPage::Off)
         {
             constexpr float K = TourHudLayout::DesignToSlate;
             const float TabsStartX = MfdHud::PanelDesignX + MfdHud::PanelDesignW - 8.f - (4.f * 31.f + 3.f * 2.f);
@@ -892,7 +899,9 @@ void ATourDisplay::DrawHUD()
                     NextHover = TabArea;
                     if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
                     {
-                        SetMfdPinnedPage(TabPages[T]);
+                        Car->GetHudRuntimeState().SetMfdPinnedPage(TabPages[T]);
+                        Car->Settings.MfdPinnedPage = uint8(TabPages[T]);
+                        PersistHudToggleIfAllowed();
                         Root->MarkDirty();
                     }
                     break;
@@ -901,13 +910,13 @@ void ATourDisplay::DrawHUD()
         }
 
         // Standings GAP / INT mode toggle via G key, Spectate Gamepad L3, or clicking the GAP/INT header cell.
-        if (bMulti && Rows.Num() > 0)
+        if (HudVis.bShowStandings && bMulti && Rows.Num() > 0)
         {
             const bool bGapHotkey = PlayerOwner && (PlayerOwner->WasInputKeyJustPressed(EKeys::G)
                 || (bSpectate && PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_LeftThumbstick)));
             if (bGapHotkey)
             {
-                const EStandingsGapMode NewMode = ToggleStandingsGapMode();
+                const EStandingsGapMode NewMode = Car->GetHudRuntimeState().ToggleStandingsGapMode();
                 Car->Settings.StandingsGapMode = (NewMode == EStandingsGapMode::IntervalToAhead) ? 1 : 0;
                 PersistHudToggleIfAllowed();
                 Root->MarkDirty();
@@ -925,7 +934,7 @@ void ATourDisplay::DrawHUD()
                 NextHover = ToggleArea;
                 if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
                 {
-                    const EStandingsGapMode NewMode = ToggleStandingsGapMode();
+                    const EStandingsGapMode NewMode = Car->GetHudRuntimeState().ToggleStandingsGapMode();
                     Car->Settings.StandingsGapMode = (NewMode == EStandingsGapMode::IntervalToAhead) ? 1 : 0;
                     PersistHudToggleIfAllowed();
                     Root->MarkDirty();
@@ -933,7 +942,7 @@ void ATourDisplay::DrawHUD()
             }
         }
 
-        if (bSpectate && bMulti && Rows.Num() > 0)
+        if (HudVis.bShowStandings && bSpectate && bMulti && Rows.Num() > 0)
         {
             int32 FocusRowIdx = 0;
             for (int32 I = 0; I < Rows.Num(); ++I)
@@ -952,7 +961,7 @@ void ATourDisplay::DrawHUD()
         }
 
         const FTourHudRect Footer = TourHudLayout::ComputeLeftFooterRect(
-            Car->Settings.bHud, bMulti, Rows.Num(), bFooter,
+            HudVis.bShowStandings, bMulti, Rows.Num(), bFooter,
             Car->IsInMenu(), Car->IsSettingsOpen(), Car->bInspect);
         if (Footer.bVisible)
         {

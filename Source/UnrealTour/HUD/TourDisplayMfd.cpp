@@ -25,7 +25,10 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
     const auto& Data = View->Instruments;
     const bool bIsGT3 = View->IsGT3();
 
-    EMfdPage PinnedPage = GetMfdPinnedPage();
+    const FHudProfileVisibility HudVis = EvaluateHudProfileVisibility(Car.Settings.HudProfile);
+    EMfdPage PinnedPage = HudVis.bShowPinnedMfd
+        ? Car.GetHudRuntimeState().GetMfdPinnedPage()
+        : EMfdPage::Off;
     FTourMfdTelemetry MfdData = Data.Mfd;
     FTourTelemetry PreviewData = Data;
     const FTourTelemetry* UseData = &Data;
@@ -148,6 +151,11 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
         DeltaSnap.BestSectorS[2] = 38.49;
     }
 #endif
+
+    if (!HudVis.bShowPinnedMfd)
+    {
+        PinnedPage = EMfdPage::Off;
+    }
 
     const FMfdEffectivePageView Eff = EvaluateMfdEffectivePage(
         PinnedPage, MfdData,
@@ -413,15 +421,6 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
         RaceHud::Secondary, 0, "Bold", false, 3, MicroFontHud::MfdFooterMaxW, MicroFontHud::MfdFooterMinEm);
 }
 
-namespace
-{
-    TMap<const ATourDriver*, TourUI::FBroadcastBattleHysteresisState>& GetBroadcastBattleStateMap()
-    {
-        static TMap<const ATourDriver*, TourUI::FBroadcastBattleHysteresisState> Map;
-        return Map;
-    }
-}
-
 void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* View) const
 {
     if (!View) View = &Car;
@@ -604,12 +603,7 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
     // =========================================================================
     // 1. GTWC Director-Synced BATTLE FOR Px Bar (608, 908, 704 x 44, 12 px above Lower-Third)
     // =========================================================================
-    TMap<const ATourDriver*, FBroadcastBattleHysteresisState>& StateMap = GetBroadcastBattleStateMap();
-    if (StateMap.Num() >= 16 && !StateMap.Contains(&Car))
-    {
-        StateMap.Reset();
-    }
-    FBroadcastBattleHysteresisState& BattleState = StateMap.FindOrAdd(&Car);
+    FBroadcastBattleHysteresisState& BattleState = Car.GetHudRuntimeState().BroadcastBattleState;
     if (bPreviewBattleForce)
     {
         BattleState.Opacity = 1.f;

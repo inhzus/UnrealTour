@@ -2228,8 +2228,8 @@ bool FTourMenuSchemeA2Test::RunTest(const FString&)
         TestFalse(TEXT("Credits hides Apply & Save action"), MenuState.IsActionEnabled(ESettingsActionButton::ApplyAndSave));
     }
 
-    // 5. 100% Feature Parity: all 45 Settings descriptors (including ManualCooldownLap, DamageMode, FfbRoadDetail, BrakeGamma, HudSafeZoneMarginPct) preserved!
-    TestEqual(TEXT("All 45 Settings descriptors intact"), TourSettings::Options().Num(), 45);
+    // 5. 100% Feature Parity: all 47 Settings descriptors (including HUD 2.3B StandingsGapMode & SpectateBroadcastHud) preserved!
+    TestEqual(TEXT("All 47 Settings descriptors intact"), TourSettings::Options().Num(), 47);
     const FOptionDef* CooldownDef = FindOption(ESettingId::ManualCooldownLap);
     TestNotNull(TEXT("ManualCooldownLap setting descriptor exists"), CooldownDef);
     if (CooldownDef)

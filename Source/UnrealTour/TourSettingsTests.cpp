@@ -90,9 +90,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         TestTrue(TEXT("Steering curve exponent changes stick response"),FMath::Abs(Curve1-Curve2)>.01f);
     }
 
-    // Descriptor schema and category counts (Physics 1.7 BrakeGamma + HUD 2.0 Wave 2 HudSafeZoneMarginPct).
+    // Descriptor schema and category counts (HUD 2.3B: StandingsGapMode + SpectateBroadcastHud exposed in Driving).
     TestEqual(TEXT("Default language is English"),D.Language,ETourLanguage::English);
-    TestEqual(TEXT("Option count"),Options().Num(),45);
+    TestEqual(TEXT("Option count"),Options().Num(),47);
     TestEqual(TEXT("Assists & Physics full options (Language + 6 essentials + DamageMode)"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
     TestEqual(TEXT("Language is row 0 of first tab"),CategoryOptions(ECategory::PhysicsBrakes)[0],ESettingId::Language);
     TestEqual(TEXT("Row 1 is Gearbox"),CategoryOptions(ECategory::PhysicsBrakes)[1],ESettingId::ManualShiftMode);
@@ -122,7 +122,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
             Su7WheelRows.Contains(ESettingId::ManualShiftMode) || Su7WheelRows.Contains(ESettingId::CountersteerAssist));
     }
     TestEqual(TEXT("Language choice count"),ChoiceKeys(ESettingId::Language).Num(),2);
-    TestEqual(TEXT("Driving & Camera options (CornerAdvice merged into BrakingAid + ProximityRadar + HudSafeZoneMarginPct + ManualCooldownLap)"),CategoryOptions(ECategory::Driving).Num(),9);
+    TestEqual(TEXT("Driving & Camera options (HUD Profile + ProximityRadar + Ultrawide Inset + Standings Timing + Spectate Broadcast HUD + ManualCooldownLap)"),CategoryOptions(ECategory::Driving).Num(),11);
     TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),6);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),10);
@@ -172,7 +172,11 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("FOV value text"),ValueText(D,ESettingId::FovOffset)==TEXT("+0 DEG"));
     TestTrue(TEXT("Audio value text"),ValueText(D,ESettingId::AudioMaster)==TEXT("100%")&&
         ValueText(D,ESettingId::AudioRivals)==TEXT("100%"));
-    TestTrue(TEXT("Toggle value text"),ValueText(D,ESettingId::Hud)==TEXT("ON")&&ValueText(D,ESettingId::ProximityRadar)==TEXT("ON"));
+    TestTrue(TEXT("HUD profile and toggle value text"),
+        ValueText(D,ESettingId::Hud)==TEXT("Full (Default)") &&
+        ValueText(D,ESettingId::ProximityRadar)==TEXT("ON") &&
+        ValueText(D,ESettingId::StandingsGapMode)==TEXT("GAP (Leader)") &&
+        ValueText(D,ESettingId::SpectateBroadcastHud)==TEXT("ON"));
 
     // Adjust/activate semantics: slider snapping, clamping, toggle, discrete assist choice wrap.
     FTourSettings Edit=D;
@@ -184,9 +188,15 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     AdjustValue(Edit,ESettingId::AudioMaster,-1);
     TestTrue(TEXT("AudioMaster snaps without drift"),FMath::IsNearlyEqual(Edit.MasterVolume,0.0,1e-6));
     Edit=D;
-    TestTrue(TEXT("Toggle off HUD"),AdjustValue(Edit,ESettingId::Hud,-1)&&!Edit.bHud);
-    TestFalse(TEXT("Left on OFF is no-op"),AdjustValue(Edit,ESettingId::Hud,-1));
-    TestTrue(TEXT("Activate flips toggle"),ActivateValue(Edit,ESettingId::Hud)&&Edit.bHud);
+    TestTrue(TEXT("HUD Profile cycles Full -> Minimal -> Off -> Full"),
+        AdjustValue(Edit,ESettingId::Hud,1)&&Edit.HudProfile==EHudProfile::Minimal&&Edit.bHud&&
+        ValueText(Edit,ESettingId::Hud)==TEXT("Minimal")&&
+        AdjustValue(Edit,ESettingId::Hud,1)&&Edit.HudProfile==EHudProfile::Off&&!Edit.bHud&&
+        ValueText(Edit,ESettingId::Hud)==TEXT("Off")&&
+        ActivateValue(Edit,ESettingId::Hud)&&Edit.HudProfile==EHudProfile::Full&&Edit.bHud);
+    TestTrue(TEXT("Toggle off ProximityRadar"),AdjustValue(Edit,ESettingId::ProximityRadar,-1)&&!Edit.bShowProximityRadar);
+    TestFalse(TEXT("Left on OFF is no-op"),AdjustValue(Edit,ESettingId::ProximityRadar,-1));
+    TestTrue(TEXT("Activate flips toggle"),ActivateValue(Edit,ESettingId::ProximityRadar)&&Edit.bShowProximityRadar);
     Edit=D;
     TestTrue(TEXT("ABS cycles DEFAULT -> WET -> OFF -> RACE -> DEFAULT with bAbs synced"),
         AdjustValue(Edit,ESettingId::AbsMode,1)&&Edit.AbsMode==TEXT("strong")&&Edit.bAbs&&
@@ -308,7 +318,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestEqual(TEXT("Selection clamps to first row"),Menu.Selection,0);
     Menu.MoveCategory(1);
     TestTrue(TEXT("Driving & Camera category"),Menu.Category==1&&Menu.Selection==0);
-    TestEqual(TEXT("Driving & Camera row count"),Menu.RowCount(),9);
+    TestEqual(TEXT("Driving & Camera row count"),Menu.RowCount(),11);
     TestTrue(TEXT("Adjust selected driving camera marks dirty"),Menu.AdjustSelected(1)&&Menu.bDirty&&
         Menu.Draft.CameraView==ECameraView::Far);
     Menu.MoveCategory(1);
@@ -389,7 +399,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.bManualShiftMode=true;
     Custom.AiDifficulty=EAIDifficulty::High; Custom.AiSpeedCapKph=130;
     Custom.CameraView=ECameraView::Hood; Custom.FovOffsetDeg=6.; Custom.HeightOffsetCm=-15.;
-    Custom.bHud=false; Custom.bShowProximityRadar=false; Custom.PerfOverlay=EPerfOverlayMode::Detailed;
+    Custom.SetHudProfile(EHudProfile::Minimal); Custom.bShowProximityRadar=false; Custom.StandingsGapMode=1; Custom.bSpectateBroadcastHud=false; Custom.MfdPinnedPage=2; Custom.PerfOverlay=EPerfOverlayMode::Detailed;
     Custom.WindowMode=ETourWindowMode::Windowed; Custom.Resolution=TEXT("1600x900");
     Custom.bVSync=true; Custom.FpsCap=60; Custom.Quality=EQualityPreset::High;
     Custom.bReflections=false; Custom.bClouds=false;

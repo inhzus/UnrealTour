@@ -7,7 +7,10 @@
 #include "../Menu/TourLocalization.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include <limits>
 
 namespace TourHud23TestDetail
@@ -276,6 +279,256 @@ bool FTourHud23Wave23ATest::RunTest(const FString&)
                 false, true, true, false, false, false, false, false, false, true, true,
                 false, false, false,
                 true, 1.6, 80.0, 2.0));
+    }
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourHud23Wave23BTest, "UnrealTour.Display.Hud23Wave23B",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourHud23Wave23BTest::RunTest(const FString&)
+{
+    using namespace TourUI;
+    using namespace TourHudLayout;
+    using namespace TourSettings;
+    using TourHud23TestDetail::ContainsCjk;
+
+    TourHud23TestDetail::FScopedLangGuard LangGuard(ETourLanguage::English);
+
+    // 1. HUD Profile visibility matrix (Full / Minimal / Off) + PerfOverlay snap + FSlowHudDirtyKey sensitivity.
+    {
+        const FHudProfileVisibility Full = EvaluateHudProfileVisibility(EHudProfile::Full);
+        TestTrue(TEXT("Full shows DrivingStrip, Alerts, Radar, StartLights"),
+            Full.bShowDrivingStrip && Full.bShowPriorityAlerts && Full.bShowProximityRadar && Full.bShowStartLights);
+        TestTrue(TEXT("Full shows Standings, Timing, Minimap, DeltaBar, PinnedMfd, Broadcast"),
+            Full.bShowStandings && Full.bShowTimingHeader && Full.bShowMinimap && Full.bShowDeltaBar
+            && Full.bShowPinnedMfd && Full.bShowTransientMfdPopup && Full.bShowSpectateBroadcast);
+
+        const FHudProfileVisibility Min = EvaluateHudProfileVisibility(EHudProfile::Minimal);
+        TestTrue(TEXT("Minimal retains DrivingStrip, PriorityAlerts, ProximityRadar, StartLights, TransientMfdPopup"),
+            Min.bShowDrivingStrip && Min.bShowPriorityAlerts && Min.bShowProximityRadar
+            && Min.bShowStartLights && Min.bShowTransientMfdPopup);
+        TestFalse(TEXT("Minimal hides Standings, TimingHeader, Minimap, DeltaBar, PinnedMfd"),
+            Min.bShowStandings || Min.bShowTimingHeader || Min.bShowMinimap
+            || Min.bShowDeltaBar || Min.bShowPinnedMfd);
+
+        const FHudProfileVisibility Off = EvaluateHudProfileVisibility(EHudProfile::Off);
+        TestTrue(TEXT("Off keeps StartLights"), Off.bShowStartLights);
+        TestFalse(TEXT("Off hides all driving HUD panels"),
+            Off.bShowDrivingStrip || Off.bShowPriorityAlerts || Off.bShowProximityRadar
+            || Off.bShowStandings || Off.bShowTimingHeader || Off.bShowMinimap
+            || Off.bShowDeltaBar || Off.bShowPinnedMfd || Off.bShowTransientMfdPopup || Off.bShowSpectateBroadcast);
+
+        // In Minimal mode, PerfOverlay docks neatly at LeftRailTopY when Standings is hidden.
+        const FTourPerfOverlayRect PerfFull = ComputePerfOverlayRect(
+            SafeFrameW, SafeFrameH, EPerfOverlayMode::Compact,
+            Full.bShowStandings, /*bMultiCar=*/true, false, false, false, 8, false);
+        const FTourPerfOverlayRect PerfMin = ComputePerfOverlayRect(
+            SafeFrameW, SafeFrameH, EPerfOverlayMode::Compact,
+            Min.bShowStandings, /*bMultiCar=*/true, false, false, false, 8, false);
+        TestTrue(TEXT("Full multi-car PerfOverlay sits below Standings"), PerfFull.bVisible && PerfFull.Y > LeftRailTopY + 100.f);
+        TestTrue(TEXT("Minimal multi-car PerfOverlay snaps cleanly to LeftRailTopY"),
+            PerfMin.bVisible && FMath::IsNearlyEqual(PerfMin.Y, LeftRailTopY, 0.01f));
+
+        // FSlowHudDirtyKey invalidates cleanly on HudProfile switch (Full <-> Minimal <-> Off).
+        FSlowHudDirtyKey KeyFull;
+        KeyFull.HudProfile = uint8(EHudProfile::Full);
+        FSlowHudDirtyKey KeyMin = KeyFull;
+        KeyMin.HudProfile = uint8(EHudProfile::Minimal);
+        FSlowHudDirtyKey KeyOff = KeyFull;
+        KeyOff.HudProfile = uint8(EHudProfile::Off);
+        TestTrue(TEXT("FSlowHudDirtyKey distinguishes Full vs Minimal"),
+            KeyFull != KeyMin && KeyFull.ComputeHash() != KeyMin.ComputeHash());
+        TestTrue(TEXT("FSlowHudDirtyKey distinguishes Minimal vs Off"),
+            KeyMin != KeyOff && KeyMin.ComputeHash() != KeyOff.ComputeHash());
+    }
+
+    // 2. UserSettings.ini round-trip, legacy HUD=On/Off migration, MfdPinnedPage persistence & CLI overrides.
+    {
+        const FString Dir = FPaths::ProjectSavedDir() / TEXT("Settings/Tests");
+        IFileManager::Get().MakeDirectory(*Dir, true);
+        const FString Path = Dir / TEXT("Hud23BSettingsTest.ini");
+        IFileManager::Get().Delete(*Path, false, true, true);
+
+        FTourSettings Custom;
+        ResetToDefaults(Custom);
+        Custom.SetHudProfile(EHudProfile::Minimal);
+        Custom.MfdPinnedPage = uint8(EMfdPage::Relative);
+        Custom.StandingsGapMode = 1;
+        Custom.bSpectateBroadcastHud = false;
+        Custom.HudSafeZoneMarginPct = 0.14;
+
+        FString Err;
+        TestTrue(TEXT("Save Wave 2.3B settings"), SaveToFile(Custom, Path, &Err) && Err.IsEmpty());
+        FString Content;
+        TestTrue(TEXT("Read saved Wave 2.3B INI"), FFileHelper::LoadFileToString(Content, *Path));
+        TestTrue(TEXT("INI writes Hud=minimal, MfdPinnedPage=relative, StandingsGapMode=int, SpectateBroadcastHud=0"),
+            Content.Contains(TEXT("Hud=minimal"))
+            && Content.Contains(TEXT("MfdPinnedPage=relative"))
+            && Content.Contains(TEXT("StandingsGapMode=int"))
+            && Content.Contains(TEXT("SpectateBroadcastHud=0")));
+
+        FTourSettings Loaded;
+        ResetToDefaults(Loaded);
+        TestTrue(TEXT("Load Wave 2.3B settings without warnings"), LoadFromFile(Loaded, Path, &Err) && Err.IsEmpty());
+        TestEqual(TEXT("Loaded HudProfile is Minimal"), Loaded.HudProfile, EHudProfile::Minimal);
+        TestTrue(TEXT("Loaded bHud mirror stays true for Minimal"), Loaded.bHud);
+        TestEqual(TEXT("Loaded MfdPinnedPage is Relative (3)"), Loaded.MfdPinnedPage, uint8(EMfdPage::Relative));
+        TestEqual(TEXT("Loaded StandingsGapMode is INT (1)"), Loaded.StandingsGapMode, uint8(1));
+        TestFalse(TEXT("Loaded bSpectateBroadcastHud is false"), Loaded.bSpectateBroadcastHud);
+
+        // Legacy HUD=1 / HUD=0 / HUD=On / HUD=Off + legacy true/false SpectateBroadcastHud migration.
+        const FString LegacyOffPath = Dir / TEXT("Hud23BLegacyOff.ini");
+        FFileHelper::SaveStringToFile(
+            FString(TEXT("[Display]\r\nHud=0\r\nSpectateBroadcastHud=false\r\nStandingsGapMode=int\r\n")),
+            *LegacyOffPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+        FTourSettings LegOff;
+        ResetToDefaults(LegOff);
+        TestTrue(TEXT("Legacy Hud=0 loads with 0 warnings"), LoadFromFile(LegOff, LegacyOffPath, &Err) && Err.IsEmpty());
+        TestEqual(TEXT("Legacy Hud=0 migrates to EHudProfile::Off"), LegOff.HudProfile, EHudProfile::Off);
+        TestFalse(TEXT("Legacy Hud=0 sets bHud=false"), LegOff.bHud);
+        TestFalse(TEXT("Legacy SpectateBroadcastHud=false loads"), LegOff.bSpectateBroadcastHud);
+        TestEqual(TEXT("Legacy StandingsGapMode=int loads"), LegOff.StandingsGapMode, uint8(1));
+
+        const FString LegacyOnPath = Dir / TEXT("Hud23BLegacyOn.ini");
+        FFileHelper::SaveStringToFile(
+            FString(TEXT("[Display]\r\nHud=On\r\nMfdPinnedPage=stint\r\n")),
+            *LegacyOnPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+        FTourSettings LegOn;
+        ResetToDefaults(LegOn);
+        LegOn.SetHudProfile(EHudProfile::Off);
+        TestTrue(TEXT("Legacy Hud=On loads with 0 warnings"), LoadFromFile(LegOn, LegacyOnPath, &Err) && Err.IsEmpty());
+        TestEqual(TEXT("Legacy Hud=On migrates to EHudProfile::Full"), LegOn.HudProfile, EHudProfile::Full);
+        TestTrue(TEXT("Legacy Hud=On sets bHud=true"), LegOn.bHud);
+        TestEqual(TEXT("MfdPinnedPage=stint loads as Stint (4)"), LegOn.MfdPinnedPage, uint8(EMfdPage::Stint));
+
+        // CLI override -TourHudProfile=minimal.
+        FTourSettings Defaults;
+        ResetToDefaults(Defaults);
+        const FCliOverrides Cli = ParseCommandLine(TEXT("-TourHudProfile=minimal -TourHudSafeZone=12"));
+        const FTourSettings Resolved = Resolve(Defaults, Defaults, Cli);
+        TestEqual(TEXT("CLI -TourHudProfile=minimal resolves Minimal"), Resolved.HudProfile, EHudProfile::Minimal);
+        TestTrue(TEXT("CLI -TourHudProfile=minimal keeps bHud=true"), Resolved.bHud);
+        TestTrue(TEXT("CLI -TourHudSafeZone=12 resolves 0.12"), FMath::IsNearlyEqual(Resolved.HudSafeZoneMarginPct, 0.12, 1.e-4));
+
+        IFileManager::Get().Delete(*Path, false, true, true);
+        IFileManager::Get().Delete(*LegacyOffPath, false, true, true);
+        IFileManager::Get().Delete(*LegacyOnPath, false, true, true);
+    }
+
+    // 3. F1 Settings exposure (EN + zh-CN bilingual), honest Ultrawide HUD Inset semantics & zero overlap.
+    {
+        const ESettingId ExposedIds[] = {
+            ESettingId::Hud,
+            ESettingId::HudSafeZoneMarginPct,
+            ESettingId::StandingsGapMode,
+            ESettingId::SpectateBroadcastHud
+        };
+        for (ESettingId Id : ExposedIds)
+        {
+            const FOptionDef* Def = FindOption(Id);
+            TestNotNull(TEXT("Wave 2.3B setting descriptor exists"), Def);
+            if (!Def) continue;
+            TestEqual(TEXT("Wave 2.3B setting lives in Driving category"), Def->Category, ECategory::Driving);
+
+            TourLoc::SetLanguage(ETourLanguage::English);
+            const FString EnLabel(OptionLabel(Id));
+            const FString EnDesc(OptionDescription(Id));
+            TestTrue(TEXT("EN label/description non-empty and 0 CJK"),
+                !EnLabel.IsEmpty() && !EnDesc.IsEmpty() && !ContainsCjk(EnLabel) && !ContainsCjk(EnDesc));
+
+            TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+            const FString ZhLabel(OptionLabel(Id));
+            const FString ZhDesc(OptionDescription(Id));
+            TestTrue(TEXT("ZH label/description non-empty, contains CJK, and differs from EN"),
+                !ZhLabel.IsEmpty() && !ZhDesc.IsEmpty() && ContainsCjk(ZhLabel) && ContainsCjk(ZhDesc)
+                && ZhLabel != EnLabel && ZhDesc != EnDesc);
+        }
+
+        // Honest Ultrawide HUD Inset semantics: 16:9 & 16:10 stay 0 px inset (preserving >=12 px Dock<->MFD clearance),
+        // while 21:9 & 32:9 apply active SafeMarginDesignX with zero overlaps.
+        TestFalse(TEXT("1080p 16:9 does not apply ultrawide inset"), IsUltrawideHudInsetActive(1920.f, 1080.f));
+        TestFalse(TEXT("4K 16:9 does not apply ultrawide inset"), IsUltrawideHudInsetActive(3840.f, 2160.f));
+        TestFalse(TEXT("16:10 does not apply ultrawide inset"), IsUltrawideHudInsetActive(1920.f, 1200.f));
+        TestTrue(TEXT("21:9 2560x1080 activates ultrawide inset"), IsUltrawideHudInsetActive(2560.f, 1080.f));
+        TestTrue(TEXT("32:9 3840x1080 activates ultrawide inset"), IsUltrawideHudInsetActive(3840.f, 1080.f));
+        TestTrue(TEXT("1080p @ 20% slider stays at SafeMarginDesignX == 0 (no Radar<->MFD collision)"),
+            FMath::IsNearlyZero(ResolveHudViewportLayout(1920.f, 1080.f, 0.20f).SafeMarginDesignX, 1.e-4f));
+        TestTrue(TEXT("2560x1080 @ 20% slider applies 64 design px inset"),
+            FMath::IsNearlyEqual(ResolveHudViewportLayout(2560.f, 1080.f, 0.20f).SafeMarginDesignX, 64.f, 0.01f));
+    }
+
+    // 4. Session-owned FTourHudRuntimeState isolation, Settings sync, ResetRun() & zero global mutable statics.
+    {
+        FTourHudRuntimeState SessionA;
+        FTourHudRuntimeState SessionB;
+
+        SessionA.SetMfdPinnedPage(EMfdPage::TyresBrakes);
+        SessionA.SetStandingsGapMode(EStandingsGapMode::IntervalToAhead);
+        SessionA.SetSpectateBroadcastHudEnabled(false);
+        SessionA.BroadcastBattleState.bLatched = true;
+        SessionA.BroadcastBattleState.Opacity = 0.85f;
+        SessionA.BroadcastBattleState.LatchedDefCarIndex = 1;
+        SessionA.BroadcastBattleState.LatchedAtkCarIndex = 2;
+
+        // SessionB must remain completely unaffected by SessionA mutations.
+        TestEqual(TEXT("SessionB MfdPinnedPage isolated"), SessionB.GetMfdPinnedPage(), EMfdPage::Off);
+        TestEqual(TEXT("SessionB StandingsGapMode isolated"), SessionB.GetStandingsGapMode(), EStandingsGapMode::GapToLeader);
+        TestTrue(TEXT("SessionB SpectateBroadcastHud isolated"), SessionB.IsSpectateBroadcastHudEnabled());
+        TestFalse(TEXT("SessionB BroadcastBattleState isolated"), SessionB.BroadcastBattleState.bLatched);
+
+        // ResetRun() clears transient battle state while preserving user preferences.
+        SessionA.ResetRun();
+        TestFalse(TEXT("ResetRun clears BroadcastBattleState latch"), SessionA.BroadcastBattleState.bLatched);
+        TestTrue(TEXT("ResetRun zeros BroadcastBattleState opacity"), FMath::IsNearlyZero(SessionA.BroadcastBattleState.Opacity, 1.e-4f));
+        TestEqual(TEXT("ResetRun preserves MfdPinnedPage"), SessionA.GetMfdPinnedPage(), EMfdPage::TyresBrakes);
+        TestEqual(TEXT("ResetRun preserves StandingsGapMode"), SessionA.GetStandingsGapMode(), EStandingsGapMode::IntervalToAhead);
+        TestFalse(TEXT("ResetRun preserves SpectateBroadcastHud"), SessionA.IsSpectateBroadcastHudEnabled());
+
+        // SyncFromSettings() applies persisted settings cleanly.
+        FTourSettings Persisted;
+        ResetToDefaults(Persisted);
+        Persisted.MfdPinnedPage = uint8(EMfdPage::Stint);
+        Persisted.StandingsGapMode = 1;
+        Persisted.bSpectateBroadcastHud = false;
+        SessionB.SyncFromSettings(Persisted);
+        TestEqual(TEXT("SyncFromSettings sets MfdPinnedPage"), SessionB.GetMfdPinnedPage(), EMfdPage::Stint);
+        TestEqual(TEXT("SyncFromSettings sets StandingsGapMode"), SessionB.GetStandingsGapMode(), EStandingsGapMode::IntervalToAhead);
+        TestFalse(TEXT("SyncFromSettings sets SpectateBroadcastHud"), SessionB.IsSpectateBroadcastHudEnabled());
+
+        // ResetAll() restores factory defaults.
+        SessionB.ResetAll();
+        TestEqual(TEXT("ResetAll restores MfdPinnedPage=Off"), SessionB.GetMfdPinnedPage(), EMfdPage::Off);
+        TestEqual(TEXT("ResetAll restores StandingsGapMode=GapToLeader"), SessionB.GetStandingsGapMode(), EStandingsGapMode::GapToLeader);
+        TestTrue(TEXT("ResetAll restores SpectateBroadcastHud=true"), SessionB.IsSpectateBroadcastHudEnabled());
+
+        // Per-car FTourTelemetry ContinuousDelta isolation & ResetRun() cleanup.
+        FTourTelemetry TelA;
+        FTourTelemetry TelB;
+        TourDrive::FLap LapA;
+        constexpr double TrackLenCm = 300000.0;
+        for (int32 I = 1; I <= 600; ++I)
+        {
+            LapA.Advance(0.100, (I % 600) * 500.0, TrackLenCm, true);
+            TelA.UpdateSplit(LapA, TrackLenCm, false);
+        }
+        TestTrue(TEXT("TelA populated ContinuousDelta reference"), GetContinuousDeltaSnapshot(TelA).bHasReference);
+        TestFalse(TEXT("TelB ContinuousDelta remains isolated"), GetContinuousDeltaSnapshot(TelB).bHasReference);
+        TelA.ResetRun();
+        TestFalse(TEXT("TelA ResetRun clears ContinuousDelta"), GetContinuousDeltaSnapshot(TelA).bHasReference);
+
+        // Source guard: all 5 process-global mutable HUD statics are gone from TourDisplayTelemetry.cpp & TourDisplayMfd.cpp.
+        FString TelemetrySrc;
+        FString MfdSrc;
+        TestTrue(TEXT("Read TourDisplayTelemetry.cpp"),
+            FFileHelper::LoadFileToString(TelemetrySrc, *(FPaths::ProjectDir() / TEXT("Source/UnrealTour/HUD/TourDisplayTelemetry.cpp"))));
+        TestTrue(TEXT("Read TourDisplayMfd.cpp"),
+            FFileHelper::LoadFileToString(MfdSrc, *(FPaths::ProjectDir() / TEXT("Source/UnrealTour/HUD/TourDisplayMfd.cpp"))));
+        TestFalse(TEXT("GMfdPinnedPage removed"), TelemetrySrc.Contains(TEXT("GMfdPinnedPage")));
+        TestFalse(TEXT("GStandingsGapMode removed"), TelemetrySrc.Contains(TEXT("GStandingsGapMode")));
+        TestFalse(TEXT("GSpectateBroadcastHudEnabled removed"), TelemetrySrc.Contains(TEXT("GSpectateBroadcastHudEnabled")));
+        TestFalse(TEXT("GContinuousDeltaMap removed"), TelemetrySrc.Contains(TEXT("GContinuousDeltaMap")));
+        TestFalse(TEXT("GetBroadcastBattleStateMap removed"), MfdSrc.Contains(TEXT("GetBroadcastBattleStateMap")));
     }
 
     return true;

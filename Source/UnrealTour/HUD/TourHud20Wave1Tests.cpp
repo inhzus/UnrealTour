@@ -44,16 +44,13 @@ bool FTourHud20Wave1FoundationTest::RunTest(const FString&)
     struct FScopedRestore
     {
         ETourLanguage SavedLang;
-        EStandingsGapMode SavedGapMode;
         FScopedRestore()
             : SavedLang(TourLoc::GetLanguage())
-            , SavedGapMode(GetStandingsGapMode())
         {
         }
         ~FScopedRestore()
         {
             TourLoc::SetLanguage(SavedLang);
-            SetStandingsGapMode(SavedGapMode);
             FHudRoundedBrushCache::Get().ResetForTests();
         }
     } Guard;
@@ -172,10 +169,11 @@ bool FTourHud20Wave1FoundationTest::RunTest(const FString&)
     // 3. Standings GAP / INT Mode Toggle & Formatting (100% English under zh-CN)
     // =========================================================================
     {
-        SetStandingsGapMode(EStandingsGapMode::GapToLeader);
-        TestEqual(TEXT("Default standings mode is GAP"), GetStandingsGapMode(), EStandingsGapMode::GapToLeader);
+        FTourHudRuntimeState HudState;
+        HudState.SetStandingsGapMode(EStandingsGapMode::GapToLeader);
+        TestEqual(TEXT("Default standings mode is GAP"), HudState.GetStandingsGapMode(), EStandingsGapMode::GapToLeader);
         TestEqual(TEXT("GAP header label"), FString(StandingsModeHeaderLabel(EStandingsGapMode::GapToLeader)), FString(TEXT("GAP")));
-        TestEqual(TEXT("Toggle switches to INT"), ToggleStandingsGapMode(), EStandingsGapMode::IntervalToAhead);
+        TestEqual(TEXT("Toggle switches to INT"), HudState.ToggleStandingsGapMode(), EStandingsGapMode::IntervalToAhead);
         TestEqual(TEXT("INT header label"), FString(StandingsModeHeaderLabel(EStandingsGapMode::IntervalToAhead)), FString(TEXT("INT")));
 
         TArray<TourRace::FCarStanding> Rows;

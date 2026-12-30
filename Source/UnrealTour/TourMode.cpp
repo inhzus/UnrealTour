@@ -1119,6 +1119,7 @@ void ATourDriver::ReturnToGrid()
     Chase.Reset();
     Cue = {};
     Instruments.ResetRun();
+    HudRuntimeState.ResetRun();
     TourMfd::BuildTelemetry(MfdState, TireState, Instruments.Mfd);
     ProximityRadar.Reset();
     LastSoundFrame = {};
@@ -1918,7 +1919,7 @@ void ATourDriver::UpdateProximityRadar(float Dt)
 {
     const ATourDriver* Focus = GetFocusedCar();
     if (!Focus) Focus = this;
-    const bool bSpectateBroadcastActive = IsSpectatorSession() && TourUI::IsSpectateBroadcastHudEnabled();
+    const bool bSpectateBroadcastActive = IsSpectatorSession() && HudRuntimeState.IsSpectateBroadcastHudEnabled();
     const bool bFinishBlocking = IsFinishSequenceActive() && !IsManualCooldownActive();
     const bool bAllowed = TourRadar::ShouldUpdateProximityRadar(
         bParticipantCar,

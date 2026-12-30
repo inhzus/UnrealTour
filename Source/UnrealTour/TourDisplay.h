@@ -147,6 +147,24 @@ struct FTourMfdTelemetry
     bool bValid             = false;
 };
 
+// HUD 2.3B: Per-car continuous full-lap delta & sector timing snapshot owned directly by FTourTelemetry
+// (eliminates process-global GContinuousDeltaMap & GContinuousDeltaMutex).
+struct FTourContinuousDeltaSnapshot
+{
+    bool bHasReference = false;
+    bool bDeltaValid = false;
+    double FullLapDeltaS = 0.0;      // Negative = faster than best/reference lap, Positive = slower
+    double ReferenceLapS = 0.0;
+    double PredictedLapS = 0.0;
+    double LastLapS = 0.0;
+    double BestSectorS[3] = {0.0, 0.0, 0.0};
+    double RefSectorS[3] = {0.0, 0.0, 0.0};
+    double CurrentSectorS[3] = {0.0, 0.0, 0.0};
+    int32 LastCompletedSector = 0;   // 1..3 when a sector boundary was recently crossed
+    double LastSectorDeltaS = 0.0;
+    bool bHasLastSectorDelta = false;
+};
+
 struct FTourTelemetry
 {
     struct FTire
@@ -262,6 +280,8 @@ struct FTourTelemetry
     FTourDamageTelemetry Damage;
     // Physics 1.7 Wave 0 read-only in-race MFD electronics adjustment snapshot.
     FTourMfdTelemetry Mfd;
+    // HUD 2.3B: Per-car continuous full-lap delta & best sector snapshot (session-isolated, reset on ResetRun()).
+    FTourContinuousDeltaSnapshot ContinuousDelta;
 
     bool IsStale() const { return !bHasValidSample || SampleStaleS > 0.25; }
     void UpdateGear(double SignedKph, float Throttle);

@@ -235,7 +235,10 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
 
     // =========================================================================
     // Top-Right Combined Timing Header (1528, 32, 360, 136) — Seamless top of 360 x 336 panel
+    // Hidden cleanly in Minimal HUD profile to keep Hood/immersion view unobstructed.
     // =========================================================================
+    const FHudProfileVisibility HudVis = EvaluateHudProfileVisibility(Car.Settings.HudProfile);
+    if (HudVis.bShowTimingHeader)
     {
         const FPanel TimingP = WithHudAnchor(EHudAnchor::TopRight);
         constexpr float TX = TourHudLayout::TimingDesignX; // 1528.f
@@ -388,7 +391,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     //   -1.0s .. +1.0s saturation, 100% English-only.
     //   Hidden in GTWC Spectate Broadcast mode to keep TopCenter clean.
     // =========================================================================
-    bool bBroadcastModeActive = Car.IsSpectatorSession() && IsSpectateBroadcastHudEnabled();
+    bool bBroadcastModeActive = Car.IsSpectatorSession() && Car.GetHudRuntimeState().IsSpectateBroadcastHudEnabled();
 #if WITH_DEV_AUTOMATION_TESTS
     {
         FString BcPreview;
@@ -404,7 +407,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         }
     }
 #endif
-    if (!bBroadcastModeActive)
+    if (HudVis.bShowDeltaBar && !bBroadcastModeActive)
     {
         FContinuousDeltaSnapshot DeltaSnap = GetContinuousDeltaSnapshot(Data);
         bool bDeltaLapValid = Lap.bValid;

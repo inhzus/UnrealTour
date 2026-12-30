@@ -93,6 +93,7 @@ namespace TourSettings
     enum class ETourWindowMode : uint8 { Default = 0, Fullscreen = 1, Windowed = 2 };
     enum class EQualityPreset : uint8 { EngineDefault = 0, Low = 1, Medium = 2, High = 3, Epic = 4, Cinematic = 5 };
     enum class EPerfOverlayMode : uint8 { Off = 0, Compact = 1, Detailed = 2 };
+    enum class EHudProfile : uint8 { Full = 0, Minimal = 1, Off = 2 };
     enum class ETcLevel : uint8 { Off = 0, Low = 1, Medium = 2, High = 3 };
     enum class EEspLevel : uint8 { Off = 0, Weak = 1, Strong = 2 };
     enum class EBrakingAid : uint8 { Off = 0, HudCue = 1, AutoBrake = 2 };
@@ -177,6 +178,8 @@ namespace TourSettings
         Hud,
         ProximityRadar,
         HudSafeZoneMarginPct,
+        StandingsGapMode,
+        SpectateBroadcastHud,
         ManualCooldownLap,
         PerfOverlay,
         WindowMode,
@@ -247,11 +250,13 @@ namespace TourSettings
         ECameraView CameraView = ECameraView::Close;
         double FovOffsetDeg = 0.0;
         double HeightOffsetCm = 0.0;
-        bool bHud = true;
+        EHudProfile HudProfile = EHudProfile::Full; // HUD 2.3B: Full / Minimal / Off preset (persisted in [Display] Hud=)
+        bool bHud = true;                  // Compatibility mirror synchronized with (HudProfile != EHudProfile::Off)
         bool bShowProximityRadar = true;
-        double HudSafeZoneMarginPct = 0.0; // Ultrawide horizontal HUD anchor inset [0.0..0.20], default 0% (0 regression)
-        bool bSpectateBroadcastHud = true; // HUD 2.1: Persist GTWC Spectate Broadcast Lower-Third toggle in [Display]
-        uint8 StandingsGapMode = 0;        // HUD 2.1: Persist Standings GAP (0) / INT (1) mode in [Display]
+        double HudSafeZoneMarginPct = 0.0; // Ultrawide (>16:9) horizontal HUD rail inset [0.0..0.20]; 16:9/16:10 stay 0%
+        bool bSpectateBroadcastHud = true; // HUD 2.1/2.3B: GTWC Spectate Broadcast Lower-Third toggle in [Display]
+        uint8 StandingsGapMode = 0;        // HUD 2.1/2.3B: Standings GAP (0) / INT (1) mode in [Display]
+        uint8 MfdPinnedPage = 0;           // HUD 2.3B: Persist pinned MFD page (0=Off, 1=Elec, 2=Tyres, 3=Rel, 4=Stint) in [Display]
         EPerfOverlayMode PerfOverlay = EPerfOverlayMode::Compact;
         ETourWindowMode WindowMode = ETourWindowMode::Default;
         FString Resolution = TEXT("default");
@@ -331,6 +336,15 @@ namespace TourSettings
         ETcLevel GetTcTier() const { return QuantizeTcLevel(TcLevel); }
         EEspLevel GetEspTier() const { return QuantizeEspLevel(EscLevel); }
 
+        void SetHudProfile(EHudProfile Profile)
+        {
+            HudProfile = Profile;
+            bHud = (Profile != EHudProfile::Off);
+        }
+        bool IsHudEnabled() const { return HudProfile != EHudProfile::Off && bHud; }
+        bool IsMinimalHud() const { return HudProfile == EHudProfile::Minimal && bHud; }
+        bool IsFullHud() const { return HudProfile == EHudProfile::Full && bHud; }
+
         FUpscaling GetUpscaling() const
         {
             return {Upscaler, bRayReconstruction, bReflex, FrameGeneration,
@@ -409,6 +423,7 @@ namespace TourSettings
         TOptional<bool> BrakeAssist;
         TOptional<double> GripScale;
         TOptional<double> BrakeGamma;
+        TOptional<EHudProfile> HudProfile;
         TOptional<double> HudSafeZoneMarginPct;
         TOptional<ETourDamageMode> DamageMode;
         TOptional<FString> AssistPreset;

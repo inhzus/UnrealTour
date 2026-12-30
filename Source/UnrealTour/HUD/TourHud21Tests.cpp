@@ -47,19 +47,13 @@ bool FTourHud21Wave21ATest::RunTest(const FString&)
     struct FScopedRestore
     {
         ETourLanguage SavedLang;
-        EStandingsGapMode SavedGapMode;
-        bool SavedBroadcast;
         FScopedRestore()
             : SavedLang(TourLoc::GetLanguage())
-            , SavedGapMode(GetStandingsGapMode())
-            , SavedBroadcast(IsSpectateBroadcastHudEnabled())
         {
         }
         ~FScopedRestore()
         {
             TourLoc::SetLanguage(SavedLang);
-            SetStandingsGapMode(SavedGapMode);
-            SetSpectateBroadcastHudEnabled(SavedBroadcast);
         }
     } Guard;
 
@@ -321,16 +315,13 @@ bool FTourHud21TrackB1Test::RunTest(const FString&)
     struct FScopedRestore
     {
         ETourLanguage SavedLang;
-        bool SavedBroadcast;
         FScopedRestore()
             : SavedLang(TourLoc::GetLanguage())
-            , SavedBroadcast(IsSpectateBroadcastHudEnabled())
         {
         }
         ~FScopedRestore()
         {
             TourLoc::SetLanguage(SavedLang);
-            SetSpectateBroadcastHudEnabled(SavedBroadcast);
         }
     } Guard;
 

@@ -33,6 +33,7 @@
 #include "HUD/TourSlateAIGrid.h"
 #include "HUD/TourDisplayRadar.h"
 #include "HUD/TourDisplayPhysicsDebug.h"
+#include "HUD/TourHudRuntimeState.h"
 #include "Menu/TourMenuModel.h"
 #include "Mode/TourMenuPrewarmer.h"
 #include "Track/TourTrackRegistry.h"
@@ -285,6 +286,8 @@ public:
     bool bEnableSettingsKey = true;
     bool IsSettingsOpen() const { return SettingsMenu.bOpen; }
     TourSettings::FSettingsContext GetSettingsContext() const;
+    FTourHudRuntimeState& GetHudRuntimeState() { return HudRuntimeState; }
+    const FTourHudRuntimeState& GetHudRuntimeState() const { return HudRuntimeState; }
     bool IsHardwareWheelConnected() const { return WheelDevice && WheelDevice->IsConnected(); }
     bool IsManualDrive() const { return !bParticipantCar && !(bStraightTest || bProbe || bTest || bPhoto || bLapTest || bAutoDrive); }
     bool IsInteractiveAutoDrive() const { return bAutoDrive && AutoLapGoal == 0; }
@@ -833,6 +836,7 @@ private:
     TourRadar::FRuntimeState ProximityRadar;
     TourPhysicsDebug::FOverlayState PhysicsDebugState;
     TourMfd::FRuntimeState MfdState;
+    FTourHudRuntimeState HudRuntimeState;
 
     // --- In-Game Pause Menu Runtime State ---
     TourPauseMenu::FState PauseMenu;

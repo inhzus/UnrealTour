@@ -813,7 +813,7 @@ void ATourDriver::EnterMenu()
     bTest = bProbe = bLapTest = bStraightTest = false;
     ThrottleInput = BrakeInput = SteeringInput = 0.f;
     Speed = 0.;
-    Lap.ResetRun(); TrackLimits.Reset(); Cue = {}; Instruments.ResetRun(); Chase.Reset();
+    Lap.ResetRun(); TrackLimits.Reset(); Cue = {}; Instruments.ResetRun(); HudRuntimeState.ResetRun(); Chase.Reset();
     Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
     Chassis->SetSimulatePhysics(false);

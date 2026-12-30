@@ -590,7 +590,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         {
             bRadarInit = true;
             StartSequence.Reset(false);
-            Settings.bHud = true;
+            Settings.SetHudProfile(TourSettings::EHudProfile::Full);
             Settings.bShowProximityRadar = true;
             Settings.PerfOverlay = TourSettings::EPerfOverlayMode::Compact;
             RadarStageStart = Time;
@@ -712,7 +712,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         {
             bFinishShotInit = true;
             StartSequence.Reset(false);
-            Settings.bHud = true;
+            Settings.SetHudProfile(TourSettings::EHudProfile::Full);
             Settings.bManualCooldownLap = false;
             Settings.PerfOverlay = TourSettings::EPerfOverlayMode::Off;
             if (PerfOverlay) PerfOverlay->SetEnabled(false);
@@ -874,7 +874,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         {
             bTvShotInit = true;
             StartSequence.Reset(false);
-            Settings.bHud = true;
+            Settings.SetHudProfile(TourSettings::EHudProfile::Full);
             Settings.PerfOverlay = TourSettings::EPerfOverlayMode::Off;
             if (PerfOverlay) PerfOverlay->SetEnabled(false);
             bTvBroadcastCamera = true;
@@ -1012,7 +1012,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         {
             bAbInit = true;
             StartSequence.Reset(false);
-            Settings.bHud = true;
+            Settings.SetHudProfile(TourSettings::EHudProfile::Full);
             Settings.PerfOverlay = TourSettings::EPerfOverlayMode::Off;
             if (PerfOverlay) PerfOverlay->SetEnabled(false);
             bTvBroadcastCamera = true;

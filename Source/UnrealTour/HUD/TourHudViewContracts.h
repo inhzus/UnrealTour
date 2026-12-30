@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TourHudPalette.h"
+#include "TourHudRuntimeState.h"
 #include "../TourMode.h"
 #include "../TourDisplay.h"
 #include "../Menu/TourLocalization.h"
@@ -87,8 +88,15 @@ inline FHudViewportLayout ResolveHudViewportLayout(float ViewportW, float Viewpo
     Out.ExtraSlateH = Out.ExtraDesignH * K;
     Out.SlateToPixelScale = Out.DesignToPixelScale / K;
     const float SafePct = FMath::IsFinite(SafeMarginPct) ? FMath::Clamp(SafeMarginPct, 0.f, 0.20f) : 0.f;
+    // Ultrawide HUD Inset: pulls left/right outer rails inward only on ultrawide (>16:9) screens where ExtraDesignW > 0.
+    // Standard 16:9 and 16:10 stay locked at 0 px to preserve the 12 px minimum clearance between Radar Dock and MFD.
     Out.SafeMarginDesignX = SafePct * Out.ExtraDesignW * 0.5f;
     return Out;
+}
+
+inline bool IsUltrawideHudInsetActive(float ViewportW, float ViewportH)
+{
+    return ResolveHudViewportLayout(ViewportW, ViewportH, 0.20f).SafeMarginDesignX > 0.5f;
 }
 
 inline V ComputeAnchorOffsetDesign(const FHudViewportLayout& Layout, EHudAnchor Anchor)
@@ -422,16 +430,11 @@ inline FAssistTelemetryView EvaluateAssistTelemetryView(const FTourTelemetry& Da
 
 // =========================================================================
 // Standings Tower Row View + HUD & UI 2.0 GAP / INT Mode Contract (100% EN)
+//   (EStandingsGapMode & EGapTrend live in TourHudRuntimeState.h; state owned by ATourDriver)
 // =========================================================================
-enum class EStandingsGapMode : uint8
-{
-    GapToLeader = 0,
-    IntervalToAhead = 1
-};
-
-UNREALTOUR_API EStandingsGapMode GetStandingsGapMode();
-UNREALTOUR_API void SetStandingsGapMode(EStandingsGapMode Mode);
-UNREALTOUR_API EStandingsGapMode ToggleStandingsGapMode();
+UNREALTOUR_API EStandingsGapMode GetStandingsGapMode(const ATourDriver& Car);
+UNREALTOUR_API void SetStandingsGapMode(ATourDriver& Car, EStandingsGapMode Mode);
+UNREALTOUR_API EStandingsGapMode ToggleStandingsGapMode(ATourDriver& Car);
 UNREALTOUR_API const TCHAR* StandingsModeHeaderLabel(EStandingsGapMode Mode);
 UNREALTOUR_API FString FormatStandingsRowGapOrInt(
     const TArray<TourRace::FCarStanding>& Rows,
@@ -450,13 +453,6 @@ inline FTourHudRect StandingsGapModeToggleRectDesign()
         true
     };
 }
-
-enum class EGapTrend : uint8
-{
-    Steady  = 0,
-    Closing = 1, // Gap shrinking (attacker catching car ahead)
-    Opening = 2  // Gap growing (car ahead pulling away)
-};
 
 inline EGapTrend EvaluateGapTrend(double GapTrendSecPerSec, bool bHasTrend)
 {
@@ -902,21 +898,7 @@ namespace DeltaBarHud
     inline constexpr double NeutralDeadbandS  = 0.005;
 }
 
-struct FContinuousDeltaSnapshot
-{
-    bool bHasReference = false;
-    bool bDeltaValid = false;
-    double FullLapDeltaS = 0.0;      // < 0 faster, > 0 slower (continuous across S1->S2->S3)
-    double ReferenceLapS = 0.0;
-    double PredictedLapS = 0.0;
-    double LastLapS = 0.0;
-    double BestSectorS[3] = {0.0, 0.0, 0.0};
-    double RefSectorS[3] = {0.0, 0.0, 0.0};
-    double CurrentSectorS[3] = {0.0, 0.0, 0.0};
-    int32 LastCompletedSector = 0;   // 1..3 when a sector boundary was recently crossed
-    double LastSectorDeltaS = 0.0;
-    bool bHasLastSectorDelta = false;
-};
+using FContinuousDeltaSnapshot = FTourContinuousDeltaSnapshot;
 
 struct FDeltaBarView
 {
@@ -938,7 +920,7 @@ struct FDeltaBarView
 };
 
 UNREALTOUR_API FContinuousDeltaSnapshot GetContinuousDeltaSnapshot(const FTourTelemetry& Telemetry);
-UNREALTOUR_API void ResetContinuousDeltaSnapshot(const FTourTelemetry& Telemetry);
+UNREALTOUR_API void ResetContinuousDeltaSnapshot(FTourTelemetry& Telemetry);
 UNREALTOUR_API FDeltaBarView EvaluateDeltaBarView(
     const FContinuousDeltaSnapshot& Snap,
     bool bHudVisible,
@@ -972,19 +954,9 @@ namespace MfdHud
     inline constexpr double KPaToPsi      = 0.1450377377;
 }
 
-enum class EMfdPage : uint8
-{
-    Off = 0,
-    Electronics = 1,
-    TyresBrakes = 2,
-    Relative = 3,
-    Stint = 4,
-    Count = 5
-};
-
-UNREALTOUR_API EMfdPage GetMfdPinnedPage();
-UNREALTOUR_API void SetMfdPinnedPage(EMfdPage Page);
-UNREALTOUR_API EMfdPage CycleMfdPage(int32 Delta = 1);
+UNREALTOUR_API EMfdPage GetMfdPinnedPage(const ATourDriver& Car);
+UNREALTOUR_API void SetMfdPinnedPage(ATourDriver& Car, EMfdPage Page);
+UNREALTOUR_API EMfdPage CycleMfdPage(ATourDriver& Car, int32 Delta = 1);
 UNREALTOUR_API const TCHAR* MfdPageTitle(EMfdPage Page);
 UNREALTOUR_API const TCHAR* MfdPageShortTab(EMfdPage Page);
 
@@ -1204,9 +1176,9 @@ namespace BroadcastHud
     inline constexpr double GlobalBattleGapMaxS   = 0.85;
 }
 
-UNREALTOUR_API bool IsSpectateBroadcastHudEnabled();
-UNREALTOUR_API void SetSpectateBroadcastHudEnabled(bool bEnabled);
-UNREALTOUR_API bool ToggleSpectateBroadcastHud();
+UNREALTOUR_API bool IsSpectateBroadcastHudEnabled(const ATourDriver& Car);
+UNREALTOUR_API void SetSpectateBroadcastHudEnabled(ATourDriver& Car, bool bEnabled);
+UNREALTOUR_API bool ToggleSpectateBroadcastHud(ATourDriver& Car);
 
 struct FBroadcastTyreUsageInput
 {
@@ -1353,35 +1325,6 @@ struct FSpectateCameraBadgeView
     FTourHudRect MaxRectDesign;
 };
 
-struct FBroadcastBattleView
-{
-    bool bVisible = false;
-    int32 BattleForPosition = 1;
-    int32 DefenderCarIndex = INDEX_NONE;
-    int32 AttackerCarIndex = INDEX_NONE;
-    FString HeaderText;          // e.g. "BATTLE FOR P2"
-    FString DefenderPosText;     // e.g. "P2"
-    FString DefenderNumText;     // e.g. "#44"
-    FString DefenderCode;        // e.g. "WEB"
-    FString DefenderVehicleTag;  // e.g. "M4"
-    C DefenderLiveryColor = RaceHud::NeutralBar;
-    bool bDefenderIsFocus = false;
-    FString AttackerPosText;     // e.g. "P3"
-    FString AttackerNumText;     // e.g. "#83"
-    FString AttackerCode;        // e.g. "CON"
-    FString AttackerVehicleTag;  // e.g. "AMG"
-    C AttackerLiveryColor = RaceHud::NeutralBar;
-    bool bAttackerIsFocus = false;
-    FString GapText;             // e.g. "+0.382 s"
-    double GapSeconds = 0.0;
-    EGapTrend GapTrend = EGapTrend::Steady;
-    bool bSideBySide = false;
-    bool bInvolvesFocus = false;
-    bool bDirectorSynced = false;
-    float Opacity = 1.f;
-    FTourHudRect RectDesign;
-};
-
 struct FBroadcastBattleSyncInput
 {
     int32 FocusCarIndex = INDEX_NONE;
@@ -1392,25 +1335,6 @@ struct FBroadcastBattleSyncInput
     int32 DirectorBattleRivalCarIndex = INDEX_NONE;
     uint32 TvCameraCutId = 0;
     double Dt = 0.0;
-};
-
-struct FBroadcastBattleHysteresisState
-{
-    bool bLatched = false;
-    bool bDirectorOwned = false;
-    int32 LatchedDefCarIndex = INDEX_NONE;
-    int32 LatchedAtkCarIndex = INDEX_NONE;
-    int32 LastFocusCarIndex = INDEX_NONE;
-    uint32 LastTvCameraCutId = 0;
-    bool bHasLastCutId = false;
-    double HoldElapsedS = 0.0;
-    float Opacity = 0.f;
-    FBroadcastBattleView LastRenderedView;
-
-    void Reset()
-    {
-        *this = FBroadcastBattleHysteresisState{};
-    }
 };
 
 UNREALTOUR_API FString StripLeadingRacingNumber(const FString& RawName);
@@ -1760,6 +1684,7 @@ struct FSlowHudDirtyKey
     int16 WindHeadingDeg = 0;
     uint8 SectorYellowMask = 0; // 2 bits per sector: 0=none, 1=yellow, 2=double-yellow
     uint8 SafeZonePctInt = 0;
+    uint8 HudProfile = 0;       // HUD 2.3B: TourSettings::EHudProfile (0=Full, 1=Minimal, 2=Off)
     uint8 FlagsMask = 0;        // bit0=bHud, bit1=bBroadcast, bit2=bSpectate, bit3=bAutoDrive, bit4=bGust, bit5=bForecast
     uint8 VisibilityFlagsMask = 0; // bit0=bGridHold, bit1=bInMenu, bit2=bSettings, bit3=bPause, bit4=bResults, bit5=bInspect, bit6=bGamepad
     uint64 StandingsSignature = 0;

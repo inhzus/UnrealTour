@@ -9,11 +9,18 @@ namespace TourUI
 void FPanel::DrawSlowRailHud(const ATourDriver& Car, const ATourDriver* View, bool bUseBroadcastHud) const
 {
     if (!View) View = &Car;
+    const FHudProfileVisibility Vis = EvaluateHudProfileVisibility(Car.Settings.HudProfile);
     // Slow-rail (2-10 Hz) panels: Standings Tower + Left Footer, PerfOverlay,
     // Static Minimap track outline + Weather/Wind Footer, and Single-Slot MFD (driving).
-    WithHudAnchor(EHudAnchor::TopLeft).DrawRaceOrder(Car, View);
-    WithHudAnchor(EHudAnchor::TopRight).DrawMinimapStaticTrackAndWind(Car, View);
-    if (!bUseBroadcastHud)
+    if (Vis.bShowStandings)
+    {
+        WithHudAnchor(EHudAnchor::TopLeft).DrawRaceOrder(Car, View);
+    }
+    if (Vis.bShowMinimap)
+    {
+        WithHudAnchor(EHudAnchor::TopRight).DrawMinimapStaticTrackAndWind(Car, View);
+    }
+    if (!bUseBroadcastHud && (Vis.bShowPinnedMfd || Vis.bShowTransientMfdPopup))
     {
         WithHudAnchor(EHudAnchor::BottomRight).DrawMfdSlot(Car, View);
     }
@@ -23,19 +30,35 @@ void FPanel::DrawSlowRailHud(const ATourDriver& Car, const ATourDriver* View, bo
 void FPanel::DrawFastDynamicHud(const ATourDriver& Car, const ATourDriver* View, bool bUseBroadcastHud) const
 {
     if (!View) View = &Car;
+    const FHudProfileVisibility Vis = EvaluateHudProfileVisibility(Car.Settings.HudProfile);
     // Fast-dynamic (60 Hz) panels: Timing Clock/Delta/Alerts, Live Minimap Car Dots,
     // Driving Strip + Radar OR GTWC Broadcast Lower-Third + Battle Bar + TV CAM Badge,
     // Start Lights, and PhysicsDebug.
-    WithHudAnchor(EHudAnchor::TopCenter).DrawLapTimerAndAlerts(Car, View);
-    WithHudAnchor(EHudAnchor::TopRight).DrawMinimapCarMarkers(Car, View);
+    if (Vis.bShowTimingHeader || Vis.bShowDeltaBar || Vis.bShowPriorityAlerts)
+    {
+        WithHudAnchor(EHudAnchor::TopCenter).DrawLapTimerAndAlerts(Car, View);
+    }
+    if (Vis.bShowMinimap)
+    {
+        WithHudAnchor(EHudAnchor::TopRight).DrawMinimapCarMarkers(Car, View);
+    }
     if (bUseBroadcastHud)
     {
-        WithHudAnchor(EHudAnchor::BottomCenter).DrawSpectateBroadcast(Car, View);
+        if (Vis.bShowSpectateBroadcast)
+        {
+            WithHudAnchor(EHudAnchor::BottomCenter).DrawSpectateBroadcast(Car, View);
+        }
     }
     else
     {
-        WithHudAnchor(EHudAnchor::BottomCenter).DrawInstrumentCluster(Car, View);
-        WithHudAnchor(EHudAnchor::BottomCenter).DrawProximityRadar(Car, View);
+        if (Vis.bShowDrivingStrip)
+        {
+            WithHudAnchor(EHudAnchor::BottomCenter).DrawInstrumentCluster(Car, View);
+        }
+        if (Vis.bShowProximityRadar)
+        {
+            WithHudAnchor(EHudAnchor::BottomCenter).DrawProximityRadar(Car, View);
+        }
     }
     WithHudAnchor(EHudAnchor::TopCenter).DrawStartLights(Car);
     WithHudAnchor(Car.IsPhysicsDebugCompact() ? EHudAnchor::TopRight : EHudAnchor::MiddleCenter).DrawPhysicsDebug(Car);
@@ -43,7 +66,7 @@ void FPanel::DrawFastDynamicHud(const ATourDriver& Car, const ATourDriver* View,
 
 void FPanel::Broadcast(const ATourDriver& Car) const
 {
-    if (!Car.Settings.bHud)
+    if (!Car.Settings.IsHudEnabled())
     {
         WithHudAnchor(EHudAnchor::TopCenter).DrawStartLights(Car);
         WithHudAnchor(EHudAnchor::TopLeft).DrawPerfOverlay(Car);
@@ -69,7 +92,7 @@ void FPanel::Broadcast(const ATourDriver& Car) const
         }
     }
 #endif
-    const bool bUseBroadcastHud = (Car.IsSpectatorSession() && IsSpectateBroadcastHudEnabled()) || bBroadcastPreview;
+    const bool bUseBroadcastHud = (Car.IsSpectatorSession() && Car.GetHudRuntimeState().IsSpectateBroadcastHudEnabled()) || bBroadcastPreview;
 
     // 9-anchor responsive layout partitioned into Slow-Rail + Fast-Dynamic entry points for Perf 2.3B.
     DrawSlowRailHud(Car, View, bUseBroadcastHud);

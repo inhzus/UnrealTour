@@ -66,9 +66,10 @@ void FPanel::DrawPerfOverlay(const ATourDriver& Car) const
     using TourSettings::EPerfOverlayMode;
     const EPerfOverlayMode Mode = Car.Settings.PerfOverlay;
     const bool bFooter = Car.IsSpectatorSession() || Car.bAutoDrive;
+    const bool bShowStandings = EvaluateHudProfileVisibility(Car.Settings.HudProfile).bShowStandings;
     const FTourPerfOverlayRect R = TourHudLayout::ComputePerfOverlayRect(
         TourHudLayout::SafeFrameW, TourHudLayout::SafeFrameH,
-        Mode, Car.Settings.bHud, Car.IsMultiCarSession(),
+        Mode, bShowStandings, Car.IsMultiCarSession(),
         Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect,
         Car.GetStandings().Num(), bFooter);
     if (!R.bVisible) return;

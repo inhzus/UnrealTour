@@ -297,7 +297,9 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
         !FMath::IsNearlyEqual(EffectivePrev->RivalVolume, Settings.RivalVolume, 1.e-6) ||
         !FMath::IsNearlyEqual(EffectivePrev->TireVolume, Settings.TireVolume, 1.e-6) ||
         !FMath::IsNearlyEqual(EffectivePrev->WindVolume, Settings.WindVolume, 1.e-6) ||
-        !FMath::IsNearlyEqual(EffectivePrev->MenuMusicVolume, Settings.MenuMusicVolume, 1.e-6);
+        !FMath::IsNearlyEqual(EffectivePrev->MenuMusicVolume, Settings.MenuMusicVolume, 1.e-6) ||
+        EffectivePrev->AudioOutputMode != Settings.AudioOutputMode ||
+        EffectivePrev->AudioDynamicRange != Settings.AudioDynamicRange;
     if (bAudioChanged && !(bStartup && SettingsCli.bAudioCliOverride))
         ExecuteSettingsCommands(BuildAudioCommands(Settings));
 

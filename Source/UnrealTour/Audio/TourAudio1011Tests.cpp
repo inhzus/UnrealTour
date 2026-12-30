@@ -312,7 +312,7 @@ bool FTourAudio1011TireAndSpatialTest::RunTest(const FString&)
     // ------------------------------------------------------------------
     {
         const auto Bank = TourSound::FSampleBank::Get();
-        TestTrue(TEXT("T1: SampleBank complete (all 156 WAVs)"), Bank->IsComplete());
+        TestTrue(TEXT("T1: SampleBank complete (all 86 active WAVs)"), Bank->IsComplete());
 
         auto AnalyzeSample = [&](const TourSound::FSample& S) -> FAudio1011Metrics
         {

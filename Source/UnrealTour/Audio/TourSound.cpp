@@ -169,7 +169,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.DistantPackBed = Target.DistantPackBed;
     State.Road = Target.Road;
 
-    Gt3TurboSpoolPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
+    EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
     TireRollPos = TireScrubPos = TireSquealPos = KerbPos = GrassPos = GravelPos = WindPos = BrakePos = 0.0;
     TiresBrakes.Reset();
 
@@ -235,7 +235,9 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     StartToneVoice.Reset();
 
     for (int32 I = 0; I < MaxRivals; ++I) RivalVoices[I].Reset();
+    for (int32 I = 0; I < MaxHeroRivals; ++I) HeroWallSlap[I].Reset();
     DistantPackBed.Reset();
+    Persp = ResolvePerspectiveWeights(State.CameraMode, State.Hood, State.Far, State.CameraDistM);
     LastConsumedImpactId = SavedImpactId;
     LastConsumedPropImpactId = SavedPropImpactId;
     LastConsumedStartToneId = SavedStartToneId;
@@ -282,10 +284,10 @@ float FVoice::GetRivalOcclusion(int32 CarIndex) const
 
 float FVoice::GetReflectWet() const
 {
-    const float DryHood = 1.f - Unit(State.Hood);
+    const float DryHood = 1.f - Unit(Persp.Enclosure);
     const float Base = (State.Profile == EVehicleProfile::EV_SU7Ultra)
-        ? (DryHood * (0.07f + 0.45f * Unit(State.Far)))
-        : (DryHood * (0.08f + 0.48f * Unit(State.Far)));
+        ? (DryHood * (0.07f + 0.45f * Unit(Persp.ExteriorDist)))
+        : (DryHood * (0.08f + 0.48f * Unit(Persp.ExteriorDist)));
     const float Boost = FMath::Clamp(State.UnderpassReverbBoost, 0.f, UnderpassReverbBoostMax);
     return FMath::Clamp(Base + Boost, 0.f, 1.f);
 }
@@ -632,10 +634,32 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         State.OverheadTrafficRumble += SubFast * (Unit(FMath::IsFinite(Target.OverheadTrafficRumble) ? Target.OverheadTrafficRumble : 0.f) - State.OverheadTrafficRumble);
         State.GrandstandCrowdExcite += SubSlow * (Unit(FMath::IsFinite(Target.GrandstandCrowdExcite) ? Target.GrandstandCrowdExcite : 0.f) - State.GrandstandCrowdExcite);
         State.DistantPackBed = Target.DistantPackBed;
+        State.CameraMode = Target.CameraMode;
+        State.AudioOutputMode = Target.AudioOutputMode;
+        State.AudioDynamicRange = Target.AudioDynamicRange;
+
+        const FAudioPerspectiveWeights TargetPersp = ResolvePerspectiveWeights(
+            State.CameraMode, State.Hood, State.Far, State.CameraDistM);
+        if (State.CameraMode == EAudioCameraMode::Legacy)
+        {
+            Persp = TargetPersp;
+        }
+        else
+        {
+            Persp.Enclosure           += SubSlow * (TargetPersp.Enclosure           - Persp.Enclosure);
+            Persp.StructureConduction += SubSlow * (TargetPersp.StructureConduction - Persp.StructureConduction);
+            Persp.RoadProximity       += SubSlow * (TargetPersp.RoadProximity       - Persp.RoadProximity);
+            Persp.IntakeBalance       += SubSlow * (TargetPersp.IntakeBalance       - Persp.IntakeBalance);
+            Persp.ExhaustRearAtten    += SubSlow * (TargetPersp.ExhaustRearAtten    - Persp.ExhaustRearAtten);
+            Persp.ExteriorDist        += SubSlow * (TargetPersp.ExteriorDist        - Persp.ExteriorDist);
+            Persp.OpenWindExposure    += SubSlow * (TargetPersp.OpenWindExposure    - Persp.OpenWindExposure);
+            Persp.CabinWindBoom       += SubSlow * (TargetPersp.CabinWindBoom       - Persp.CabinWindBoom);
+            Persp.CabinRain           += SubSlow * (TargetPersp.CabinRain           - Persp.CabinRain);
+        }
     }
 
     Mixer.BeginSubBlock(SubCount);
-    Mixer.ConfigureFromState(State, Target.BusMuteMask, Target.BusSoloMask, Target.BusTrim);
+    Mixer.ConfigureFromState(State, Target.BusMuteMask, Target.BusSoloMask, Target.BusTrim, &Persp);
 
     // 1) Ego Powertrain (GT3 V10 or SU7 Ultra EV) -> EgoPowertrain bus + ReverbSend.
     RenderEgoPowertrainSubBlock(SubCount);
@@ -765,7 +789,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
 
         // Audio 1.1: Route tires cleanly into multi-zone AmbienceReverbBus near walls, grandstands, and bridges
         // (strictly 0.0 in open track so legacy open dry/wet tests remain bit-identical).
-        const float HoodAtten = FMath::Lerp(1.0f, 0.62f, Unit(State.Hood));
+        const float HoodAtten = FMath::Lerp(1.0f, 0.62f, Unit(Persp.Enclosure));
         float ZoneTireSend = 0.f;
         if (State.WallDistanceM < State.WallMaxDistM)
         {
@@ -814,13 +838,13 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
     if (OneShotPool.GetActiveCount() > 0)
     {
         const float ImpactBusFader = Mixer.Bus(EAudioBus::ImpactsAndScrapes).Fader;
-        OneShotPool.RenderSubBlock(Mixer, SubCount, State.Hood, ImpactBusFader, Rng);
+        OneShotPool.RenderSubBlock(Mixer, SubCount, Persp.Enclosure, ImpactBusFader, Rng);
     }
 
     // Apply Far-view attenuation uniformly to the complete EgoPowertrain bus (engine + gearbox + ego one-shots).
     {
-        const float FarRoll = 1.f - 0.18f * Unit(State.Far);
-        const float EgoFarScale = FarRoll * (1.f - 0.22f * Unit(State.Far));
+        const float FarRoll = 1.f - 0.18f * Unit(Persp.ExteriorDist);
+        const float EgoFarScale = FarRoll * (1.f - 0.22f * Unit(Persp.ExteriorDist));
         if (FMath::Abs(EgoFarScale - 1.f) > 1e-5f)
         {
             FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
@@ -845,7 +869,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
                 Target.Wheel.FloorBottomingForceN, State.SpeedKph, State.Profile, State.DamageFrontAero);
         }
     }
-    ScrapePool.RenderSubBlock(EffectiveScrapes, State.Hood, State.Far,
+    ScrapePool.RenderSubBlock(EffectiveScrapes, Persp.StructureConduction, Persp.ExteriorDist,
         Mixer.Bus(EAudioBus::ImpactsAndScrapes).Fader, Mixer, SubCount, Rng);
 
     // 6) FIA Standing-Start Cues -> UIAndRaceSignals (summed POST-vehicle-limiter).
@@ -1163,6 +1187,8 @@ void FOfflineWavCapturer::StageFrame(const FFrame& InFrame, double NowSec, bool 
         static IConsoleVariable* const CvarImpacts     = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Impacts"));
         static IConsoleVariable* const CvarStartLights = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.StartLights"));
         static IConsoleVariable* const CvarRain        = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Rain"));
+        static IConsoleVariable* const CvarOutputMode  = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.OutputMode"));
+        static IConsoleVariable* const CvarDynRange    = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.DynamicRange"));
 
         Frame.Master      = ReadCachedGainCvar(CvarMaster, 1.f);
         Frame.Engine      = ReadCachedGainCvar(CvarEngine, 1.f);
@@ -1175,6 +1201,8 @@ void FOfflineWavCapturer::StageFrame(const FFrame& InFrame, double NowSec, bool 
         Frame.StartLights = ReadCachedGainCvar(CvarStartLights, 0.85f);
         const float RainCvar = ReadCachedGainCvar(CvarRain, 1.f);
         Frame.RainIntensity = FMath::Clamp(Frame.RainIntensity * RainCvar, 0.f, 1.f);
+        if (CvarOutputMode) Frame.AudioOutputMode = uint8(FMath::Clamp(CvarOutputMode->GetInt(), 0, 1));
+        if (CvarDynRange)   Frame.AudioDynamicRange = uint8(FMath::Clamp(CvarDynRange->GetInt(), 0, 2));
     }
 
     Frame.NumImpacts = uint8(RecentImpactCount);

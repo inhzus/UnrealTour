@@ -10,7 +10,7 @@ void FVoice::RenderEgoPowertrainSubBlock(int32 Count)
 {
     namespace PA = PowertrainAcoustics;
     namespace PS = PowertrainSynthTuning;
-    const float HoodAmt = Unit(State.Hood);
+    const float HoodAmt = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? Unit(State.Hood) : Unit(Persp.Enclosure);
     if (PowertrainDsp.LastFirProfile != State.Profile || FMath::Abs(HoodAmt - PowertrainDsp.LastFirHood) > PA::FirHoodRetuneThresh)
     {
         if (PowertrainDsp.LastFirProfile != State.Profile)
@@ -625,11 +625,12 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         if (TurboBoost > 0.03f)
         {
             TurboPitchMul = float(MechPitchMod);
+            const float TurboPersp = Unit(Persp.IntakeBalance);
             const float BoostEnv = FMath::SmoothStep(0.08f, PS::LashMonoNegScale, TurboBoost)
                 * (PA::OverrunHollowMixScale + PS::BloomOverrunCut * LoadSmooth)
-                * (1.f + EngProf.TurboHoodBoost * State.Hood);
-            // Keep Chase twin-turbo spool grounded & exhaust-dominated (stronger behind-ear lift in Hood!)
-            const float ChaseSpoolTrim = FMath::Lerp(0.78f, 1.12f, Unit(State.Hood));
+                * (1.f + EngProf.TurboHoodBoost * TurboPersp);
+            // Keep Chase twin-turbo spool grounded & exhaust-dominated (stronger behind-ear lift in Hood/Onboard!)
+            const float ChaseSpoolTrim = FMath::Lerp(0.78f, 1.12f, TurboPersp);
             TurboGain = BoostEnv * EngProf.TurboSpoolGain * ChaseSpoolTrim;
             TurboAirOutGain = BoostEnv * EngProf.TurboAirGain * ChaseSpoolTrim;
         }
@@ -662,7 +663,12 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         PowertrainDsp.LastThroatHz = TargetThroatHz;
     }
 
-    const float HoodAmt = Unit(State.Hood);
+    // Audio 4.0 Wave 4.0A: 6-camera physical perspective weights (Legacy mirrors State.Hood/State.Far bit-identically).
+    const float HoodAmt      = Unit(Persp.Enclosure);
+    const float ConductAmt   = Unit(Persp.StructureConduction);
+    const float IntakeAmt    = Unit(Persp.IntakeBalance);
+    const float RearAttenAmt = Unit(Persp.ExhaustRearAtten);
+    const float FarAmt       = Unit(Persp.ExteriorDist);
     const float TargetCabinResDb = EngProf.CabinResDb * HoodAmt;
     if (FMath::Abs(TargetCabinResDb - PowertrainDsp.LastCabinResDb) > PA::CabinResRetuneDeltaDb)
     {
@@ -670,11 +676,11 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         PowertrainDsp.LastCabinResDb = TargetCabinResDb;
     }
 
-    const float ExhaustRearScale = (1.f - EngProf.RearExhaustHoodAtten * HoodAmt)
-        * ((State.Profile == EVehicleProfile::GT3_V10) ? FMath::Lerp(1.0f, 0.86f, HoodAmt) : 1.0f);
+    const float ExhaustRearScale = (1.f - EngProf.RearExhaustHoodAtten * RearAttenAmt)
+        * ((State.Profile == EVehicleProfile::GT3_V10) ? FMath::Lerp(1.0f, 0.86f, RearAttenAmt) : 1.0f);
     const float CabinBlend = EngProf.CabinLpWet * HoodAmt;
     const float HoodOutScale = FMath::Lerp(1.f, EngProf.HoodMakeupGain, HoodAmt);
-    const float FarRoll = 1.f - PS::FarRollAtten * Unit(State.Far);
+    const float FarRoll = 1.f - PS::FarRollAtten * FarAmt;
 
     // Audio 2.1 Pillar B: 3-Point Separated Vehicle Acoustic Radiation + Continuous Camera-Yaw Spatialization
     // (Node A: Intake/Turbo, Node B: Monocoque/Gearbox/Mech -> 256-tap IR, Node C: Physical Exhaust Tip Layout).
@@ -697,16 +703,11 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         : ((State.Profile == EVehicleProfile::GT3_V10) ? 1.75f
         : ((State.Profile == EVehicleProfile::GT3_V8_AMG) ? 1.10f
         : ((State.Profile == EVehicleProfile::GT3_TurboV8_McLaren720S) ? 1.55f : 1.25f)));
-    const float IntakePerspScale = FMath::Lerp(0.62f, HoodIntakeGain, HoodAmt) * IntakeYawScale;
-    const float GbHoodLift = (State.Profile == EVehicleProfile::GT3_Flat6) ? FMath::Lerp(1.0f, 2.20f, HoodAmt)
-        : ((State.Profile == EVehicleProfile::GT3_V10) ? FMath::Lerp(1.0f, 1.55f, HoodAmt) : 1.0f);
-    // Crisp high-frequency ITB / front-hood airbox induction radiation routed to Node A (post-FIR) in Hood view:
-    // - Huracan V10 & Porsche 992 Flat-6: mid/rear NA ITB screamers
-    // - McLaren 720S GT3: behind-ear MonoCage II carbon induction clarity
-    // - Mercedes-AMG GT3 Evo (Owner Wave 3.0B Directive): front-mid 6.2L M159 under-hood carbon airbox
-    //   & DOHC 32V valvetrain layer opening Hood clarity out of muffled 96.5% Chest into < 85% while keeping
-    //   unmistakable deep cross-plane V8 authority and 5.0+ dB Hood-vs-Chase contrast.
-    const bool bUseHoodInductionNodeA = (HoodAmt > PS::SnapActiveEps)
+    const float IntakePerspScale = FMath::Lerp(0.62f, HoodIntakeGain, IntakeAmt) * IntakeYawScale;
+    const float GbHoodLift = (State.Profile == EVehicleProfile::GT3_Flat6) ? FMath::Lerp(1.0f, 2.20f, ConductAmt)
+        : ((State.Profile == EVehicleProfile::GT3_V10) ? FMath::Lerp(1.0f, 1.55f, ConductAmt) : 1.0f);
+    // Crisp high-frequency ITB / front-hood airbox induction radiation routed to Node A (post-FIR) on mounted views:
+    const bool bUseHoodInductionNodeA = (IntakeAmt > PS::SnapActiveEps)
         && (State.Profile == EVehicleProfile::GT3_V10
             || State.Profile == EVehicleProfile::GT3_Flat6
             || State.Profile == EVehicleProfile::GT3_TurboV8_McLaren720S
@@ -715,7 +716,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         : ((State.Profile == EVehicleProfile::GT3_V10) ? 1.16f
         : ((State.Profile == EVehicleProfile::GT3_V8_AMG) ? 0.94f : 1.0f));
     const float NaItbHoodGain = bUseHoodInductionNodeA
-        ? (EngProf.IntakeLoadBoost * HoodIndNodeAScale * HoodAmt * (0.28f + 0.72f * LoadSmooth) * IntakeYawScale * IntakeCutMul)
+        ? (EngProf.IntakeLoadBoost * HoodIndNodeAScale * IntakeAmt * (0.28f + 0.72f * LoadSmooth) * IntakeYawScale * IntakeCutMul)
         : 0.f;
 
     float ExhaustYawScale = 1.f;
@@ -729,7 +730,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     {
         // BMW M4 GT3 single right front-fender exit: slight right HF presence rotating with camera yaw.
         ExhaustYawScale = 1.f + 0.12f * SideOrbitAmt + 0.06f * FMath::Max(SinYaw, 0.f);
-        ExhaustRightHfBias = 0.18f * CosYaw * (1.f - 0.35f * Unit(State.Far));
+        ExhaustRightHfBias = 0.18f * CosYaw * (1.f - 0.35f * FarAmt);
     }
     else
     {
@@ -755,7 +756,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     {
         if (PowertrainDsp.MechSlots[M].bActive) { bHasMech = true; break; }
     }
-    const float MechPerspGain = FMath::Lerp(PA::MechChaseGain, PA::MechHoodGain, HoodAmt) * (1.f - PA::MechFarAtten * Unit(State.Far));
+    const float MechPerspGain = FMath::Lerp(PA::MechChaseGain, PA::MechHoodGain, ConductAmt) * (1.f - PA::MechFarAtten * FarAmt);
 
     FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
     float EgoZoneRevBoost = 0.f;
@@ -821,7 +822,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const bool bUseThrottleSnap = (PowertrainDsp.ThrottleSnapEnv > PA::ActiveOrderEpsilon);
     const float ThrottleSnapOutGain = bUseThrottleSnap
         ? (PowertrainDsp.ThrottleSnapEnv * PA::ThrottleSnapMaxGain * SnapSpec.GainScale
-            * FMath::Lerp(PS::SnapRevSpan, SnapSpec.HoodBias, HoodAmt) * IntakeCutMul * EngProf.MasterEngineGain)
+            * FMath::Lerp(PS::SnapRevSpan, SnapSpec.HoodBias, IntakeAmt) * IntakeCutMul * EngProf.MasterEngineGain)
         : 0.f;
     const bool bUseThermalCrackle = (PowertrainDsp.ThermalCrackleEnv > PA::ActiveOrderEpsilon);
     const float ThermalCrackleOutGain = bUseThermalCrackle
@@ -873,7 +874,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     WaveParams.SpeedKph = State.SpeedKph;
     WaveParams.Gear = State.Gear;
     WaveParams.GearRatio = ActiveGearRatio;
-    WaveParams.HoodAmt = HoodAmt;
+    WaveParams.HoodAmt = ConductAmt;
     const int32 ActiveGearIdx = FMath::Clamp(State.Gear - 1, 0, 5);
     WaveParams.GearboxGainScale = EngProf.GearboxGainScale;
     WaveParams.GearboxHoodBoost = EngProf.GearboxHoodBoost;
@@ -1099,9 +1100,9 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         const float TbR = bUseTurboWave ? (WaveTurboR[I] * MechBreath) : 0.f;
 
         // Perspective bulkhead attenuation on Node C (Exhaust), plus crisp 1.25-6.2 kHz ITB/valvetrain
-        // induction routed to Node A (post-FIR) on Mid/Rear cars in Hood view.
-        float OutExhL = EngL;
-        float OutExhR = EngR;
+        // induction routed to Node A (post-FIR) on mounted views (Onboard/Hood/Roof/Bumper).
+        float OutExhL = EngL * ExhaustRearScale;
+        float OutExhR = EngR * ExhaustRearScale;
         if (bUseHood)
         {
             float CabL = EngL, CabR = EngR;
@@ -1111,13 +1112,13 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             PowertrainDsp.CabinRes.Process(OutExhL, OutExhR);
             OutExhL *= HoodOutScale;
             OutExhR *= HoodOutScale;
-            if (bUseHoodInductionNodeA)
-            {
-                float ItbL = EngL, ItbR = EngR;
-                PowertrainDsp.IntakeBp.Process(ItbL, ItbR);
-                StemInL += ItbL * NaItbHoodGain;
-                StemInR += ItbR * NaItbHoodGain;
-            }
+        }
+        if (bUseHoodInductionNodeA)
+        {
+            float ItbL = EngL, ItbR = EngR;
+            PowertrainDsp.IntakeBp.Process(ItbL, ItbR);
+            StemInL += ItbL * NaItbHoodGain;
+            StemInR += ItbR * NaItbHoodGain;
         }
 
         // Node B: Authentic 660-1,650 Hz dual-shaft straight-cut gearbox mesh + Channel M mechanical dog-ring/lash.
@@ -1169,7 +1170,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     // and Hood carbon-monocoque transient excitation (deduplicated against 256-tap FIR 76-92 Hz static chest!).
     {
         namespace DA = DrivelineAcoustics;
-        const float HoodAmtP2 = Unit(State.Hood);
+        const float HoodAmtP2 = ConductAmt;
         if (PowertrainDsp.ClutchChatterEnv > PS::SnapActiveEps)
         {
             const float GrainCoef = ComputeOnePoleLpCoef(Rate, DA::ClutchGrainLpHz);

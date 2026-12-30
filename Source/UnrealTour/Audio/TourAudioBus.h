@@ -79,7 +79,8 @@ public:
     FORCEINLINE void MarkCloseRivalActive()   { bCloseRivalActive = true; }
     FORCEINLINE void MarkFarRivalActive()     { bFarRivalActive = true; }
 
-    void ConfigureFromState(const TourSound::FFrame& SmoothedState, uint16 MuteMask, uint16 SoloMask, const float (&Trim)[TourSound::NumAudioBuses]);
+    void ConfigureFromState(const TourSound::FFrame& SmoothedState, uint16 MuteMask, uint16 SoloMask, const float (&Trim)[TourSound::NumAudioBuses],
+        const TourSound::FAudioPerspectiveWeights* OverridePersp = nullptr);
 
     void MixSubBlock(int32 Count, float MasterStart, float MasterEnd, float* OutStereo, float VehicleLpfAlpha = 0.f);
 
@@ -159,6 +160,10 @@ private:
     float SubMonoHpCoefWet = 0.f;
     FBallisticLimiter MasterLimiter;
     float LastMasterLimGain = 1.f;
+    // Audio 4.0 Wave 4.0A: Master Dynamic Range preset (0=FullSim default, 1=LivingRoom, 2=Night) & Output Mode.
+    uint8 ActiveDynamicRange = 0u;
+    float DynamicRangeMakeup = 1.f;
+    float DynamicRangeCeil = 1.f;
     float DcLpL = 0.f, DcLpR = 0.f;
     float DcOutL = 0.f, DcOutR = 0.f;
     float WarmLpL = 0.f, WarmLpR = 0.f;

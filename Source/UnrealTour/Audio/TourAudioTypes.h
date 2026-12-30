@@ -129,6 +129,142 @@ enum class ECircuitAcousticId : uint8
     MonzaRoyalPark      = 4  // Historic Royal Park masonry straight (1.05x) + Sopraelevata viaduct
 };
 
+// Audio 4.0 Wave 4.0A: Explicit 6-camera physical perspective mode aligned 1:1 with Visuals 3.2B FTourChaseCamera::EView.
+// Default Legacy (0) preserves 100% bit-identical behavior for all pre-4.0A unit tests setting only Hood/Far.
+enum class EAudioCameraMode : uint8
+{
+    Legacy  = 0,
+    Close   = 1, // Behind-tailpipe exterior chase (~5.4 m)
+    Far     = 2, // Distant exterior chase (~6.5 m) / TV broadcast
+    Hood    = 3, // Exterior cowl / bonnet-mounted mic (over firewall/airbox, open air)
+    Roof    = 4, // FIA GT3 Roof-Pod / T-Cam exterior mic above roofline (zero cabin enclosure/raindrops)
+    Onboard = 5, // FIA Roll-Cage Onboard inside monocoque behind windscreen (max enclosure/conduction/cabin drops)
+    Bumper  = 6  // Front nose / splitter ground-level cam (~0.32 m asphalt proximity, zero cabin enclosure/raindrops)
+};
+
+// Audio 4.0 Wave 4.0A: Playback output transducer profile (0=Headphones binaural, 1=Stereo Speakers/TV).
+enum class EAudioOutputMode : uint8
+{
+    Headphones = 0, // Binaural micro-ITD + analytical pinna EQ + far-ear ILD head shadow
+    Speakers   = 1  // Bypasses headphone micro-ITD & narrow 6.5 kHz pinna notches to eliminate room-crosstalk comb filtering
+};
+
+// Audio 4.0 Wave 4.0A: Master playback dynamic range preset (0=FullSim default, 1=LivingRoom, 2=Night).
+enum class EAudioDynamicRange : uint8
+{
+    FullSim    = 0, // Uncompressed simulation headroom (default, bit-identical to Audio 3.0B)
+    LivingRoom = 1, // Moderate broadcast dynamic range for TV / living-room speakers
+    Night      = 2  // Compact late-night ceiling (-6 dBFS) with quiet-cue clarity boost
+};
+
+// Audio 4.0 Wave 4.0A: Physical acoustic perspective weights derived from EAudioCameraMode + live CameraDistM.
+struct FAudioPerspectiveWeights
+{
+    float Enclosure = 0.f;           // [0..1] Windscreen/cabin air isolation (CabinLp, CabinRes, Rival/Wall hood atten, Tire airborne soften)
+    float StructureConduction = 0.f; // [0..1] Carbon-tub structural conduction (Gearbox, Mech, Clutch, Monocoque road/packer, Tire low cond)
+    float RoadProximity = 0.f;       // [0..1] Asphalt/splitter ground proximity (Bumper=1.0 -> TireRoll, Kerb, GroundSeal boost)
+    float IntakeBalance = 0.f;       // [0..1] Induction / front-airbox / ITB proximity (Onboard/Hood/Bumper/Roof)
+    float ExhaustRearAtten = 0.f;    // [0..1] Bulkhead attenuation of rear exhaust relative to exterior chase
+    float ExteriorDist = 0.f;        // [0..1] Exterior chase distance rolloff & valley ambience coupling (Close=0..Far=1 + CameraDistM)
+    float OpenWindExposure = 1.f;    // [0..1.2] Exterior open-air wind exposure (Roof max, Onboard 0)
+    float CabinWindBoom = 0.f;       // [0..1] Enclosed cockpit low-frequency pressure boom (Onboard=1, Hood=0.5, Roof/Bumper=0)
+    float CabinRain = 0.f;           // [0..1] Windshield raindrop modal impacts & wheel-arch water drum (Onboard=1, Hood=0.65, Roof/Bumper/Chase=0)
+};
+
+FORCEINLINE FAudioPerspectiveWeights ResolvePerspectiveWeights(
+    EAudioCameraMode Mode, float LegacyHood, float LegacyFar, float CameraDistM)
+{
+    FAudioPerspectiveWeights W;
+    const float H = FMath::Clamp(FMath::IsFinite(LegacyHood) ? LegacyHood : 0.f, 0.f, 1.f);
+    const float F = FMath::Clamp(FMath::IsFinite(LegacyFar) ? LegacyFar : 0.f, 0.f, 1.f);
+    const float SafeDistM = FMath::IsFinite(CameraDistM) ? FMath::Clamp(CameraDistM, 0.f, 50.f) : 0.f;
+    // Continuous exterior distance blend for Close<->Far chase transitions (4.8 m Close -> 7.0 m Far).
+    const float DistExt = (SafeDistM > 3.5f) ? FMath::Clamp((SafeDistM - 4.8f) / 2.2f, 0.f, 1.f) : 0.f;
+
+    switch (Mode)
+    {
+    case EAudioCameraMode::Close:
+        W.Enclosure           = 0.00f;
+        W.StructureConduction = 0.00f;
+        W.RoadProximity       = 0.05f;
+        W.IntakeBalance       = 0.00f;
+        W.ExhaustRearAtten    = 0.00f;
+        W.ExteriorDist        = (SafeDistM > 3.5f) ? (DistExt * 0.45f) : 0.00f;
+        W.OpenWindExposure    = 1.00f;
+        W.CabinWindBoom       = 0.00f;
+        W.CabinRain           = 0.00f;
+        break;
+    case EAudioCameraMode::Far:
+        W.Enclosure           = 0.00f;
+        W.StructureConduction = 0.00f;
+        W.RoadProximity       = 0.00f;
+        W.IntakeBalance       = 0.00f;
+        W.ExhaustRearAtten    = 0.00f;
+        W.ExteriorDist        = (SafeDistM > 3.5f) ? FMath::Lerp(0.75f, 1.00f, DistExt) : 1.00f;
+        W.OpenWindExposure    = 0.88f;
+        W.CabinWindBoom       = 0.00f;
+        W.CabinRain           = 0.00f;
+        break;
+    case EAudioCameraMode::Hood:
+        W.Enclosure           = 0.65f;
+        W.StructureConduction = 0.82f;
+        W.RoadProximity       = 0.35f;
+        W.IntakeBalance       = 0.92f;
+        W.ExhaustRearAtten    = 0.72f;
+        W.ExteriorDist        = 0.00f;
+        W.OpenWindExposure    = 0.48f;
+        W.CabinWindBoom       = 0.50f;
+        W.CabinRain           = 0.65f;
+        break;
+    case EAudioCameraMode::Roof:
+        W.Enclosure           = 0.00f;
+        W.StructureConduction = 0.35f;
+        W.RoadProximity       = 0.15f;
+        W.IntakeBalance       = 0.45f;
+        W.ExhaustRearAtten    = 0.10f;
+        W.ExteriorDist        = 0.12f;
+        W.OpenWindExposure    = 1.15f;
+        W.CabinWindBoom       = 0.00f;
+        W.CabinRain           = 0.00f;
+        break;
+    case EAudioCameraMode::Onboard:
+        W.Enclosure           = 1.00f;
+        W.StructureConduction = 1.00f;
+        W.RoadProximity       = 0.40f;
+        W.IntakeBalance       = 1.00f;
+        W.ExhaustRearAtten    = 1.00f;
+        W.ExteriorDist        = 0.00f;
+        W.OpenWindExposure    = 0.00f;
+        W.CabinWindBoom       = 1.00f;
+        W.CabinRain           = 1.00f;
+        break;
+    case EAudioCameraMode::Bumper:
+        W.Enclosure           = 0.00f;
+        W.StructureConduction = 0.25f;
+        W.RoadProximity       = 1.00f;
+        W.IntakeBalance       = 0.78f;
+        W.ExhaustRearAtten    = 0.38f;
+        W.ExteriorDist        = 0.04f;
+        W.OpenWindExposure    = 0.95f;
+        W.CabinWindBoom       = 0.00f;
+        W.CabinRain           = 0.00f;
+        break;
+    case EAudioCameraMode::Legacy:
+    default:
+        W.Enclosure           = H;
+        W.StructureConduction = H;
+        W.RoadProximity       = 0.00f;
+        W.IntakeBalance       = H;
+        W.ExhaustRearAtten    = H;
+        W.ExteriorDist        = F;
+        W.OpenWindExposure    = 1.0f - H;
+        W.CabinWindBoom       = H;
+        W.CabinRain           = H;
+        break;
+    }
+    return W;
+}
+
 // Wave 0 960 Hz sequential gearbox shift phase contract (matches TourUltra::EShiftAudioPhase 1:1).
 enum class EShiftPhase : uint8
 {
@@ -308,6 +444,9 @@ struct FRivalFrame
     float BrakeSqueal = 0.f;        // [0..1] Hero rival cast-iron brake squeal intensity (< 45 m)
     float Lockup = 0.f;             // [0..1] Hero rival braking lockup howl intensity (< 45 m)
     float OffTrackSpray = 0.f;      // [0..1] Hero rival gravel/grass off-track spray intensity (< 45 m)
+    // Audio 4.0 Wave 4.0A: Per-Hero-rival local trackside barrier/wall slapback clearance (default 100 m = 0-cost bypass).
+    float WallDistM = 100.f;        // m, nearest wall clearance at rival car (< 10 m activates local wall slap)
+    float WallPan = 0.f;            // [-1..+1] listener-relative stereo pan of the rival's reflecting wall
 };
 static_assert(std::is_trivially_copyable_v<FWheelTelemetry>, "TourSound::FWheelTelemetry must remain lock-free POD");
 static_assert(std::is_trivially_copyable_v<FRivalFrame>, "TourSound::FRivalFrame must remain lock-free POD");
@@ -323,6 +462,9 @@ struct FDistantPackBedFrame
     float MeanLoad = 0.5f;      // Energy-weighted mean load [0..1]
     float MeanDistM = 85.f;     // Energy-weighted mean distance (m)
     float MeanWetSpray = 0.f;   // Energy-weighted wet wake spray [0..1]
+    // Audio 4.0 Wave 4.0A: Split left/right flanking energy preserves wide stereo when distant pack flanks both sides (0 = legacy Pan fallback).
+    float EnergyL = 0.f;        // Distance-weighted left-flank acoustic energy [0..2.5]
+    float EnergyR = 0.f;        // Distance-weighted right-flank acoustic energy [0..2.5]
 };
 static_assert(std::is_trivially_copyable_v<FDistantPackBedFrame>, "TourSound::FDistantPackBedFrame must remain lock-free POD");
 
@@ -449,6 +591,11 @@ struct FFrame
     float GrandstandCrowdExcite = 0.f; // [0..1] subtle pack-passage crowd energy near covered grandstands
     // Audio 3.0 Wave 3.0B Pillar 5: Scalable 12+ car distant pack field bed summary (#8..#N within 250 m).
     FDistantPackBedFrame DistantPackBed;
+    // Audio 4.0 Wave 4.0A: 6-camera physical perspective mode, Headphones vs. Speakers output mode, and Dynamic Range preset.
+    // Zero-defaults (Legacy / Headphones / FullSim) guarantee 100% bit-identical parity on all pre-4.0A tests.
+    EAudioCameraMode CameraMode = EAudioCameraMode::Legacy;
+    uint8 AudioOutputMode = 0u;    // TourSound::EAudioOutputMode (0=Headphones, 1=Speakers)
+    uint8 AudioDynamicRange = 0u;  // TourSound::EAudioDynamicRange (0=FullSim, 1=LivingRoom, 2=Night)
 };
 static_assert(std::is_trivially_copyable_v<FFrame>, "TourSound::FFrame must remain lock-free POD");
 

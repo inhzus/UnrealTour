@@ -98,6 +98,8 @@ namespace TourSettings
     enum class EEspLevel : uint8 { Off = 0, Weak = 1, Strong = 2 };
     enum class EBrakingAid : uint8 { Off = 0, HudCue = 1, AutoBrake = 2 };
     enum class ETourDamageMode : uint8 { Off = 0, Light = 1, Realistic = 2 };
+    enum class EAudioOutputMode : uint8 { Headphones = 0, Speakers = 1 };
+    enum class EAudioDynamicRange : uint8 { FullSim = 0, LivingRoom = 1, Night = 2 };
     using ECountersteerAssist = TourSteering::ECountersteerAssist;
 
     // Per-slot pre-race AI personality override state (Bot Item 315).
@@ -199,6 +201,8 @@ namespace TourSettings
         AudioTires,
         AudioWind,
         AudioMenuMusic,
+        AudioOutputMode,
+        AudioDynamicRange,
         SteeringSensitivity,
         SteeringCurve,
         SteeringDeadzone,
@@ -298,6 +302,8 @@ namespace TourSettings
         double TireVolume = 1.0;
         double WindVolume = 1.0;
         double MenuMusicVolume = 1.0;
+        EAudioOutputMode AudioOutputMode = EAudioOutputMode::Headphones;
+        EAudioDynamicRange AudioDynamicRange = EAudioDynamicRange::FullSim;
         // Controls
         double SteeringSensitivity = 1.0;
         double SteeringCurve = 1.0;

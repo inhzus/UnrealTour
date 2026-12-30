@@ -161,12 +161,12 @@ bool FTourAudio30WaveATest::RunTest(const FString&)
     constexpr float Rate = 48000.f;
     constexpr int32 Block = 512;
 
-    // T0: Contract & POD invariants (ExpectedCount = 156 untouched, trivially copyable FFrame)
+    // T0: Contract & POD invariants (ExpectedCount = 86 after Toggle H1, trivially copyable FFrame)
     static_assert(std::is_trivially_copyable_v<TourSound::FFrame>, "FFrame must remain trivially copyable POD");
-    static_assert(TourSound::NumSampleIds == 156, "ExpectedCount must remain 156 in Wave 3.0A");
+    static_assert(TourSound::NumSampleIds == 86, "ExpectedCount is 86 after Toggle H1");
     {
         TourSound::FVoice V(Rate);
-        TestTrue(TEXT("T0: Sample bank remains complete with 156 WAVs"), V.HasCompleteSampleBank());
+        TestTrue(TEXT("T0: Sample bank remains complete with 86 active WAVs"), V.HasCompleteSampleBank());
     }
 
     // T1: Pillar 2 - 4-Circuit FDN Acoustic Separation (Spa Valley vs Silverstone Airfield >= 2.5 dB late-band)

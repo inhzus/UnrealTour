@@ -646,6 +646,18 @@ namespace
         static const FChoiceSet WheelRotationZh = MakeChoices(
             {TEXT("360"), TEXT("540"), TEXT("720"), TEXT("900")},
             {TEXT("360 DEG"), TEXT("540 DEG (GT3 \u9ED8\u8BA4)"), TEXT("720 DEG"), TEXT("900 DEG")});
+        static const FChoiceSet AudioOutputEn = MakeChoices(
+            {TEXT("headphones"), TEXT("speakers")},
+            {TEXT("Headphones (Binaural)"), TEXT("Stereo Speakers / TV")});
+        static const FChoiceSet AudioOutputZh = MakeChoices(
+            {TEXT("headphones"), TEXT("speakers")},
+            {TEXT("\u8033\u673A (\u53CC\u8033\u7A7A\u95F4)"), TEXT("\u7ACB\u4F53\u58F0\u97F3\u7BB1 / \u7535\u89C6")});
+        static const FChoiceSet AudioDynamicRangeEn = MakeChoices(
+            {TEXT("full_sim"), TEXT("living_room"), TEXT("night")},
+            {TEXT("Full Sim (Default)"), TEXT("Living Room"), TEXT("Night")});
+        static const FChoiceSet AudioDynamicRangeZh = MakeChoices(
+            {TEXT("full_sim"), TEXT("living_room"), TEXT("night")},
+            {TEXT("\u62DF\u771F\u5168\u52A8\u6001 (\u9ED8\u8BA4)"), TEXT("\u5BA2\u5385\u6A21\u5F0F"), TEXT("\u591C\u95F4\u6A21\u5F0F")});
         const bool bZh = TourLoc::IsChinese();
         switch (Id)
         {
@@ -668,6 +680,8 @@ namespace
         case ESettingId::FrameGeneration: return bZh ? FrameGenZh : FrameGenEn;
         case ESettingId::AiDifficulty: return bZh ? AiDifficultyZh : AiDifficultyEn;
         case ESettingId::AiSpeedCap: return bZh ? AiCapZh : AiCapEn;
+        case ESettingId::AudioOutputMode: return bZh ? AudioOutputZh : AudioOutputEn;
+        case ESettingId::AudioDynamicRange: return bZh ? AudioDynamicRangeZh : AudioDynamicRangeEn;
         case ESettingId::WheelRotationDeg: return bZh ? WheelRotationZh : WheelRotationEn;
         default: break;
         }
@@ -1036,6 +1050,11 @@ namespace
         case ESettingId::Quality: return QualityKey(S.Quality);
         case ESettingId::Upscaler: return UpscalerKey(S.Upscaler);
         case ESettingId::FrameGeneration: return FString::FromInt(S.FrameGeneration);
+        case ESettingId::AudioOutputMode:
+            return (S.AudioOutputMode == EAudioOutputMode::Speakers) ? TEXT("speakers") : TEXT("headphones");
+        case ESettingId::AudioDynamicRange:
+            return (S.AudioDynamicRange == EAudioDynamicRange::LivingRoom) ? TEXT("living_room")
+                : ((S.AudioDynamicRange == EAudioDynamicRange::Night) ? TEXT("night") : TEXT("full_sim"));
         case ESettingId::WheelRotationDeg: return FString::FromInt(S.WheelRotationDeg);
         default: return FString();
         }
@@ -1209,6 +1228,35 @@ namespace
             if (Lower == TEXT("int") || Lower == TEXT("interval") || Lower == TEXT("1"))
             {
                 S.StandingsGapMode = 1;
+                return true;
+            }
+            return false;
+        case ESettingId::AudioOutputMode:
+            if (Lower == TEXT("headphones") || Lower == TEXT("binaural") || Lower == TEXT("0"))
+            {
+                S.AudioOutputMode = EAudioOutputMode::Headphones;
+                return true;
+            }
+            if (Lower == TEXT("speakers") || Lower == TEXT("stereo") || Lower == TEXT("tv") || Lower == TEXT("1"))
+            {
+                S.AudioOutputMode = EAudioOutputMode::Speakers;
+                return true;
+            }
+            return false;
+        case ESettingId::AudioDynamicRange:
+            if (Lower == TEXT("full_sim") || Lower == TEXT("full") || Lower == TEXT("sim") || Lower == TEXT("0"))
+            {
+                S.AudioDynamicRange = EAudioDynamicRange::FullSim;
+                return true;
+            }
+            if (Lower == TEXT("living_room") || Lower == TEXT("livingroom") || Lower == TEXT("tv") || Lower == TEXT("1"))
+            {
+                S.AudioDynamicRange = EAudioDynamicRange::LivingRoom;
+                return true;
+            }
+            if (Lower == TEXT("night") || Lower == TEXT("late_night") || Lower == TEXT("2"))
+            {
+                S.AudioDynamicRange = EAudioDynamicRange::Night;
                 return true;
             }
             return false;
@@ -1396,6 +1444,10 @@ const TArray<FOptionDef>& Options()
         {ESettingId::AudioMenuMusic, ECategory::Audio, EOptionKind::Slider, TEXT("Menu Music Volume"), TEXT("Audio"), TEXT("MenuMusic"),
             TEXT("Main menu showroom background music volume (0% = mute). Automatically silent on track."),
             0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::AudioOutputMode, ECategory::Audio, EOptionKind::Choice, TEXT("Output Mode"), TEXT("Audio"), TEXT("OutputMode"),
+            TEXT("Playback device profile: Headphones enables binaural micro-ITD and pinna cues; Stereo Speakers / TV bypasses headphone-only cues to prevent room comb filtering.")},
+        {ESettingId::AudioDynamicRange, ECategory::Audio, EOptionKind::Choice, TEXT("Dynamic Range"), TEXT("Audio"), TEXT("DynamicRange"),
+            TEXT("Master mix dynamic range: Full Sim (uncompressed default), Living Room (moderate TV headroom), or Night (-6 dBFS ceiling with quiet-cue clarity).")},
         {ESettingId::SteeringSensitivity, ECategory::Controls, EOptionKind::Slider, TEXT("Steering Sensitivity"), TEXT("Controls"), TEXT("SteeringSensitivity"),
             TEXT("Manual steering lock scale for gamepad stick and keyboard targets (100% default)."),
             0.50, 1.50, 0.05, true, TEXT("")},
@@ -1480,6 +1532,8 @@ const TCHAR* OptionLabel(ESettingId Id)
     case ESettingId::AudioTires: return TEXT("\u8F6E\u80CE\u4E0E\u8DEF\u9762\u97F3\u91CF");
     case ESettingId::AudioWind: return TEXT("\u98CE\u566A\u97F3\u91CF");
     case ESettingId::AudioMenuMusic: return TEXT("\u83DC\u5355\u80CC\u666F\u97F3\u4E50\u97F3\u91CF");
+    case ESettingId::AudioOutputMode: return TEXT("\u8F93\u51FA\u8BBE\u5907\u6A21\u5F0F");
+    case ESettingId::AudioDynamicRange: return TEXT("\u52A8\u6001\u8303\u56F4");
     case ESettingId::SteeringSensitivity: return TEXT("\u8F6C\u5411\u7075\u654F\u5EA6");
     case ESettingId::SteeringCurve: return TEXT("\u8F6C\u5411\u7EBF\u6027\u66F2\u7EBF");
     case ESettingId::SteeringDeadzone: return TEXT("\u8F6C\u5411\u6B7B\u533A");
@@ -1544,6 +1598,8 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::AudioTires: return TEXT("\u8F6E\u80CE\u6ED1\u79FB\u3001\u8DEF\u9762\u8D28\u611F\u3001\u8DEF\u80A9\u3001\u7802\u77F3\u533A\u4E0E\u5239\u8F66\u58F0\u6548\u97F3\u91CF\u3002");
     case ESettingId::AudioWind: return TEXT("\u9AD8\u901F\u6C14\u52A8\u98CE\u566A\u97F3\u6548\u97F3\u91CF\u3002");
     case ESettingId::AudioMenuMusic: return TEXT("\u4E3B\u83DC\u5355\u5C55\u5385\u80CC\u666F\u97F3\u4E50\u97F3\u91CF\uFF080% \u4E3A\u9759\u97F3\uFF09\uFF1B\u8FDB\u5165\u8D5B\u9053\u9A7E\u9A76\u65F6\u81EA\u52A8\u5B8C\u5168\u9759\u97F3\u3002");
+    case ESettingId::AudioOutputMode: return TEXT("\u9009\u62E9\u64AD\u653E\u8BBE\u5907\uFF1A\u8033\u673A\u6A21\u5F0F\u542F\u7528\u53CC\u8033\u5FAE\u65F6\u5DEE\u4E0E\u8033\u5ED3\u5B9A\u4F4D\uFF1B\u7ACB\u4F53\u58F0\u97F3\u7BB1/\u7535\u89C6\u6A21\u5F0F\u65C1\u8DEF\u8033\u673A\u4E13\u7528\u6EE4\u6CE2\u4EE5\u6D88\u9664\u623F\u95F4\u68B3\u72B6\u4E32\u6270\u3002");
+    case ESettingId::AudioDynamicRange: return TEXT("\u4E3B\u6DF7\u97F3\u52A8\u6001\u8303\u56F4\u9884\u8BBE\uFF1A\u62DF\u771F\u5168\u52A8\u6001\uFF08\u9ED8\u8BA4\u65E0\u538B\u7F29\uFF09\u3001\u5BA2\u5385\u6A21\u5F0F\uFF08\u9002\u4E2D\u7535\u89C6\u52A8\u6001\uFF09\u6216\u591C\u95F4\u6A21\u5F0F\uFF08-6 dBFS \u5CF0\u503C\u4E0A\u9650\u5E76\u63D0\u5347\u8F7B\u58F0\u7EC6\u8282\uFF09\u3002");
     case ESettingId::SteeringSensitivity: return TEXT("\u624B\u67C4\u6447\u6746\u4E0E\u952E\u76D8\u624B\u52A8\u8F6C\u5411\u5E45\u5EA6\u500D\u7387\uFF08\u9ED8\u8BA4 100%\uFF09\u3002");
     case ESettingId::SteeringCurve: return TEXT("\u624B\u67C4\u8F6C\u5411\u6447\u6746\u975E\u7EBF\u6027\u66F2\u7EBF\u6307\u6570\uFF08\u9ED8\u8BA4 1.00\uFF0C\u8D8A\u4F4E\u54CD\u5E94\u8D8A\u7075\u654F\uFF09\u3002");
     case ESettingId::SteeringDeadzone: return TEXT("\u624B\u67C4\u8F6C\u5411\u6447\u6746\u4E2D\u5FC3\u6B7B\u533A\u6BD4\u4F8B\uFF08\u9ED8\u8BA4 11%\uFF09\u3002");
@@ -1700,6 +1756,23 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
         const int32 Index = ChoiceIndex(Id, (Settings.StandingsGapMode == 1) ? TEXT("int") : TEXT("gap"));
         return Index != INDEX_NONE ? Set.Labels[Index]
             : FString(TourLoc::Pick(TEXT("GAP (Leader)"), TEXT("GAP\uFF08\u843D\u540E\u5934\u8F66\uFF09")));
+    }
+    case ESettingId::AudioOutputMode:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id,
+            (Settings.AudioOutputMode == EAudioOutputMode::Speakers) ? TEXT("speakers") : TEXT("headphones"));
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("Headphones (Binaural)"), TEXT("\u8033\u673A (\u53CC\u8033\u7A7A\u95F4)")));
+    }
+    case ESettingId::AudioDynamicRange:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const TCHAR* Key = (Settings.AudioDynamicRange == EAudioDynamicRange::LivingRoom) ? TEXT("living_room")
+            : ((Settings.AudioDynamicRange == EAudioDynamicRange::Night) ? TEXT("night") : TEXT("full_sim"));
+        const int32 Index = ChoiceIndex(Id, Key);
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("Full Sim (Default)"), TEXT("\u62DF\u771F\u5168\u52A8\u6001 (\u9ED8\u8BA4)")));
     }
     case ESettingId::PerfOverlay:
     {
@@ -1892,6 +1965,10 @@ void Validate(FTourSettings& S)
     S.TireVolume = ClampFinite(S.TireVolume, 0.0, 1.0, 1.0);
     S.WindVolume = ClampFinite(S.WindVolume, 0.0, 1.0, 1.0);
     S.MenuMusicVolume = ClampFinite(S.MenuMusicVolume, 0.0, 1.0, 1.0);
+    if (static_cast<uint8>(S.AudioOutputMode) > static_cast<uint8>(EAudioOutputMode::Speakers))
+        S.AudioOutputMode = EAudioOutputMode::Headphones;
+    if (static_cast<uint8>(S.AudioDynamicRange) > static_cast<uint8>(EAudioDynamicRange::Night))
+        S.AudioDynamicRange = EAudioDynamicRange::FullSim;
     S.SteeringSensitivity = ClampFinite(S.SteeringSensitivity, 0.50, 1.50, 1.00);
     S.SteeringCurve = ClampFinite(S.SteeringCurve, 0.60, 2.00, 1.00);
     S.SteeringDeadzone = ClampFinite(S.SteeringDeadzone, 0.0, 0.30, 0.11);
@@ -2064,6 +2141,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         Nearly(RivalVolume, O.RivalVolume) &&
         Nearly(TireVolume, O.TireVolume) && Nearly(WindVolume, O.WindVolume) &&
         Nearly(MenuMusicVolume, O.MenuMusicVolume) &&
+        AudioOutputMode == O.AudioOutputMode && AudioDynamicRange == O.AudioDynamicRange &&
         Nearly(SteeringSensitivity, O.SteeringSensitivity) && Nearly(SteeringCurve, O.SteeringCurve) &&
         Nearly(SteeringDeadzone, O.SteeringDeadzone) && Nearly(BrakeGamma, O.BrakeGamma) &&
         bGamepadHaptics == O.bGamepadHaptics && Nearly(FfbGain, O.FfbGain) &&
@@ -2981,6 +3059,8 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
             Out.TireVolume = Defaults.TireVolume;
             Out.WindVolume = Defaults.WindVolume;
             Out.MenuMusicVolume = Defaults.MenuMusicVolume;
+            Out.AudioOutputMode = Defaults.AudioOutputMode;
+            Out.AudioDynamicRange = Defaults.AudioDynamicRange;
         }
     }
     if (Cli.PhysicsMode.IsSet()) Out.PhysicsMode = Cli.PhysicsMode.GetValue();
@@ -3500,6 +3580,8 @@ TArray<FString> BuildAudioCommands(const FTourSettings& Settings)
     Commands.Add(FString::Printf(TEXT("tour.Audio.Tires %.3f"), Settings.TireVolume));
     Commands.Add(FString::Printf(TEXT("tour.Audio.Wind %.3f"), Settings.WindVolume));
     Commands.Add(FString::Printf(TEXT("tour.Audio.MenuMusic %.3f"), Settings.MenuMusicVolume));
+    Commands.Add(FString::Printf(TEXT("tour.Audio.OutputMode %d"), int32(Settings.AudioOutputMode)));
+    Commands.Add(FString::Printf(TEXT("tour.Audio.DynamicRange %d"), int32(Settings.AudioDynamicRange)));
     return Commands;
 }
 

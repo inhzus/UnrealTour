@@ -92,6 +92,7 @@ public:
     float GetTurboSurgeEnv() const { return PowertrainDsp.Waveguide.GetTurboSurgeEnv(); }
     float GetWaveCrackleEnv() const { return PowertrainDsp.Waveguide.GetWaveCrackleEnv(); }
     int32 GetActiveHeroWaveguideCount() const { return GetActiveHeroRivalCount(); }
+    const FAudioPerspectiveWeights& GetActivePerspectiveWeights() const { return Persp; }
     const FAudioMetersSnapshot& GetBusMetersSnapshot() const { return Meters; }
     static float DetuneForCar(int32 CarIndex);
 
@@ -139,6 +140,7 @@ private:
         float DistanceM = 100.f, Pan = 0.f, FrontDot = 0.f, ElevationDot = 0.f, ExhaustDot = 0.f;
         float Occlusion = 0.f;
         float BrakeSqueal = 0.f, Lockup = 0.f, OffTrackSpray = 0.f;
+        float WallDistM = 100.f, WallPan = 0.f;
         float Doppler = 1.f;
         float UnderpassBoost = 0.f;
         float Cut = 0.f, Blip = 0.f;
@@ -149,9 +151,6 @@ private:
         float StealFadeOut = 0.f;
         float StealFadeTime = 0.f;
 
-        // Playback cursors (mono point-source lookup; sized to FEngineAudioProfile::MaxIntakeBands).
-        double Gt3IntakePos[TourAudio::FEngineAudioProfile::MaxIntakeBands] = {};
-        double Gt3TurboSpoolPos = 0.0;
         // Audio 2.1 Pillar C: Procedural Hero rival straight-cut tooth-mesh resonator (replaces shrill WAV loop).
         float GbPhase0 = 0.f;
         float GbPhase1 = 0.f;
@@ -421,12 +420,23 @@ private:
         float WetFilmHpLp[2] = {};
         float WetFilmLp[2] = {};
 
-        // Stochastic gravel wheelwell pebble-ping transients (1.8-5.6 kHz stone click + panel tick).
-        float PingEnvL = 0.f, PingEnvR = 0.f;
-        float PingClickEnvL = 0.f, PingClickEnvR = 0.f;
-        float PingPhaseL = 0.f, PingPhaseR = 0.f;
-        float PingFreqL = 2800.f, PingFreqR = 3400.f;
-        float PingDecayL = 0.992f, PingDecayR = 0.992f;
+        // Audio 4.0 Wave 4.0A: Circuit-keyed tarmac aggregate spectral tilt state (bypassed on Generic).
+        float RollTiltLpL = 0.f, RollTiltLpR = 0.f;
+
+        // Audio 4.0 Wave 4.0A: 3-slot/side stochastic gravel wheelwell pebble-ping polyphony (1.8-5.6 kHz).
+        struct FGravelPingSlot
+        {
+            float Env = 0.f;
+            float ClickEnv = 0.f;
+            float Phase = 0.f;
+            float Freq = 2800.f;
+            float Decay = 0.992f;
+        };
+        static constexpr int32 MaxGravelPingsPerSide = 3;
+        FGravelPingSlot GravelPingsL[MaxGravelPingsPerSide] = {};
+        FGravelPingSlot GravelPingsR[MaxGravelPingsPerSide] = {};
+        int32 NextGravelPingL = 0;
+        int32 NextGravelPingR = 0;
 
         // GT3 racing brake squeal (2.8-7.5 kHz organic resonant friction noise + micro-wander).
         FBand BrkSqBp0L, BrkSqBp1L;
@@ -487,6 +497,7 @@ private:
 
     TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Bank;
     FFrame State;
+    FAudioPerspectiveWeights Persp;
     float Rate = 48000.f;
     float Dt = 1.f / 48000.f;
     TourAudio::FRng Rng;
@@ -501,8 +512,6 @@ private:
     uint32 GroupCursors[NumSampleGroups] = {};
 
     // Loop playback cursors (double precision for drift-free long sessions).
-    double Gt3TurboSpoolPos = 0.0;
-
     double EvLowPos = 0.0;
     double EvHighPos = 0.0;
     double EvRegenPos = 0.0;
@@ -843,10 +852,36 @@ private:
     // Multi-car 3D spatial rival pool (4 Hero + 3 Mid-Field).
     FRivalVoice RivalVoices[MaxRivals];
 
-    // Audio 3.0 Wave 3.0B Pillar 5: 1-voice aggregated Distant Pack Field Bed for 12+ car grids (#8..#N < 250 m).
+    // Audio 4.0 Wave 4.0A: Per-Hero-rival local wall early reflection slapback (slots 0-3, static POD, 0 heap allocs).
+    struct FHeroWallSlapDsp
+    {
+        static constexpr int32 RingSize = 2048; // ~42.6 ms @ 48 kHz (up to ~7.3 m wall round-trip)
+        static constexpr int32 RingMask = RingSize - 1;
+        float Ring[RingSize] = {};
+        int32 Cursor = 0;
+        float DelaySmp = 240.f;
+        float GainSmooth = 0.f;
+        float DampLp = 0.f;
+        bool bDirty = false;
+
+        void Reset()
+        {
+            FMemory::Memzero(Ring, sizeof(Ring));
+            Cursor = 0;
+            DelaySmp = 240.f;
+            GainSmooth = 0.f;
+            DampLp = 0.f;
+            bDirty = false;
+        }
+    };
+    FHeroWallSlapDsp HeroWallSlap[MaxHeroRivals];
+
+    // Audio 3.0 Wave 3.0B Pillar 5 + Audio 4.0 Wave 4.0A: 1-voice stereo-preserving Distant Pack Field Bed (#8..#N < 250 m).
     struct FDistantPackBedDsp
     {
         float Env = 0.f;
+        float EnergyLSmooth = 0.f;
+        float EnergyRSmooth = 0.f;
         float PanSmooth = 0.f;
         float RpmSmooth = 5200.f;
         float LoadSmooth = 0.5f;
@@ -855,11 +890,19 @@ private:
         float Phase0 = 0.11f;
         float Phase1 = 0.37f;
         float Phase2 = 0.73f;
+        float PhaseR0 = 0.29f;
+        float PhaseR1 = 0.61f;
+        float PhaseR2 = 0.89f;
         float AirLp1 = 0.f;
         float AirLp2 = 0.f;
+        float AirLp1R = 0.f;
+        float AirLp2R = 0.f;
         FBand BodyBp;
         FBand SnarlBp;
         FBand SprayBp;
+        FBand BodyBpR;
+        FBand SnarlBpR;
+        FBand SprayBpR;
         TourAudio::FRng Rng = { 0x4b91d7a3u };
         bool bFiltersInit = false;
 

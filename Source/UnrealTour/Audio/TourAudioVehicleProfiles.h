@@ -8,9 +8,6 @@
 // (split out of TourAudioDsp.h for modularity; zero heap allocation, lock-free audio-thread read).
 namespace TourAudio
 {
-inline constexpr float Gt3OnRpms[TourSound::FSampleBank::Gt3OnCount] = {1450.f, 2800.f, 4400.f, 6200.f, 7800.f};
-inline constexpr float Gt3OffRpms[TourSound::FSampleBank::Gt3OffCount] = {2600.f, 4800.f, 7200.f};
-
 // Audio 2.1 Pillar B: Physical vehicle acoustic radiation layout (matches TourExhaustBackfire.cpp LOD0 tips).
 enum class EVehicleIntakeLayout : uint8
 {
@@ -34,44 +31,13 @@ struct FFormantBand
 
 struct FEngineAudioProfile
 {
-    static constexpr int32 MaxOnBands     = 6;
-    static constexpr int32 MaxOffBands    = 4;
-    static constexpr int32 MaxIntakeBands = 3;
     static constexpr int32 NumFormants    = 3;
 
-    int32 OnCount = TourSound::FSampleBank::Gt3OnCount;
-    TourSound::ESampleId OnSamples[MaxOnBands] = {
-        TourSound::ESampleId::Gt3On1450,
-        TourSound::ESampleId::Gt3On2800,
-        TourSound::ESampleId::Gt3On4400,
-        TourSound::ESampleId::Gt3On6200,
-        TourSound::ESampleId::Gt3On7800,
-        TourSound::ESampleId::Gt3On7800
-    };
-    float OnRpms[MaxOnBands] = {1450.f, 2800.f, 4400.f, 6200.f, 7800.f, 7800.f};
-
-    int32 OffCount = TourSound::FSampleBank::Gt3OffCount;
-    TourSound::ESampleId OffSamples[MaxOffBands] = {
-        TourSound::ESampleId::Gt3Off2600,
-        TourSound::ESampleId::Gt3Off4800,
-        TourSound::ESampleId::Gt3Off7200,
-        TourSound::ESampleId::Gt3Off7200
-    };
-    float OffRpms[MaxOffBands] = {2600.f, 4800.f, 7200.f, 7200.f};
-
-    int32 IntakeCount = TourSound::FSampleBank::Gt3IntakeCount;
-    TourSound::ESampleId IntakeSamples[MaxIntakeBands] = {
-        TourSound::ESampleId::Gt3Intake2400,
-        TourSound::ESampleId::Gt3Intake5000,
-        TourSound::ESampleId::Gt3Intake7600
-    };
-    float IntakeRpms[MaxIntakeBands] = {2400.f, 5000.f, 7600.f};
     float IntakeChaseGain = 0.20f;
     float IntakeHoodGain = 1.10f;
     float IntakeThrottleExp = 0.95f;
     float IntakeMinFloor = 0.02f;
 
-    TourSound::ESampleId GearboxSample = TourSound::ESampleId::Gt3Gearbox;
     TourSound::ESampleGroup UpshiftBarkGroup = TourSound::ESampleGroup::Gt3UpshiftBark;
     TourSound::ESampleGroup DownshiftBlipGroup = TourSound::ESampleGroup::Gt3DownshiftBlip;
     TourSound::ESampleGroup ExhaustPopGroup = TourSound::ESampleGroup::Gt3ExhaustPop;
@@ -153,7 +119,6 @@ struct FEngineAudioProfile
     float GearboxHoodBoost = 0.65f;
 
     bool bTurbocharged = false;
-    TourSound::ESampleId TurboSpoolSample = TourSound::ESampleId::Count;
     TourSound::ESampleGroup WastegateFlutterGroup = TourSound::ESampleGroup::Gt3ExhaustPop;
     float TurboSpoolMinRpm = 2400.f;
     float TurboSpoolFullRpm = 5600.f;
@@ -176,33 +141,10 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
     static const FEngineAudioProfile Porsche992Flat6 = []()
     {
         FEngineAudioProfile P = HuracanV10;
-        P.OnCount = TourSound::FSampleBank::Gt3Flat6OnCount;
-        P.OnSamples[0] = TourSound::ESampleId::Gt3Flat6On1500;
-        P.OnSamples[1] = TourSound::ESampleId::Gt3Flat6On3000;
-        P.OnSamples[2] = TourSound::ESampleId::Gt3Flat6On4600;
-        P.OnSamples[3] = TourSound::ESampleId::Gt3Flat6On6300;
-        P.OnSamples[4] = TourSound::ESampleId::Gt3Flat6On7800;
-        P.OnSamples[5] = TourSound::ESampleId::Gt3Flat6On9000;
-        P.OnRpms[0] = 1500.f; P.OnRpms[1] = 3000.f; P.OnRpms[2] = 4600.f;
-        P.OnRpms[3] = 6300.f; P.OnRpms[4] = 7800.f; P.OnRpms[5] = 9000.f;
-
-        P.OffCount = TourSound::FSampleBank::Gt3Flat6OffCount;
-        P.OffSamples[0] = TourSound::ESampleId::Gt3Flat6Off2400;
-        P.OffSamples[1] = TourSound::ESampleId::Gt3Flat6Off4500;
-        P.OffSamples[2] = TourSound::ESampleId::Gt3Flat6Off6800;
-        P.OffSamples[3] = TourSound::ESampleId::Gt3Flat6Off8600;
-        P.OffRpms[0] = 2400.f; P.OffRpms[1] = 4500.f; P.OffRpms[2] = 6800.f; P.OffRpms[3] = 8600.f;
-
-        P.IntakeCount = TourSound::FSampleBank::Gt3IntakeCount;
-        P.IntakeSamples[0] = TourSound::ESampleId::Gt3Flat6Intake2600;
-        P.IntakeSamples[1] = TourSound::ESampleId::Gt3Flat6Intake5600;
-        P.IntakeSamples[2] = TourSound::ESampleId::Gt3Flat6Intake8600;
-        P.IntakeRpms[0] = 2600.f; P.IntakeRpms[1] = 5600.f; P.IntakeRpms[2] = 8600.f;
         P.IntakeChaseGain = 0.20f;
         P.IntakeHoodGain = 2.35f;
         P.IntakeThrottleExp = 0.95f;
 
-        P.GearboxSample = TourSound::ESampleId::Gt3Flat6Gearbox;
         P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3Flat6UpshiftBark;
         P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3Flat6DownshiftBlip;
         P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3Flat6ExhaustPop;
@@ -245,31 +187,8 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
     static const FEngineAudioProfile MercedesAmgV8 = []()
     {
         FEngineAudioProfile P = HuracanV10;
-        P.OnCount = TourSound::FSampleBank::Gt3V8AmgOnCount;
-        P.OnSamples[0] = TourSound::ESampleId::Gt3V8AmgOn1250;
-        P.OnSamples[1] = TourSound::ESampleId::Gt3V8AmgOn2400;
-        P.OnSamples[2] = TourSound::ESampleId::Gt3V8AmgOn3600;
-        P.OnSamples[3] = TourSound::ESampleId::Gt3V8AmgOn4900;
-        P.OnSamples[4] = TourSound::ESampleId::Gt3V8AmgOn6100;
-        P.OnSamples[5] = TourSound::ESampleId::Gt3V8AmgOn7300;
-        P.OnRpms[0] = 1250.f; P.OnRpms[1] = 2400.f; P.OnRpms[2] = 3600.f;
-        P.OnRpms[3] = 4900.f; P.OnRpms[4] = 6100.f; P.OnRpms[5] = 7300.f;
-
-        P.OffCount = TourSound::FSampleBank::Gt3V8AmgOffCount;
-        P.OffSamples[0] = TourSound::ESampleId::Gt3V8AmgOff2100;
-        P.OffSamples[1] = TourSound::ESampleId::Gt3V8AmgOff3800;
-        P.OffSamples[2] = TourSound::ESampleId::Gt3V8AmgOff5400;
-        P.OffSamples[3] = TourSound::ESampleId::Gt3V8AmgOff7000;
-        P.OffRpms[0] = 2100.f; P.OffRpms[1] = 3800.f; P.OffRpms[2] = 5400.f; P.OffRpms[3] = 7000.f;
-
-        P.IntakeCount = TourSound::FSampleBank::Gt3IntakeCount;
-        P.IntakeSamples[0] = TourSound::ESampleId::Gt3V8AmgIntake2000;
-        P.IntakeSamples[1] = TourSound::ESampleId::Gt3V8AmgIntake4400;
-        P.IntakeSamples[2] = TourSound::ESampleId::Gt3V8AmgIntake6800;
-        P.IntakeRpms[0] = 2000.f; P.IntakeRpms[1] = 4400.f; P.IntakeRpms[2] = 6800.f;
         P.IntakeChaseGain = 0.05f; P.IntakeHoodGain = 1.25f; P.IntakeThrottleExp = 0.95f;
 
-        P.GearboxSample = TourSound::ESampleId::Gt3V8AmgGearbox;
         P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3V8AmgUpshiftBark;
         P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3V8AmgDownshiftBlip;
         P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3V8AmgExhaustPop;
@@ -313,31 +232,8 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
     static const FEngineAudioProfile BmwM4TurboI6 = []()
     {
         FEngineAudioProfile P = HuracanV10;
-        P.OnCount = TourSound::FSampleBank::Gt3TurboI6OnCount;
-        P.OnSamples[0] = TourSound::ESampleId::Gt3TurboI6On1300;
-        P.OnSamples[1] = TourSound::ESampleId::Gt3TurboI6On2400;
-        P.OnSamples[2] = TourSound::ESampleId::Gt3TurboI6On3600;
-        P.OnSamples[3] = TourSound::ESampleId::Gt3TurboI6On4800;
-        P.OnSamples[4] = TourSound::ESampleId::Gt3TurboI6On6000;
-        P.OnSamples[5] = TourSound::ESampleId::Gt3TurboI6On7100;
-        P.OnRpms[0] = 1300.f; P.OnRpms[1] = 2400.f; P.OnRpms[2] = 3600.f;
-        P.OnRpms[3] = 4800.f; P.OnRpms[4] = 6000.f; P.OnRpms[5] = 7100.f;
-
-        P.OffCount = TourSound::FSampleBank::Gt3TurboI6OffCount;
-        P.OffSamples[0] = TourSound::ESampleId::Gt3TurboI6Off2200;
-        P.OffSamples[1] = TourSound::ESampleId::Gt3TurboI6Off3700;
-        P.OffSamples[2] = TourSound::ESampleId::Gt3TurboI6Off5300;
-        P.OffSamples[3] = TourSound::ESampleId::Gt3TurboI6Off6900;
-        P.OffRpms[0] = 2200.f; P.OffRpms[1] = 3700.f; P.OffRpms[2] = 5300.f; P.OffRpms[3] = 6900.f;
-
-        P.IntakeCount = TourSound::FSampleBank::Gt3IntakeCount;
-        P.IntakeSamples[0] = TourSound::ESampleId::Gt3TurboI6Intake2000;
-        P.IntakeSamples[1] = TourSound::ESampleId::Gt3TurboI6Intake4300;
-        P.IntakeSamples[2] = TourSound::ESampleId::Gt3TurboI6Intake6600;
-        P.IntakeRpms[0] = 2000.f; P.IntakeRpms[1] = 4300.f; P.IntakeRpms[2] = 6600.f;
         P.IntakeChaseGain = 0.04f; P.IntakeHoodGain = 1.25f; P.IntakeThrottleExp = 0.95f;
 
-        P.GearboxSample = TourSound::ESampleId::Gt3TurboI6Gearbox;
         P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3TurboI6UpshiftBark;
         P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3TurboI6DownshiftBlip;
         P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3TurboI6ExhaustPop;
@@ -377,7 +273,6 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxGearStep = 0.085f; P.GearboxGainScale = 0.68f; P.GearboxHoodBoost = 0.85f;
 
         P.bTurbocharged = true;
-        P.TurboSpoolSample = TourSound::ESampleId::Gt3TurboI6TurboSpool;
         P.WastegateFlutterGroup = TourSound::ESampleGroup::Gt3TurboI6WastegateFlutter;
         P.TurboSpoolMinRpm = 1600.f; P.TurboSpoolFullRpm = 2700.f;
         P.TurboSpoolTauSec = 0.14f; P.TurboDumpTauSec = 0.040f;
@@ -390,31 +285,8 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
     static const FEngineAudioProfile McLaren720STurboV8 = []()
     {
         FEngineAudioProfile P = HuracanV10;
-        P.OnCount = TourSound::FSampleBank::Gt3TurboV8OnCount;
-        P.OnSamples[0] = TourSound::ESampleId::Gt3TurboV8On1400;
-        P.OnSamples[1] = TourSound::ESampleId::Gt3TurboV8On2700;
-        P.OnSamples[2] = TourSound::ESampleId::Gt3TurboV8On4100;
-        P.OnSamples[3] = TourSound::ESampleId::Gt3TurboV8On5500;
-        P.OnSamples[4] = TourSound::ESampleId::Gt3TurboV8On6900;
-        P.OnSamples[5] = TourSound::ESampleId::Gt3TurboV8On8100;
-        P.OnRpms[0] = 1400.f; P.OnRpms[1] = 2700.f; P.OnRpms[2] = 4100.f;
-        P.OnRpms[3] = 5500.f; P.OnRpms[4] = 6900.f; P.OnRpms[5] = 8100.f;
-
-        P.OffCount = TourSound::FSampleBank::Gt3TurboV8OffCount;
-        P.OffSamples[0] = TourSound::ESampleId::Gt3TurboV8Off2400;
-        P.OffSamples[1] = TourSound::ESampleId::Gt3TurboV8Off4300;
-        P.OffSamples[2] = TourSound::ESampleId::Gt3TurboV8Off6200;
-        P.OffSamples[3] = TourSound::ESampleId::Gt3TurboV8Off7900;
-        P.OffRpms[0] = 2400.f; P.OffRpms[1] = 4300.f; P.OffRpms[2] = 6200.f; P.OffRpms[3] = 7900.f;
-
-        P.IntakeCount = TourSound::FSampleBank::Gt3IntakeCount;
-        P.IntakeSamples[0] = TourSound::ESampleId::Gt3TurboV8Intake2200;
-        P.IntakeSamples[1] = TourSound::ESampleId::Gt3TurboV8Intake4800;
-        P.IntakeSamples[2] = TourSound::ESampleId::Gt3TurboV8Intake7600;
-        P.IntakeRpms[0] = 2200.f; P.IntakeRpms[1] = 4800.f; P.IntakeRpms[2] = 7600.f;
         P.IntakeChaseGain = 0.05f; P.IntakeHoodGain = 1.25f; P.IntakeThrottleExp = 0.95f;
 
-        P.GearboxSample = TourSound::ESampleId::Gt3TurboV8Gearbox;
         P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3TurboV8UpshiftBark;
         P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3TurboV8DownshiftBlip;
         P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3TurboV8ExhaustPop;
@@ -454,7 +326,6 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxGearStep = 0.090f; P.GearboxGainScale = 0.44f; P.GearboxHoodBoost = 1.50f;
 
         P.bTurbocharged = true;
-        P.TurboSpoolSample = TourSound::ESampleId::Gt3TurboV8TurboSpool;
         P.WastegateFlutterGroup = TourSound::ESampleGroup::Gt3TurboV8WastegateFlutter;
         P.TurboSpoolMinRpm = 2000.f; P.TurboSpoolFullRpm = 3600.f;
         P.TurboSpoolTauSec = 0.12f; P.TurboDumpTauSec = 0.038f;

@@ -151,7 +151,7 @@ bool FTourAudio21Test::RunTest(const FString&)
 
     // T0: Contract & POD invariants
     static_assert(std::is_trivially_copyable_v<TourSound::FFrame>, "FFrame must remain trivially copyable POD");
-    static_assert(TourSound::NumSampleIds == 156, "ExpectedCount must remain 156 during Audio 2.1");
+    static_assert(TourSound::NumSampleIds == 86, "ExpectedCount is 86 after Toggle H1");
 
     // T1: Pillar A - Real Per-Cylinder Firing-Order Ignition Cut (Upshift, TC, Rev-Limiter) + Shift Cut Depth
     {

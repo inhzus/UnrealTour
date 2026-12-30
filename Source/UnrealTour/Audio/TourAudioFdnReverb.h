@@ -363,6 +363,8 @@ public:
         ComputeWallTarget(EffLeftM, TargetWallGainL, TargetWallDelayL);
         ComputeWallTarget(EffRightM, TargetWallGainR, TargetWallDelayR);
 
+        const float PrevDelayL = LeftWallDelaySmooth;
+        const float PrevDelayR = RightWallDelaySmooth;
         LeftWallGainSmooth   += Smooth * (TargetWallGainL  - LeftWallGainSmooth);
         RightWallGainSmooth  += Smooth * (TargetWallGainR  - RightWallGainSmooth);
         if (TargetWallGainL > 1e-4f) LeftWallDelaySmooth  += Smooth * (TargetWallDelayL - LeftWallDelaySmooth);
@@ -456,10 +458,23 @@ public:
         const float W4 = (MidW * 0.45f + LongW * 0.85f), W5 = (MidW * 0.40f + LongW * 0.80f);
         const float W6 = LongW  * 0.90f, W7 = LongW  * 0.78f;
 
-        const int32 WallTapL1 = FMath::Clamp(FMath::RoundToInt(LeftWallDelaySmooth), 48, FA::WallRingSize - 8);
-        const int32 WallTapR1 = FMath::Clamp(FMath::RoundToInt(RightWallDelaySmooth), 48, FA::WallRingSize - 8);
-        const int32 WallTapL2 = FMath::Clamp(FMath::RoundToInt(LeftWallDelaySmooth * FA::WallSecondTapRatio), 56, FA::WallRingSize - 4);
-        const int32 WallTapR2 = FMath::Clamp(FMath::RoundToInt(RightWallDelaySmooth * FA::WallSecondTapRatio), 56, FA::WallRingSize - 4);
+        // Audio 4.0 Wave 4.0A: Pre-clamped fractional linear interpolation on L/R wall taps (zero Clamp inside loop;
+        // steady-delay fast path hoists int/frac outside the 32-sample loop for minimum CPU).
+        const float InvCount = 1.f / float(FMath::Max(Count, 1));
+        const float StartDelayL1 = FMath::Clamp(PrevDelayL, 48.f, float(FA::WallRingSize - 8));
+        const float EndDelayL1   = FMath::Clamp(LeftWallDelaySmooth, 48.f, float(FA::WallRingSize - 8));
+        const float StartDelayR1 = FMath::Clamp(PrevDelayR, 48.f, float(FA::WallRingSize - 8));
+        const float EndDelayR1   = FMath::Clamp(RightWallDelaySmooth, 48.f, float(FA::WallRingSize - 8));
+        const float StartDelayL2 = FMath::Clamp(StartDelayL1 * FA::WallSecondTapRatio, 56.f, float(FA::WallRingSize - 4));
+        const float EndDelayL2   = FMath::Clamp(EndDelayL1   * FA::WallSecondTapRatio, 56.f, float(FA::WallRingSize - 4));
+        const float StartDelayR2 = FMath::Clamp(StartDelayR1 * FA::WallSecondTapRatio, 56.f, float(FA::WallRingSize - 4));
+        const float EndDelayR2   = FMath::Clamp(EndDelayR1   * FA::WallSecondTapRatio, 56.f, float(FA::WallRingSize - 4));
+        const float WallStepL1 = (EndDelayL1 - StartDelayL1) * InvCount;
+        const float WallStepL2 = (EndDelayL2 - StartDelayL2) * InvCount;
+        const float WallStepR1 = (EndDelayR1 - StartDelayR1) * InvCount;
+        const float WallStepR2 = (EndDelayR2 - StartDelayR2) * InvCount;
+        float CurWallL1 = StartDelayL1, CurWallL2 = StartDelayL2;
+        float CurWallR1 = StartDelayR1, CurWallR2 = StartDelayR2;
         const bool bUseLeftWall  = (LeftWallGainSmooth > 1e-4f);
         const bool bUseRightWall = (RightWallGainSmooth > 1e-4f);
         const bool bUseWetGround = (WetSpecularSmooth > FA::WetMinThreshold);
@@ -530,6 +545,12 @@ public:
         const float IdleAirLpCoef = bRunIdleAir ? ComputeOnePoleLpCoef(Rate, CProf.AirWindCharHz) : 0.f;
         float CrowdMod = 0.75f;
 
+        const bool bSweepWall = (FMath::Abs(WallStepL1) > 1e-5f || FMath::Abs(WallStepR1) > 1e-5f);
+        const int32 StaticL1 = int32(StartDelayL1); const float StaticFL1 = StartDelayL1 - float(StaticL1);
+        const int32 StaticL2 = int32(StartDelayL2); const float StaticFL2 = StartDelayL2 - float(StaticL2);
+        const int32 StaticR1 = int32(StartDelayR1); const float StaticFR1 = StartDelayR1 - float(StaticR1);
+        const int32 StaticR2 = int32(StartDelayR2); const float StaticFR2 = StartDelayR2 - float(StaticR2);
+
         for (int32 I = 0; I < Count; ++I)
         {
             const float InL = SendL[I];
@@ -541,19 +562,53 @@ public:
             if (bAnyEarly)
             {
                 float EarlyL = 0.f, EarlyR = 0.f;
-                if (bUseLeftWall)
+                if (bSweepWall)
                 {
-                    const float WL = (WallRingL[(WCur - WallTapL1) & WallMask]
-                        + FA::WallSecondTapWeight * WallRingL[(WCur - WallTapL2) & WallMask]) * LeftWallGainSmooth;
-                    EarlyL += WL * FA::WallMainEarWeight;
-                    EarlyR += WL * FA::WallCrossEarWeight;
+                    CurWallL1 += WallStepL1; CurWallL2 += WallStepL2;
+                    CurWallR1 += WallStepR1; CurWallR2 += WallStepR2;
+                    if (bUseLeftWall)
+                    {
+                        const int32 DL1 = int32(CurWallL1); const float FL1 = CurWallL1 - float(DL1);
+                        const int32 DL2 = int32(CurWallL2); const float FL2 = CurWallL2 - float(DL2);
+                        const float T1 = WallRingL[(WCur - DL1) & WallMask] + FL1 * (WallRingL[(WCur - DL1 - 1) & WallMask] - WallRingL[(WCur - DL1) & WallMask]);
+                        const float T2 = WallRingL[(WCur - DL2) & WallMask] + FL2 * (WallRingL[(WCur - DL2 - 1) & WallMask] - WallRingL[(WCur - DL2) & WallMask]);
+                        const float WL = (T1 + FA::WallSecondTapWeight * T2) * LeftWallGainSmooth;
+                        EarlyL += WL * FA::WallMainEarWeight;
+                        EarlyR += WL * FA::WallCrossEarWeight;
+                    }
+                    if (bUseRightWall)
+                    {
+                        const int32 DR1 = int32(CurWallR1); const float FR1 = CurWallR1 - float(DR1);
+                        const int32 DR2 = int32(CurWallR2); const float FR2 = CurWallR2 - float(DR2);
+                        const float T1 = WallRingR[(WCur - DR1) & WallMask] + FR1 * (WallRingR[(WCur - DR1 - 1) & WallMask] - WallRingR[(WCur - DR1) & WallMask]);
+                        const float T2 = WallRingR[(WCur - DR2) & WallMask] + FR2 * (WallRingR[(WCur - DR2 - 1) & WallMask] - WallRingR[(WCur - DR2) & WallMask]);
+                        const float WR = (T1 + FA::WallSecondTapWeight * T2) * RightWallGainSmooth;
+                        EarlyR += WR * FA::WallMainEarWeight;
+                        EarlyL += WR * FA::WallCrossEarWeight;
+                    }
                 }
-                if (bUseRightWall)
+                else
                 {
-                    const float WR = (WallRingR[(WCur - WallTapR1) & WallMask]
-                        + FA::WallSecondTapWeight * WallRingR[(WCur - WallTapR2) & WallMask]) * RightWallGainSmooth;
-                    EarlyR += WR * FA::WallMainEarWeight;
-                    EarlyL += WR * FA::WallCrossEarWeight;
+                    if (bUseLeftWall)
+                    {
+                        const float S10 = WallRingL[(WCur - StaticL1) & WallMask];
+                        const float T1 = S10 + StaticFL1 * (WallRingL[(WCur - StaticL1 - 1) & WallMask] - S10);
+                        const float S20 = WallRingL[(WCur - StaticL2) & WallMask];
+                        const float T2 = S20 + StaticFL2 * (WallRingL[(WCur - StaticL2 - 1) & WallMask] - S20);
+                        const float WL = (T1 + FA::WallSecondTapWeight * T2) * LeftWallGainSmooth;
+                        EarlyL += WL * FA::WallMainEarWeight;
+                        EarlyR += WL * FA::WallCrossEarWeight;
+                    }
+                    if (bUseRightWall)
+                    {
+                        const float S10 = WallRingR[(WCur - StaticR1) & WallMask];
+                        const float T1 = S10 + StaticFR1 * (WallRingR[(WCur - StaticR1 - 1) & WallMask] - S10);
+                        const float S20 = WallRingR[(WCur - StaticR2) & WallMask];
+                        const float T2 = S20 + StaticFR2 * (WallRingR[(WCur - StaticR2 - 1) & WallMask] - S20);
+                        const float WR = (T1 + FA::WallSecondTapWeight * T2) * RightWallGainSmooth;
+                        EarlyR += WR * FA::WallMainEarWeight;
+                        EarlyL += WR * FA::WallCrossEarWeight;
+                    }
                 }
                 if (bUseWetGround)
                 {

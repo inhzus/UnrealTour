@@ -1273,12 +1273,10 @@ void ATourDriver::ComputeAudioListener(FVector& OutPos, FRotator& OutRot, FVecto
     OutRot = FRotator(0., Focus->GetActorRotation().Yaw, 0.);
     if (!bPhoto && !bInspect)
     {
-        FVector Mount = Chase.Offset;
-        if (Focus->Body && FTourChaseCamera::IsMountedView(Chase.View) && Chase.View != FTourChaseCamera::EView::Roof)
-            Mount.Z += Focus->Body->RearSightlineLift() * FMath::SmoothStep(95., 155., FMath::Abs(Chase.Aim.Yaw));
-        Mount *= Focus->Vehicle().CameraScale;
-        Mount.Z += float(Settings.HeightOffsetCm);
-        OutPos = Focus->GetActorLocation() + OutRot.RotateVector(Mount);
+        // Audio 4.0 Wave 4.0A: Match TourModeCamera.cpp 1:1 — Chase.Offset already incorporates per-vehicle
+        // rig mounts (Close/Far/Hood/Roof/Onboard/Bumper), aft sightline lift (12 cm Roof, HoodRearSightlineLiftCm
+        // for low mounts), and user Settings.HeightOffsetCm.
+        OutPos = Focus->GetActorLocation() + OutRot.RotateVector(Chase.Offset);
         OutRot = OutRot + Chase.Aim;
     }
     else if (Camera)
@@ -1449,8 +1447,26 @@ void ATourDriver::PublishFocusedAudio()
             Sound.BackfireIntensity = FocusBackfire->GetLastBackfireIntensity();
         }
     }
-    Sound.Hood = !bInspect && !bTvAudioMode && FTourChaseCamera::IsMountedView(Chase.View);
-    Sound.Far = bInspect || bTvAudioMode || Chase.View == FTourChaseCamera::EView::Far;
+    // Audio 4.0 Wave 4.0A: Wire Visuals 3.2B 6-camera physical perspective mode directly from FTourChaseCamera::EView.
+    if (bInspect || bTvAudioMode)
+    {
+        Sound.CameraMode = TourSound::EAudioCameraMode::Far;
+        Sound.Hood = 0.f;
+        Sound.Far = 1.f;
+    }
+    else
+    {
+        switch (Chase.View)
+        {
+        case FTourChaseCamera::EView::Far:     Sound.CameraMode = TourSound::EAudioCameraMode::Far;     Sound.Hood = 0.f;  Sound.Far = 1.f; break;
+        case FTourChaseCamera::EView::Hood:    Sound.CameraMode = TourSound::EAudioCameraMode::Hood;    Sound.Hood = 0.65f; Sound.Far = 0.f; break;
+        case FTourChaseCamera::EView::Roof:    Sound.CameraMode = TourSound::EAudioCameraMode::Roof;    Sound.Hood = 0.f;  Sound.Far = 0.f; break;
+        case FTourChaseCamera::EView::Onboard: Sound.CameraMode = TourSound::EAudioCameraMode::Onboard; Sound.Hood = 1.f;  Sound.Far = 0.f; break;
+        case FTourChaseCamera::EView::Bumper:  Sound.CameraMode = TourSound::EAudioCameraMode::Bumper;  Sound.Hood = 0.f;  Sound.Far = 0.f; break;
+        case FTourChaseCamera::EView::Close:
+        default:                               Sound.CameraMode = TourSound::EAudioCameraMode::Close;   Sound.Hood = 0.f;  Sound.Far = 0.f; break;
+        }
+    }
     Sound.bTvBroadcast = bTvAudioMode ? 1u : 0u;
     Sound.NumRivals = 0;
 
@@ -1635,6 +1651,37 @@ void ATourDriver::PublishFocusedAudio()
         }
     };
 
+    auto QueryRivalLocalWall = [](const TourDrive::FRoute& Route, int32 HintEdge, const FVector& RivalPosCm,
+        const FVector& ListenerPosCm, const FRotator& ListenerRot, float& OutWallDistM, float& OutWallPan)
+    {
+        OutWallDistM = 100.f;
+        OutWallPan = 0.f;
+        if (Route.Length <= 0.0 || Route.Points.IsEmpty()) return;
+        const TourDrive::FProjection Proj = Route.Project3D(RivalPosCm, HintEdge);
+        if (Proj.Distance > 2200.0) return;
+        const FVector2D TrackRight(-Proj.Tangent.Y, Proj.Tangent.X);
+        const double SignedLatCm = (FVector2D(RivalPosCm.X, RivalPosCm.Y) - Proj.Point) | TrackRight;
+        constexpr double CarHalfWidthCm = 100.0;
+        const double LeftClearM  = FMath::Max(0.25, (Route.WallAtEdge(Proj.Edge, 0) + SignedLatCm - CarHalfWidthCm) * 0.01);
+        const double RightClearM = FMath::Max(0.25, (Route.WallAtEdge(Proj.Edge, 1) - SignedLatCm - CarHalfWidthCm) * 0.01);
+        const bool bLeftCloser = (LeftClearM <= RightClearM);
+        const double MinClearM = bLeftCloser ? LeftClearM : RightClearM;
+        if (!FMath::IsFinite(MinClearM) || MinClearM >= 10.0) return;
+
+        OutWallDistM = float(FMath::Clamp(MinClearM, 0.25, 10.0));
+        // Compute reflection point on the nearest wall and project onto listener right axis for physical WallPan.
+        const double OffsetCm = (MinClearM + CarHalfWidthCm * 0.01) * 100.0 * (bLeftCloser ? -1.0 : 1.0);
+        const FVector WallPointCm(
+            RivalPosCm.X + TrackRight.X * OffsetCm,
+            RivalPosCm.Y + TrackRight.Y * OffsetCm,
+            RivalPosCm.Z);
+        const FRotationMatrix LisMat(ListenerRot);
+        const FVector LisRight = LisMat.GetScaledAxis(EAxis::Y);
+        const FVector RelM = (WallPointCm - ListenerPosCm) * 0.01;
+        const double RelDistM = FMath::Max(RelM.Size(), 1.5);
+        OutWallPan = float(FMath::Clamp((RelM | LisRight) / RelDistM, -1.0, 1.0));
+    };
+
     Sound.DistantPackBed = {};
     if (bTvAudioMode)
     {
@@ -1655,14 +1702,6 @@ void ATourDriver::PublishFocusedAudio()
                 V = FVector::ZeroVector;
             return V;
         };
-
-        // Slot 0: Focused car (never distance-culled).
-        const TourAudio::FDualAnchorGeometry FocusGeom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
-            FocusWorldPos, SafeVelMps(Focus), Focus->GetActorForwardVector(),
-            /*FocusPosCm=*/CamPos, CamPos, CamRot, ListenerVelMps);
-        const float FocusAudioDistM = float(FTourTvDirector::CompressBroadcastAudioDistanceM(FocusGeom.DistanceM));
-        FillRivalSlot(Sound.RivalSlots[0], FocusCarIndex, Focus, FocusGeom, FocusAudioDistM, 0.f);
-        int32 NextSlot = 1;
 
         struct FTvRivalCand
         {
@@ -1697,6 +1736,21 @@ void ATourDriver::PublishFocusedAudio()
             return A.ScoreDistM < B.ScoreDistM;
         });
 
+        // Slot 0: Focused car (never distance-culled; Wave 4.0A aligns FocusCar geometric occlusion parity!).
+        const TourAudio::FDualAnchorGeometry FocusGeom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
+            FocusWorldPos, SafeVelMps(Focus), Focus->GetActorForwardVector(),
+            /*FocusPosCm=*/CamPos, CamPos, CamRot, ListenerVelMps);
+        const float FocusAudioDistM = float(FTourTvDirector::CompressBroadcastAudioDistanceM(FocusGeom.DistanceM));
+        const float FocusOccl = TourAudio::ComputeRivalGeometricOcclusion(
+            CamPos, FocusWorldPos, Focus->Route, Focus->LastRoadEdge, Sound, ActiveCarPositions, /*SelfOtherIdx=*/0);
+        FillRivalSlot(Sound.RivalSlots[0], FocusCarIndex, Focus, FocusGeom, FocusAudioDistM, FocusOccl);
+        if (FocusAudioDistM < 55.f)
+        {
+            QueryRivalLocalWall(Focus->Route, Focus->LastRoadEdge, FocusWorldPos, CamPos, CamRot,
+                Sound.RivalSlots[0].WallDistM, Sound.RivalSlots[0].WallPan);
+        }
+        int32 NextSlot = 1;
+
         LastAudioRivalIndices.Reset();
         LastAudioRivalIndices.Add(FocusCarIndex);
         const int32 ExtraCount = FMath::Min(Candidates.Num(), TourSound::MaxRivals - 1);
@@ -1715,14 +1769,20 @@ void ATourDriver::PublishFocusedAudio()
             const float Occl = TourAudio::ComputeRivalGeometricOcclusion(
                 CamPos, C.CarPos, Focus->Route, Focus->LastRoadEdge, Sound, ActiveCarPositions, -1);
             FillRivalSlot(Sound.RivalSlots[NextSlot], C.CarIndex, C.Car, Geom, FinalDistM, Occl);
+            if (NextSlot < TourSound::MaxHeroRivals && FinalDistM < 55.f)
+            {
+                QueryRivalLocalWall(Focus->Route, C.Car->LastRoadEdge, C.CarPos, CamPos, CamRot,
+                    Sound.RivalSlots[NextSlot].WallDistM, Sound.RivalSlots[NextSlot].WallPan);
+            }
             ++NextSlot;
         }
         Sound.NumRivals = uint8(NextSlot);
 
-        // Audio 3.0B Pillar 5: Aggregate overflow cars (#8..#N within 250 m) into 1-voice DistantPackBed.
+        // Audio 3.0B Pillar 5 + Wave 4.0A: Aggregate overflow cars (#8..#N within 250 m) with split EnergyL/EnergyR stereo width.
         if (Candidates.Num() > ExtraCount)
         {
-            double EnergySum = 0.0, PanNum = 0.0, RpmNum = 0.0, LoadNum = 0.0, DistNum = 0.0, WetNum = 0.0;
+            double EnergySum = 0.0, EnergyLSum = 0.0, EnergyRSum = 0.0;
+            double PanNum = 0.0, RpmNum = 0.0, LoadNum = 0.0, DistNum = 0.0, WetNum = 0.0;
             uint8 OverflowCnt = 0u;
             const FRotationMatrix TvMat(CamRot);
             const FVector TvRight = TvMat.GetScaledAxis(EAxis::Y);
@@ -1737,6 +1797,8 @@ void ATourDriver::PublishFocusedAudio()
                 const double Pan = FMath::Clamp((RelM | TvRight) / FMath::Max(C.DistToCamM, 1.5), -1.0, 1.0);
                 const TourSound::FFrame& Src = C.Car->LastSoundFrame;
                 EnergySum += W;
+                EnergyLSum += W * (0.5 * (1.0 - Pan));
+                EnergyRSum += W * (0.5 * (1.0 + Pan));
                 PanNum += W * Pan;
                 RpmNum += W * double(Src.Rpm);
                 LoadNum += W * double(Src.Throttle);
@@ -1748,6 +1810,8 @@ void ATourDriver::PublishFocusedAudio()
             {
                 Sound.DistantPackBed.CarCount = OverflowCnt;
                 Sound.DistantPackBed.Energy = float(FMath::Clamp(EnergySum, 0.0, 2.5));
+                Sound.DistantPackBed.EnergyL = float(FMath::Clamp(EnergyLSum, 0.0, 2.5));
+                Sound.DistantPackBed.EnergyR = float(FMath::Clamp(EnergyRSum, 0.0, 2.5));
                 Sound.DistantPackBed.Pan = float(FMath::Clamp(PanNum / EnergySum, -1.0, 1.0));
                 Sound.DistantPackBed.MeanRpm = float(FMath::Clamp(RpmNum / EnergySum, 1200.0, 9200.0));
                 Sound.DistantPackBed.MeanLoad = float(FMath::Clamp(LoadNum / EnergySum, 0.0, 1.0));
@@ -1812,12 +1876,18 @@ void ATourDriver::PublishFocusedAudio()
             const float Occl = TourAudio::ComputeRivalGeometricOcclusion(
                 CamPos, C.CarPos, Focus->Route, Focus->LastRoadEdge, Sound, ActiveCarPositions, -1);
             FillRivalSlot(Sound.RivalSlots[S], C.CarIndex, Car, Geom, Geom.DistanceM, Occl);
+            if (S < TourSound::MaxHeroRivals && Geom.DistanceM < 55.f)
+            {
+                QueryRivalLocalWall(Focus->Route, Car->LastRoadEdge, C.CarPos, CamPos, CamRot,
+                    Sound.RivalSlots[S].WallDistM, Sound.RivalSlots[S].WallPan);
+            }
         }
 
-        // Audio 3.0B Pillar 5: Aggregate distant pack cars (#8..#N within 250 m) into 1-voice DistantPackBed.
+        // Audio 3.0B Pillar 5 + Wave 4.0A: Aggregate distant pack cars (#8..#N within 250 m) with split EnergyL/EnergyR stereo width.
         if (Candidates.Num() > Selected)
         {
-            double EnergySum = 0.0, PanNum = 0.0, RpmNum = 0.0, LoadNum = 0.0, DistNum = 0.0, WetNum = 0.0;
+            double EnergySum = 0.0, EnergyLSum = 0.0, EnergyRSum = 0.0;
+            double PanNum = 0.0, RpmNum = 0.0, LoadNum = 0.0, DistNum = 0.0, WetNum = 0.0;
             uint8 OverflowCnt = 0u;
             const FRotationMatrix CamMat(CamRot);
             const FVector CamRight = CamMat.GetScaledAxis(EAxis::Y);
@@ -1832,6 +1902,8 @@ void ATourDriver::PublishFocusedAudio()
                 const double Pan = FMath::Clamp((RelM | CamRight) / FMath::Max(C.DistM, 1.5), -1.0, 1.0);
                 const TourSound::FFrame& Src = C.Car->LastSoundFrame;
                 EnergySum += W;
+                EnergyLSum += W * (0.5 * (1.0 - Pan));
+                EnergyRSum += W * (0.5 * (1.0 + Pan));
                 PanNum += W * Pan;
                 RpmNum += W * double(Src.Rpm);
                 LoadNum += W * double(Src.Throttle);
@@ -1843,6 +1915,8 @@ void ATourDriver::PublishFocusedAudio()
             {
                 Sound.DistantPackBed.CarCount = OverflowCnt;
                 Sound.DistantPackBed.Energy = float(FMath::Clamp(EnergySum, 0.0, 2.5));
+                Sound.DistantPackBed.EnergyL = float(FMath::Clamp(EnergyLSum, 0.0, 2.5));
+                Sound.DistantPackBed.EnergyR = float(FMath::Clamp(EnergyRSum, 0.0, 2.5));
                 Sound.DistantPackBed.Pan = float(FMath::Clamp(PanNum / EnergySum, -1.0, 1.0));
                 Sound.DistantPackBed.MeanRpm = float(FMath::Clamp(RpmNum / EnergySum, 1200.0, 9200.0));
                 Sound.DistantPackBed.MeanLoad = float(FMath::Clamp(LoadNum / EnergySum, 0.0, 1.0));

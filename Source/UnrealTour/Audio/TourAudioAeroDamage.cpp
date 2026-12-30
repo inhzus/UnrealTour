@@ -53,7 +53,12 @@ void FVoice::RenderAeroWindSubBlock(int32 Count)
         ? FMath::Clamp(State.AirDensityRatio, WF::DensityRatioMin, WF::DensityRatioMax)
         : 1.0f;
     const float SubDt = Dt * float(Count);
-    const float HoodAmt = Unit(State.Hood);
+    // Audio 4.0 Wave 4.0A: 6-camera physical aero wind weights (Roof = max open-air exposure, zero cabin boom;
+    // Bumper = strong ground-effect floor seal & clean airflow; Onboard = max cabin boom & windshield LPF).
+    const float HoodAmt = Unit(Persp.Enclosure);
+    const float CabinBoomAmt = Unit(Persp.CabinWindBoom);
+    const float OpenWindExp = FMath::Clamp(Persp.OpenWindExposure, 0.f, 1.25f);
+    const float RoadProx = Unit(Persp.RoadProximity);
     const float GustAlpha = Unit(FMath::IsFinite(State.WindGustAlpha) ? State.WindGustAlpha : 0.f);
     const float CrosswindMps = FMath::IsFinite(State.AmbientCrosswindMps) ? FMath::Clamp(State.AmbientCrosswindMps, -40.f, 40.f) : 0.f;
 
@@ -130,12 +135,12 @@ void FVoice::RenderAeroWindSubBlock(int32 Count)
     const float GustGainMul = bApplyAllWeatherGust ? (1.f + WF::GustCouplingDepth * GustAlpha) : 1.f;
     const double WindStep = double(FMath::Clamp(0.72f + 0.65f * V, 0.70f, 1.50f)) * double(RateScale);
     const float BaseGain = AA::WindBaseGain * V * (0.55f + 0.85f * V) * DensityRatio * GustGainMul
-        * (1.f + AA::WindHoodBoost * HoodAmt) * LaminarDrop * PullOutBoost;
+        * (1.f + AA::WindHoodBoost * CabinBoomAmt + 0.14f * FMath::Max(OpenWindExp - 1.f, 0.f)) * LaminarDrop * PullOutBoost;
 
     const float GustLpCoef = ComputeOnePoleLpCoef(Rate, AA::WindGustLpHz);
     const float AirSheenGain = FMath::SmoothStep(AA::AirSheenMinKph, AA::AirSheenFullKph, AirSpeedKph)
         * (bGT3 ? AA::AirSheenGainGt3 : AA::AirSheenGainEv) * DensityRatio * GustGainMul
-        * FMath::Lerp(1.f + DA::ChaseOpenSheenGain, 0.72f, HoodAmt) * LaminarDrop * PullOutBoost;
+        * FMath::Lerp(0.72f, 1.f + DA::ChaseOpenSheenGain, FMath::Clamp(OpenWindExp, 0.f, 1.15f)) * LaminarDrop * PullOutBoost;
     const float AirHpCoef = ComputeOnePoleLpCoef(Rate, AA::AirSheenHpHz);
 
     // Layer B: Slipstream dirty-air buffeting (strictly 0 cycles when AeroDraft < 0.01)
@@ -206,15 +211,15 @@ void FVoice::RenderAeroWindSubBlock(int32 Count)
     if (AeroDsp.GroundSealEnv < 1e-4f && TargetSeal <= 0.f) AeroDsp.GroundSealEnv = 0.f;
     const bool bRunGroundSeal = (AeroDsp.GroundSealEnv > TA::ActiveGainEpsilon);
     const float GroundSealGain = bRunGroundSeal
-        ? (AeroDsp.GroundSealEnv * GE::SealGain * FMath::Lerp(1.f, GE::SealHoodBoost, HoodAmt)) : 0.f;
+        ? (AeroDsp.GroundSealEnv * GE::SealGain * FMath::Lerp(1.f, GE::SealHoodBoost, FMath::Max(HoodAmt, RoadProx))) : 0.f;
 
     // Layer D: Perspective physical split
-    const bool bRunHoodWind = (HoodAmt > 0.01f);
+    const bool bRunHoodWind = (CabinBoomAmt > 0.01f);
     const float CabinLpCoef = bRunHoodWind ? ComputeOnePoleLpCoef(Rate, DA::CabinWindLpHz) : 0.f;
-    const float CabinBoomGain = bRunHoodWind ? (HoodAmt * DA::CabinBoomGain * BaseGain) : 0.f;
-    const float CabinLpMix = HoodAmt * DA::CabinWindLpBlend;
-    const float ChaseOpenCoef = (!bRunHoodWind || HoodAmt < 0.99f) ? ComputeOnePoleLpCoef(Rate, DA::ChaseOpenHpHz) : 0.f;
-    const float ChaseOpenMix = (1.f - HoodAmt) * DA::ChaseOpenSheenGain;
+    const float CabinBoomGain = bRunHoodWind ? (CabinBoomAmt * DA::CabinBoomGain * BaseGain) : 0.f;
+    const float CabinLpMix = CabinBoomAmt * DA::CabinWindLpBlend;
+    const float ChaseOpenCoef = (OpenWindExp > 0.01f) ? ComputeOnePoleLpCoef(Rate, DA::ChaseOpenHpHz) : 0.f;
+    const float ChaseOpenMix = OpenWindExp * DA::ChaseOpenSheenGain;
 
     for (int32 I = 0; I < Count; ++I)
     {

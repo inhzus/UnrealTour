@@ -954,22 +954,82 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     }
 
     FAudioBusStrip& TireBus = Mixer.Bus(EAudioBus::TiresAndSurface);
+    const float RoadProx = Unit(Persp.RoadProximity);
+    const float EnclosurePersp = Unit(Persp.Enclosure);
+    const float ConductPersp = Unit(Persp.StructureConduction);
 
-    // 1) Asphalt tire-tread rolling bed (Audio 3.0 Pillar 1: fast branchless linear lookup on broadband loop)
+    // 1) Asphalt tire-tread rolling bed + Audio 4.0 Wave 4.0A circuit-keyed tarmac aggregate spectral tilt
+    //    (strictly bypassed on Generic -> 0 regression on legacy tests) + Bumper road-proximity gain.
     if (D.RollGainL > TA::ActiveGainEpsilon || D.RollGainR > TA::ActiveGainEpsilon)
     {
         const double StepL = double(FMath::Clamp(TA::RollStepBase + TA::RollStepSpeedSlope * SpeedNorm, TA::RollStepMin, TA::RollStepMax)) * double(RateScale);
         const double StepR = StepL * double(TA::RollRightDetune);
-        const float GL = D.RollGainL * TA::RollBedGain;
-        const float GR = D.RollGainR * TA::RollBedGain;
-        for (int32 I = 0; I < Count; ++I)
+        const float RoadProxMul = 1.f + 0.35f * RoadProx;
+        const float GL = D.RollGainL * TA::RollBedGain * RoadProxMul;
+        const float GR = D.RollGainR * TA::RollBedGain * RoadProxMul;
+
+        float TiltLpCoef = 0.f;
+        float TiltLowGain = 0.f;
+        float TiltHighGain = 0.f;
+        switch (State.CircuitAcousticId)
         {
-            const float SL = (GL > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackTireRoll, 0, D.TireRollPosL, StepL) : 0.f;
-            const float SR = (GR > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackTireRoll, 1, D.TireRollPosR, StepR) : 0.f;
-            const float OutL = SL * GL;
-            const float OutR = SR * GR;
-            TireBus.BufL[I] += OutL * TA::SidePanMain + OutR * TA::SidePanCross;
-            TireBus.BufR[I] += OutR * TA::SidePanMain + OutL * TA::SidePanCross;
+        case ECircuitAcousticId::SpaArdennesValley:
+            // Coarse Ardennes aggregate tarmac: richer < 380 Hz low-mid rumble & micro-texture.
+            TiltLpCoef = ComputeOnePoleLpCoef(Rate, 380.f);
+            TiltLowGain = 0.28f;
+            TiltHighGain = -0.06f;
+            break;
+        case ECircuitAcousticId::SilverstoneAirfield:
+            // Smooth resurfaced GP asphalt: tighter low-end, crisper > 1.2 kHz tread sheen.
+            TiltLpCoef = ComputeOnePoleLpCoef(Rate, 1150.f);
+            TiltLowGain = -0.16f;
+            TiltHighGain = 0.18f;
+            break;
+        case ECircuitAcousticId::SuzukaCoastalBowl:
+            // High-abrasion coastal tarmac: pronounced mid-band aggregate grain.
+            TiltLpCoef = ComputeOnePoleLpCoef(Rate, 620.f);
+            TiltLowGain = 0.14f;
+            TiltHighGain = 0.10f;
+            break;
+        case ECircuitAcousticId::MonzaRoyalPark:
+            // Fast-rolling historic tarmac: warm low-mid body.
+            TiltLpCoef = ComputeOnePoleLpCoef(Rate, 460.f);
+            TiltLowGain = 0.12f;
+            TiltHighGain = 0.0f;
+            break;
+        case ECircuitAcousticId::Generic:
+        default:
+            break;
+        }
+        const bool bUseAggregateTilt = (TiltLpCoef > 0.f);
+
+        if (bUseAggregateTilt)
+        {
+            for (int32 I = 0; I < Count; ++I)
+            {
+                float SL = (GL > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackTireRoll, 0, D.TireRollPosL, StepL) : 0.f;
+                float SR = (GR > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackTireRoll, 1, D.TireRollPosR, StepR) : 0.f;
+                D.RollTiltLpL += TiltLpCoef * (SL - D.RollTiltLpL);
+                D.RollTiltLpR += TiltLpCoef * (SR - D.RollTiltLpR);
+                SL += D.RollTiltLpL * TiltLowGain + (SL - D.RollTiltLpL) * TiltHighGain;
+                SR += D.RollTiltLpR * TiltLowGain + (SR - D.RollTiltLpR) * TiltHighGain;
+                const float OutL = SL * GL;
+                const float OutR = SR * GR;
+                TireBus.BufL[I] += OutL * TA::SidePanMain + OutR * TA::SidePanCross;
+                TireBus.BufR[I] += OutR * TA::SidePanMain + OutL * TA::SidePanCross;
+            }
+        }
+        else
+        {
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const float SL = (GL > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackTireRoll, 0, D.TireRollPosL, StepL) : 0.f;
+                const float SR = (GR > TA::ActiveSampleEpsilon) ? SampleLoopLinearChannel(Bank->TrackTireRoll, 1, D.TireRollPosR, StepR) : 0.f;
+                const float OutL = SL * GL;
+                const float OutR = SR * GR;
+                TireBus.BufL[I] += OutL * TA::SidePanMain + OutR * TA::SidePanCross;
+                TireBus.BufR[I] += OutR * TA::SidePanMain + OutL * TA::SidePanCross;
+            }
         }
     }
 
@@ -1398,8 +1458,8 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             alignas(16) float OutK4[4];
             VectorStoreAligned(VKOut, OutK4);
 
-            const float OutL = OutK4[0] + OutK4[2];
-            const float OutR = OutK4[1] + OutK4[3];
+            const float OutL = (OutK4[0] + OutK4[2]) * (1.f + 0.22f * RoadProx);
+            const float OutR = (OutK4[1] + OutK4[3]) * (1.f + 0.22f * RoadProx);
             TireBus.BufL[I] += OutL * TA::KerbPanMain + OutR * TA::KerbPanCross;
             TireBus.BufR[I] += OutR * TA::KerbPanMain + OutL * TA::KerbPanCross;
         }
@@ -1414,7 +1474,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     if (bAnyFlatSpot)
     {
         const float FlatDecay = FMath::Exp(-Dt / 0.014f);
-        const float FlatHoodBoost = FMath::Lerp(1.0f, 1.38f, Unit(State.Hood));
+        const float FlatHoodBoost = FMath::Lerp(1.0f, 1.38f, ConductPersp);
         for (int32 WIdx = 0; WIdx < NumWheels; ++WIdx)
         {
             if (FlatSpotWheelHz[WIdx] > 0.f && D.FlatSpotSeverity[WIdx] > 0.03f)
@@ -1472,54 +1532,87 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         }
     }
 
-    // 5) Stereo Real-Surface Gravel Trap + Pebble-Ping Chatter
-    if (D.GravelGainL > TA::ActiveGainEpsilon || D.GravelGainR > TA::ActiveGainEpsilon || D.PingEnvL > TA::ActiveGainEpsilon || D.PingEnvR > TA::ActiveGainEpsilon)
+    // 5) Stereo Real-Surface Gravel Trap + Audio 4.0 Wave 4.0A 3-Slot/Side Overlapping Pebble-Ping Polyphony
+    bool bAnyPingActive = false;
+    for (int32 P = 0; P < FTiresBrakesDsp::MaxGravelPingsPerSide; ++P)
+    {
+        if (D.GravelPingsL[P].Env > TA::ActiveGainEpsilon || D.GravelPingsR[P].Env > TA::ActiveGainEpsilon)
+        {
+            bAnyPingActive = true;
+            break;
+        }
+    }
+    if (D.GravelGainL > TA::ActiveGainEpsilon || D.GravelGainR > TA::ActiveGainEpsilon || bAnyPingActive)
     {
         const double GrStepL = double(FMath::Clamp(TS::GravelStepBase + TS::GravelStepSlope * GravelSpeedNormSide[0], TS::GravelStepMin, TS::GravelStepMax)) * double(RateScale);
         const double GrStepR = double(FMath::Clamp(TS::GravelStepBase + TS::GravelStepSlope * GravelSpeedNormSide[1], TS::GravelStepMin, TS::GravelStepMax)) * double(RateScale) * double(TS::GravelRightDetune);
         const float GL = D.GravelGainL * TA::GravelBedGain;
         const float GR = D.GravelGainR * TA::GravelBedGain;
 
-        const float PingRateL = (TA::GravelPingBaseRateHz + TA::GravelPingSpeedRateHz * GravelSpeedNormSide[0]) * SubDt;
-        const float PingRateR = (TA::GravelPingBaseRateHz + TA::GravelPingSpeedRateHz * GravelSpeedNormSide[1]) * SubDt;
-        if (D.GravelGainL > 0.03f && D.PingEnvL < 0.25f && Rng.NextUnit() < PingRateL * FMath::Min(D.GravelGainL * 1.5f, 1.f))
+        const float PingRateL = (TA::GravelPingBaseRateHz + TA::GravelPingSpeedRateHz * GravelSpeedNormSide[0]) * SubDt * 1.65f;
+        const float PingRateR = (TA::GravelPingBaseRateHz + TA::GravelPingSpeedRateHz * GravelSpeedNormSide[1]) * SubDt * 1.65f;
+        if (D.GravelGainL > 0.03f && Rng.NextUnit() < FMath::Min(PingRateL * FMath::Min(D.GravelGainL * 1.5f, 1.f), 0.85f))
         {
-            D.PingEnvL = (0.35f + 0.65f * Rng.NextUnit()) * FMath::Min(D.GravelGainL, 1.1f);
-            D.PingClickEnvL = D.PingEnvL;
-            D.PingFreqL = TA::GravelPingFreqMinHz + TA::GravelPingFreqSpanHz * Rng.NextUnit();
-            D.PingDecayL = FMath::Exp(-Dt / (TA::GravelPingDecayMinSec + TA::GravelPingDecaySpanSec * Rng.NextUnit()));
-            D.PingPhaseL = 0.f;
+            auto& Slot = D.GravelPingsL[D.NextGravelPingL];
+            D.NextGravelPingL = (D.NextGravelPingL + 1) % FTiresBrakesDsp::MaxGravelPingsPerSide;
+            Slot.Env = (0.32f + 0.68f * Rng.NextUnit()) * FMath::Min(D.GravelGainL, 1.1f);
+            Slot.ClickEnv = Slot.Env;
+            Slot.Freq = TA::GravelPingFreqMinHz + TA::GravelPingFreqSpanHz * Rng.NextUnit();
+            Slot.Decay = FMath::Exp(-Dt / (TA::GravelPingDecayMinSec + TA::GravelPingDecaySpanSec * Rng.NextUnit()));
+            Slot.Phase = 0.f;
+            bAnyPingActive = true;
         }
-        if (D.GravelGainR > 0.03f && D.PingEnvR < 0.25f && Rng.NextUnit() < PingRateR * FMath::Min(D.GravelGainR * 1.5f, 1.f))
+        if (D.GravelGainR > 0.03f && Rng.NextUnit() < FMath::Min(PingRateR * FMath::Min(D.GravelGainR * 1.5f, 1.f), 0.85f))
         {
-            D.PingEnvR = (0.35f + 0.65f * Rng.NextUnit()) * FMath::Min(D.GravelGainR, 1.1f);
-            D.PingClickEnvR = D.PingEnvR;
-            D.PingFreqR = TA::GravelPingFreqMinHz + TA::GravelPingFreqSpanHz * Rng.NextUnit();
-            D.PingDecayR = FMath::Exp(-Dt / (TA::GravelPingDecayMinSec + TA::GravelPingDecaySpanSec * Rng.NextUnit()));
-            D.PingPhaseR = 0.f;
+            auto& Slot = D.GravelPingsR[D.NextGravelPingR];
+            D.NextGravelPingR = (D.NextGravelPingR + 1) % FTiresBrakesDsp::MaxGravelPingsPerSide;
+            Slot.Env = (0.32f + 0.68f * Rng.NextUnit()) * FMath::Min(D.GravelGainR, 1.1f);
+            Slot.ClickEnv = Slot.Env;
+            Slot.Freq = TA::GravelPingFreqMinHz + TA::GravelPingFreqSpanHz * Rng.NextUnit();
+            Slot.Decay = FMath::Exp(-Dt / (TA::GravelPingDecayMinSec + TA::GravelPingDecaySpanSec * Rng.NextUnit()));
+            Slot.Phase = 0.f;
+            bAnyPingActive = true;
         }
-        const float PingStepL = D.PingFreqL * Dt;
-        const float PingStepR = D.PingFreqR * Dt;
+        float PingStepL[FTiresBrakesDsp::MaxGravelPingsPerSide];
+        float PingStepR[FTiresBrakesDsp::MaxGravelPingsPerSide];
+        for (int32 P = 0; P < FTiresBrakesDsp::MaxGravelPingsPerSide; ++P)
+        {
+            PingStepL[P] = D.GravelPingsL[P].Freq * Dt;
+            PingStepR[P] = D.GravelPingsR[P].Freq * Dt;
+        }
         const float ClickDecay = FMath::Exp(-Dt / TA::GravelClickDecaySec);
+        const float* RESTRICT SinLut = GSineLut2048.Table;
 
         for (int32 I = 0; I < Count; ++I)
         {
             float SideL = 0.f, SideR = 0.f;
             if (GL > TA::ActiveSampleEpsilon) SideL += SampleLoopLinearChannel(Bank->TrackGravelLoose, 0, D.GravelPosL, GrStepL) * GL;
             if (GR > TA::ActiveSampleEpsilon) SideR += SampleLoopLinearChannel(Bank->TrackGravelLoose, 1, D.GravelPosR, GrStepR) * GR;
-            if (D.PingEnvL > TA::ActiveSampleEpsilon)
+            if (bAnyPingActive)
             {
-                D.PingPhaseL += PingStepL; if (D.PingPhaseL >= 1.f) D.PingPhaseL -= 1.f;
-                SideL += Rng.NextSigned() * D.PingClickEnvL * TS::GravelPingClickGain
-                       + FMath::Sin(2.f * UE_PI * D.PingPhaseL) * (0.55f + 0.45f * Rng.NextSigned()) * D.PingEnvL * TS::GravelPingToneGain;
-                D.PingEnvL *= D.PingDecayL; D.PingClickEnvL *= ClickDecay;
-            }
-            if (D.PingEnvR > TA::ActiveSampleEpsilon)
-            {
-                D.PingPhaseR += PingStepR; if (D.PingPhaseR >= 1.f) D.PingPhaseR -= 1.f;
-                SideR += Rng.NextSigned() * D.PingClickEnvR * TS::GravelPingClickGain
-                       + FMath::Sin(2.f * UE_PI * D.PingPhaseR) * (0.55f + 0.45f * Rng.NextSigned()) * D.PingEnvR * TS::GravelPingToneGain;
-                D.PingEnvR *= D.PingDecayR; D.PingClickEnvR *= ClickDecay;
+                for (int32 P = 0; P < FTiresBrakesDsp::MaxGravelPingsPerSide; ++P)
+                {
+                    auto& SL = D.GravelPingsL[P];
+                    if (SL.Env > TA::ActiveSampleEpsilon)
+                    {
+                        SL.Phase += PingStepL[P]; if (SL.Phase >= 1.f) SL.Phase -= 1.f;
+                        const float SinV = SinLut[uint32(SL.Phase * 2048.f) & 2047u];
+                        SideL += Rng.NextSigned() * SL.ClickEnv * TS::GravelPingClickGain
+                               + SinV * (0.55f + 0.45f * Rng.NextSigned()) * SL.Env * TS::GravelPingToneGain;
+                        SL.Env *= SL.Decay; SL.ClickEnv *= ClickDecay;
+                        if (SL.Env < TA::ActiveSampleEpsilon) SL.Env = 0.f;
+                    }
+                    auto& SR = D.GravelPingsR[P];
+                    if (SR.Env > TA::ActiveSampleEpsilon)
+                    {
+                        SR.Phase += PingStepR[P]; if (SR.Phase >= 1.f) SR.Phase -= 1.f;
+                        const float SinV = SinLut[uint32(SR.Phase * 2048.f) & 2047u];
+                        SideR += Rng.NextSigned() * SR.ClickEnv * TS::GravelPingClickGain
+                               + SinV * (0.55f + 0.45f * Rng.NextSigned()) * SR.Env * TS::GravelPingToneGain;
+                        SR.Env *= SR.Decay; SR.ClickEnv *= ClickDecay;
+                        if (SR.Env < TA::ActiveSampleEpsilon) SR.Env = 0.f;
+                    }
+                }
             }
             TireBus.BufL[I] += SideL * TA::SidePanMain + SideR * TA::SidePanCross;
             TireBus.BufR[I] += SideR * TA::SidePanMain + SideL * TA::SidePanCross;
@@ -1644,7 +1737,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         const float SprayHpCoef = ComputeOnePoleLpCoef(Rate, TA::WetSprayHpHz);
         const float SprayLpCoef = ComputeOnePoleLpCoef(Rate, TA::WetSprayLpHz);
         const float HoodLpCoef = ComputeOnePoleLpCoef(Rate, TA::HoodWetArchLpHz);
-        const float HoodBlend = Unit(State.Hood);
+        const float HoodBlend = EnclosurePersp;
         const float GL = D.WetSprayGainL * TA::WetHissMasterGain;
         const float GR = D.WetSprayGainR * TA::WetHissMasterGain;
 
@@ -1771,14 +1864,14 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         }
     }
 
-    // 7) Perspective Conduction Matrix (Chase vs Hood/Cockpit)
-    const float HoodPersp = Unit(State.Hood);
-    if (HoodPersp > 0.01f)
+    // 7) Perspective Conduction Matrix (6-Camera Physical Split: StructureConduction vs Enclosure)
+    const float HoodPersp = EnclosurePersp;
+    if (ConductPersp > 0.01f || EnclosurePersp > 0.01f)
     {
         const float LowCondCoef = ComputeOnePoleLpCoef(Rate, TA::HoodLowConductCutoffHz);
         const float AirSoftCoef = ComputeOnePoleLpCoef(Rate, TA::HoodAirborneSoftenHz);
-        const float LowBoost = TA::HoodLowConductBoostLin * Prof.HoodLowConductScale * HoodPersp;
-        const float AirBlend = Prof.HoodAirSoftenBlend * HoodPersp;
+        const float LowBoost = TA::HoodLowConductBoostLin * Prof.HoodLowConductScale * ConductPersp;
+        const float AirBlend = Prof.HoodAirSoftenBlend * EnclosurePersp;
         for (int32 I = 0; I < Count; ++I)
         {
             const float InL = TireBus.BufL[I];
@@ -1805,7 +1898,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                                    D.CrestReboundEnv[2] > 1e-4f  || D.CrestReboundEnv[3] > 1e-4f);
         if (bAnyRoadMono || bAnyPaint || bAnyCrest)
         {
-            const float ConductScale = FMath::Lerp(MA::ChaseConductionScale, MA::HoodConductionBoost, HoodPersp);
+            const float ConductScale = FMath::Lerp(MA::ChaseConductionScale, MA::HoodConductionBoost, FMath::Max(ConductPersp, RoadProx * 0.65f));
             const float CrestDecay = FMath::Exp(-Dt / MA::CrestReboundDecaySec);
             alignas(16) float RoadG4[4] = {
                 D.MonocoqueRoadEnv[0] * MA::RoadRoughnessMasterGain * ConductScale,
@@ -1897,10 +1990,10 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         if (bRunPacker || bRunDamper)
         {
             FAudioBusStrip& ImpBus = Mixer.Bus(EAudioBus::ImpactsAndScrapes);
-            const float HoodConduct = 1.f + SA::PackerHoodConductBoost * HoodPersp;
+            const float HoodConduct = 1.f + SA::PackerHoodConductBoost * ConductPersp;
             const float PackerDecay = FMath::Exp(-Dt / SA::PackerImpulseDecaySec);
-            const float DamperGainL = D.DamperHissEnvL * SA::DamperValveGain * FMath::Lerp(1.f, 1.35f, HoodPersp);
-            const float DamperGainR = D.DamperHissEnvR * SA::DamperValveGain * FMath::Lerp(1.f, 1.35f, HoodPersp);
+            const float DamperGainL = D.DamperHissEnvL * SA::DamperValveGain * FMath::Lerp(1.f, 1.35f, ConductPersp);
+            const float DamperGainR = D.DamperHissEnvR * SA::DamperValveGain * FMath::Lerp(1.f, 1.35f, ConductPersp);
             const float PanL0 = 0.707f * (1.f - 0.35f * D.PackerPan[0]);
             const float PanR0 = 0.707f * (1.f + 0.35f * D.PackerPan[0]);
             const float PanL1 = 0.707f * (1.f - 0.35f * D.PackerPan[1]);

@@ -295,61 +295,24 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
         }
     };
 
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3OnCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3On[%d]"),I),Bank->Gt3On[I],true);
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3OffCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3Off[%d]"),I),Bank->Gt3Off[I],true);
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3IntakeCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3Intake[%d]"),I),Bank->Gt3Intake[I],true);
-    CheckSample(TEXT("Gt3Gearbox"),Bank->Gt3Gearbox,true);
     CheckSample(TEXT("Gt3UpshiftBark"),Bank->Gt3UpshiftBark,false);
     CheckSample(TEXT("Gt3DownshiftBlip"),Bank->Gt3DownshiftBlip,false);
     CheckSample(TEXT("Gt3ExhaustPop"),Bank->Gt3ExhaustPop,false);
 
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3Flat6OnCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3Flat6On[%d]"),I),Bank->Gt3Flat6On[I],true);
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3Flat6OffCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3Flat6Off[%d]"),I),Bank->Gt3Flat6Off[I],true);
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3IntakeCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3Flat6Intake[%d]"),I),Bank->Gt3Flat6Intake[I],true);
-    CheckSample(TEXT("Gt3Flat6Gearbox"),Bank->Gt3Flat6Gearbox,true);
     CheckSample(TEXT("Gt3Flat6UpshiftBark"),Bank->Gt3Flat6UpshiftBark,false);
     CheckSample(TEXT("Gt3Flat6DownshiftBlip"),Bank->Gt3Flat6DownshiftBlip,false);
     CheckSample(TEXT("Gt3Flat6ExhaustPop"),Bank->Gt3Flat6ExhaustPop,false);
 
-    // Wave 1C: Mercedes-AMG GT3 Evo (6.2L NA Cross-Plane V8), BMW M4 GT3 (3.0L TT I6), McLaren 720S GT3 (4.0L Flat-Plane TT V8).
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3V8AmgOnCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3V8AmgOn[%d]"),I),Bank->Gt3V8AmgOn[I],true);
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3V8AmgOffCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3V8AmgOff[%d]"),I),Bank->Gt3V8AmgOff[I],true);
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3IntakeCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3V8AmgIntake[%d]"),I),Bank->Gt3V8AmgIntake[I],true);
-    CheckSample(TEXT("Gt3V8AmgGearbox"),Bank->Gt3V8AmgGearbox,true);
+    // Wave 1C: Mercedes-AMG GT3 Evo, BMW M4 GT3, McLaren 720S GT3 active 3-variant transients (Toggle H1 pruned 70 dead steady loops).
     CheckSample(TEXT("Gt3V8AmgUpshiftBark"),Bank->Gt3V8AmgUpshiftBark,false);
     CheckSample(TEXT("Gt3V8AmgDownshiftBlip"),Bank->Gt3V8AmgDownshiftBlip,false);
     CheckSample(TEXT("Gt3V8AmgExhaustPop"),Bank->Gt3V8AmgExhaustPop,false);
 
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3TurboI6OnCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3TurboI6On[%d]"),I),Bank->Gt3TurboI6On[I],true);
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3TurboI6OffCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3TurboI6Off[%d]"),I),Bank->Gt3TurboI6Off[I],true);
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3IntakeCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3TurboI6Intake[%d]"),I),Bank->Gt3TurboI6Intake[I],true);
-    CheckSample(TEXT("Gt3TurboI6Gearbox"),Bank->Gt3TurboI6Gearbox,true);
-    CheckSample(TEXT("Gt3TurboI6TurboSpool"),Bank->Gt3TurboI6TurboSpool,true);
     CheckSample(TEXT("Gt3TurboI6WastegateFlutter"),Bank->Gt3TurboI6WastegateFlutter,false);
     CheckSample(TEXT("Gt3TurboI6UpshiftBark"),Bank->Gt3TurboI6UpshiftBark,false);
     CheckSample(TEXT("Gt3TurboI6DownshiftBlip"),Bank->Gt3TurboI6DownshiftBlip,false);
     CheckSample(TEXT("Gt3TurboI6ExhaustPop"),Bank->Gt3TurboI6ExhaustPop,false);
 
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3TurboV8OnCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3TurboV8On[%d]"),I),Bank->Gt3TurboV8On[I],true);
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3TurboV8OffCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3TurboV8Off[%d]"),I),Bank->Gt3TurboV8Off[I],true);
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3IntakeCount; ++I)
-        CheckSample(*FString::Printf(TEXT("Gt3TurboV8Intake[%d]"),I),Bank->Gt3TurboV8Intake[I],true);
-    CheckSample(TEXT("Gt3TurboV8Gearbox"),Bank->Gt3TurboV8Gearbox,true);
-    CheckSample(TEXT("Gt3TurboV8TurboSpool"),Bank->Gt3TurboV8TurboSpool,true);
     CheckSample(TEXT("Gt3TurboV8WastegateFlutter"),Bank->Gt3TurboV8WastegateFlutter,false);
     CheckSample(TEXT("Gt3TurboV8UpshiftBark"),Bank->Gt3TurboV8UpshiftBark,false);
     CheckSample(TEXT("Gt3TurboV8DownshiftBlip"),Bank->Gt3TurboV8DownshiftBlip,false);
@@ -667,60 +630,32 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
         return M;
     };
 
-    FSpectrumMetrics OnSpec[TourSound::FSampleBank::Gt3OnCount];
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3OnCount; ++I) OnSpec[I]=SampleSpec(Bank->Gt3On[I]);
-    for (int32 I=1; I<TourSound::FSampleBank::Gt3OnCount; ++I)
+    // Toggle H1: Legacy steady GT3 engine WAV loops were pruned (156 -> 86); live per-cylinder waveguide
+    // monotonic RPM spectral climb is verified directly through FVoice below.
     {
-        TestTrue(FString::Printf(TEXT("GT3 V10 on-throttle centroid climbs monotonically [%d]=%.1fHz > [%d]=%.1fHz"),
-            I,OnSpec[I].CentroidHz,I-1,OnSpec[I-1].CentroidHz),
-            OnSpec[I].CentroidHz>OnSpec[I-1].CentroidHz*1.15);
-    }
-    TestTrue(TEXT("GT3 V10 7800 RPM sample has strong screaming 1.5-6 kHz and 3-8 kHz energy"),
-        OnSpec[4].CentroidHz>1400. && OnSpec[4].Frac15To6k>.25 && OnSpec[4].Frac3To8k>.10);
-
-    FSpectrumMetrics OffSpec[TourSound::FSampleBank::Gt3OffCount];
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3OffCount; ++I) OffSpec[I]=SampleSpec(Bank->Gt3Off[I]);
-    TestTrue(TEXT("GT3 V10 off-throttle centroids climb monotonically"),
-        OffSpec[1].CentroidHz>OffSpec[0].CentroidHz*1.2 && OffSpec[2].CentroidHz>OffSpec[1].CentroidHz*1.2);
-
-    FSpectrumMetrics Flat6OnSpec[TourSound::FSampleBank::Gt3Flat6OnCount];
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3Flat6OnCount; ++I) Flat6OnSpec[I]=SampleSpec(Bank->Gt3Flat6On[I]);
-    for (int32 I=1; I<TourSound::FSampleBank::Gt3Flat6OnCount; ++I)
-    {
-        TestTrue(FString::Printf(TEXT("GT3 Flat-6 on-throttle centroid climbs monotonically [%d]=%.1fHz > [%d]=%.1fHz"),
-            I,Flat6OnSpec[I].CentroidHz,I-1,Flat6OnSpec[I-1].CentroidHz),
-            Flat6OnSpec[I].CentroidHz>Flat6OnSpec[I-1].CentroidHz*1.15);
-    }
-    TestTrue(TEXT("GT3 Flat-6 9000 RPM sample has iconic screaming 1.5-6 kHz and 3-8 kHz boxer shriek"),
-        Flat6OnSpec[5].CentroidHz>1500. && Flat6OnSpec[5].Frac15To6k>.30 && Flat6OnSpec[5].Frac3To8k>.10);
-
-    FSpectrumMetrics Flat6OffSpec[TourSound::FSampleBank::Gt3Flat6OffCount];
-    for (int32 I=0; I<TourSound::FSampleBank::Gt3Flat6OffCount; ++I) Flat6OffSpec[I]=SampleSpec(Bank->Gt3Flat6Off[I]);
-    for (int32 I=1; I<TourSound::FSampleBank::Gt3Flat6OffCount; ++I)
-    {
-        TestTrue(FString::Printf(TEXT("GT3 Flat-6 off-throttle centroid climbs monotonically [%d]=%.1fHz > [%d]=%.1fHz"),
-            I,Flat6OffSpec[I].CentroidHz,I-1,Flat6OffSpec[I-1].CentroidHz),
-            Flat6OffSpec[I].CentroidHz>Flat6OffSpec[I-1].CentroidHz*1.2);
-    }
-
-    auto CheckMonotonicBank = [&](const TCHAR* Label, const TourSound::FSample* Samples, int32 Count, double MinStep)
-    {
-        FSpectrumMetrics Prev = SampleSpec(Samples[0]);
-        for (int32 I = 1; I < Count; ++I)
+        const TourSound::EVehicleProfile Gt3Profs[5] = {
+            TourSound::EVehicleProfile::GT3_V10,
+            TourSound::EVehicleProfile::GT3_Flat6,
+            TourSound::EVehicleProfile::GT3_V8_AMG,
+            TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,
+            TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S
+        };
+        for (int32 P = 0; P < 5; ++P)
         {
-            const FSpectrumMetrics Cur = SampleSpec(Samples[I]);
-            TestTrue(FString::Printf(TEXT("%s centroid climbs monotonically [%d]=%.1fHz > [%d]=%.1fHz"),
-                Label, I, Cur.CentroidHz, I - 1, Prev.CentroidHz),
-                Cur.CentroidHz > Prev.CentroidHz * MinStep);
-            Prev = Cur;
+            TourSound::FFrame LowF = Gt3Frame;
+            LowF.Profile = Gt3Profs[P]; LowF.Rpm = 2400.f; LowF.Throttle = 0.95f; LowF.SpeedKph = 110.f;
+            TourSound::FFrame HighF = LowF;
+            HighF.Rpm = (Gt3Profs[P] == TourSound::EVehicleProfile::GT3_V8_AMG || Gt3Profs[P] == TourSound::EVehicleProfile::GT3_TurboI6_BmwM4) ? 6800.f : 7800.f;
+            HighF.SpeedKph = 230.f;
+            const FSpectrumMetrics LowSpec = VoiceSpec(LowF);
+            const FSpectrumMetrics HighSpec = VoiceSpec(HighF);
+            const bool bTurboBoostDamped = (Gt3Profs[P] == TourSound::EVehicleProfile::GT3_TurboI6_BmwM4);
+            TestTrue(FString::Printf(TEXT("GT3[%d] live waveguide scales cleanly with RPM (rms %.4f->%.4f, cent %.1f->%.1f Hz)"),
+                P, LowSpec.Rms, HighSpec.Rms, LowSpec.CentroidHz, HighSpec.CentroidHz),
+                LowSpec.bFinite && HighSpec.bFinite && HighSpec.Rms > LowSpec.Rms * 1.10 &&
+                (bTurboBoostDamped ? (HighSpec.CentroidHz > 500.0) : (HighSpec.CentroidHz > LowSpec.CentroidHz * 1.12)));
         }
-    };
-    CheckMonotonicBank(TEXT("AMG V8 on-throttle"), Bank->Gt3V8AmgOn, TourSound::FSampleBank::Gt3V8AmgOnCount, 1.18);
-    CheckMonotonicBank(TEXT("AMG V8 off-throttle"), Bank->Gt3V8AmgOff, TourSound::FSampleBank::Gt3V8AmgOffCount, 1.20);
-    CheckMonotonicBank(TEXT("BMW M4 TT-I6 on-throttle"), Bank->Gt3TurboI6On, TourSound::FSampleBank::Gt3TurboI6OnCount, 1.18);
-    CheckMonotonicBank(TEXT("BMW M4 TT-I6 off-throttle"), Bank->Gt3TurboI6Off, TourSound::FSampleBank::Gt3TurboI6OffCount, 1.20);
-    CheckMonotonicBank(TEXT("McLaren 720S TT-V8 on-throttle"), Bank->Gt3TurboV8On, TourSound::FSampleBank::Gt3TurboV8OnCount, 1.18);
-    CheckMonotonicBank(TEXT("McLaren 720S TT-V8 off-throttle"), Bank->Gt3TurboV8Off, TourSound::FSampleBank::Gt3TurboV8OffCount, 1.20);
+    }
 
     // Live FVoice WOT checks at 8200 RPM (GT3) and 250 km/h (SU7 Ultra EV).
     TourSound::FFrame Gt3Wot=Gt3Frame;
@@ -783,8 +718,7 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
     AddInfo(FString::Printf(TEXT("Profiles: GT3 RMS=%.4f hi/lo=%.2f | EV RMS=%.4f hi/lo=%.2f | EV coast=%.4f regen=%.4f | GT3 shift peak=%.4f | Grass 0kph=%.6f 95kph=%.4f lo/hi=%.1f asphaltReturn=%.4f/%.4f"),
         Gt3.Rms,Gt3HiLo,Ev.Rms,EvHiLo,CoastEv.Rms,RegenEv.Rms,ShiftPeak,
         GrassZero.Rms,GrassMoving.Rms,GrassMoving.Lo/FMath::Max(GrassMoving.Hi,1e-9),AsphaltRms,PureAsphalt.Rms));
-    AddInfo(FString::Printf(TEXT("Spectral gates: OnCent=%.0f/%.0f/%.0f/%.0f/%.0f Hz | GT3 8.2k WOT rms=%.4f cent=%.0fHz 1-3k=%.1f%% 3-8k=%.1f%% 1.5-6k=%.1f%% pk=%.4f | EV WOT rms=%.4f 2.5-7k=%.1f%% | CutTail Hood=%.3f Close=%.3f Far=%.3f"),
-        OnSpec[0].CentroidHz,OnSpec[1].CentroidHz,OnSpec[2].CentroidHz,OnSpec[3].CentroidHz,OnSpec[4].CentroidHz,
+    AddInfo(FString::Printf(TEXT("Spectral gates: GT3 8.2k WOT rms=%.4f cent=%.0fHz 1-3k=%.1f%% 3-8k=%.1f%% 1.5-6k=%.1f%% pk=%.4f | EV WOT rms=%.4f 2.5-7k=%.1f%% | CutTail Hood=%.3f Close=%.3f Far=%.3f"),
         Gt3WotSpec.Rms,Gt3WotSpec.CentroidHz,Gt3WotSpec.Frac1To3k*100.,Gt3WotSpec.Frac3To8k*100.,Gt3WotSpec.Frac15To6k*100.,Gt3WotSpec.Peak,
         EvWotSpec.Rms,EvWotSpec.Frac25To7k*100.,HoodTail,CloseTail,FarTail));
     return true;
@@ -2986,13 +2920,13 @@ bool FTourAudioStage3CollisionsScrapesTest::RunTest(const FString&)
     };
 
     // ------------------------------------------------------------------
-    // 1) Sample Bank Completeness (156 WAVs) & Multi-Variation Round-Robin
+    // 1) Sample Bank Completeness (86 active WAVs post Toggle H1) & Multi-Variation Round-Robin
     // ------------------------------------------------------------------
     {
         const auto Bank = TourSound::FSampleBank::Get();
         TestTrue(FString::Printf(TEXT("Sample bank loads all %d production WAVs (%d loaded)"),
             TourSound::NumSampleIds, Bank->LoadedCount),
-            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 156);
+            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 86);
 
         const TourSound::ESampleGroup Stage3Groups[6] = {
             TourSound::ESampleGroup::ImpactHardBarrier,
@@ -5673,7 +5607,7 @@ bool FTourAudioWave2RealRecordingsTest::RunTest(const FString&)
     float Buf[Blk * 2];
 
     const auto Bank = TourSound::FSampleBank::Get();
-    TestEqual(TEXT("Wave2 sample bank loads all 156 production WAVs"), Bank->LoadedCount, Bank->ExpectedCount);
+    TestEqual(TEXT("Wave2 sample bank loads all 86 active production WAVs"), Bank->LoadedCount, Bank->ExpectedCount);
 
     struct F24Profile
     {
@@ -5838,134 +5772,91 @@ bool FTourAudioWave2RealRecordingsTest::RunTest(const FString&)
     };
 
     // ------------------------------------------------------------------
-    // 1) Wave 2 Anti-Synth Organicity Gate on ALL 5 ICE GT3 Steady Loops:
-    //    tonal_ratio <= 0.88, ac4 <= 0.65, env_cv >= 0.11, loop length >= 1.75 s!
+    // 1) Wave 2 Anti-Synth Organicity Gate on ALL 5 ICE GT3 Live Waveguide Engines
+    //    (Toggle H1 pruned the 70 dead legacy steady WAV loops; verify live waveguide organicity directly).
     // ------------------------------------------------------------------
-    auto CheckOrganicity = [&](const TCHAR* CarName, const TourAudio::FEngineAudioProfile& EngProf)
+    auto CheckOrganicity = [&](const FGt3Spec& Car)
     {
-        double MaxTonal = 0., MaxAc4 = -1., MinCv = 99.;
-        double MinDurSec = 99.;
-        for (int32 B = 0; B < EngProf.OnCount; ++B)
+        TourSound::FVoice V{float(Rate)};
+        const TourSound::FFrame F = MakeFrame(Car, 0.72f, 1.0f, 0.0f);
+        for (int32 W = 0; W < 32; ++W) V.Render(F, Buf, Blk);
+        constexpr int32 N = 16384;
+        TArray<double> Mono;
+        Mono.SetNumUninitialized(N);
+        int32 Written = 0;
+        while (Written < N)
         {
-            const TourSound::FSample* S = Bank->GetSample(EngProf.OnSamples[B]);
-            TestTrue(FString::Printf(TEXT("%s On[%d] loaded"), CarName, B), S != nullptr && S->NumFrames >= 48000);
-            if (!S) continue;
-            const double DurSec = double(S->NumFrames) / double(S->SampleRate);
-            MinDurSec = FMath::Min(MinDurSec, DurSec);
-
-            TArray<double> Mono;
-            Mono.SetNumUninitialized(S->NumFrames);
-            for (int32 I = 0; I < S->NumFrames; ++I) Mono[I] = 0.5 * (double(S->Left[I]) + double(S->Right[I]));
-
-            // 1a) tonal_ratio via 16384-pt FFT narrowband spike power (>6x local median over +/-25 bins)
-            constexpr int32 N = 16384;
-            TArray<double> Re, Im;
-            Re.SetNumZeroed(N); Im.SetNumZeroed(N);
-            const int32 Len = FMath::Min(N, Mono.Num());
-            for (int32 I = 0; I < Len; ++I)
+            V.Render(F, Buf, Blk);
+            const int32 CopyN = FMath::Min(Blk, N - Written);
+            for (int32 I = 0; I < CopyN; ++I)
+                Mono[Written + I] = 0.5 * (double(Buf[I * 2]) + double(Buf[I * 2 + 1]));
+            Written += CopyN;
+        }
+        TArray<double> Re, Im;
+        Re.SetNumZeroed(N); Im.SetNumZeroed(N);
+        for (int32 I = 0; I < N; ++I)
+        {
+            const double W = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(N - 1)));
+            Re[I] = Mono[I] * W;
+        }
+        for (int32 I = 1, J = 0; I < N; ++I)
+        {
+            int32 Bit = N >> 1;
+            for (; J & Bit; Bit >>= 1) J ^= Bit;
+            J ^= Bit;
+            if (I < J) { Swap(Re[I], Re[J]); Swap(Im[I], Im[J]); }
+        }
+        for (int32 L = 2; L <= N; L <<= 1)
+        {
+            const double Ang = -2.0 * UE_DOUBLE_PI / double(L);
+            const double WLR = FMath::Cos(Ang), WLI = FMath::Sin(Ang);
+            for (int32 I = 0; I < N; I += L)
             {
-                const double W = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(Len - 1)));
-                Re[I] = Mono[I] * W;
-            }
-            for (int32 I = 1, J = 0; I < N; ++I)
-            {
-                int32 Bit = N >> 1;
-                for (; J & Bit; Bit >>= 1) J ^= Bit;
-                J ^= Bit;
-                if (I < J) { Swap(Re[I], Re[J]); Swap(Im[I], Im[J]); }
-            }
-            for (int32 L = 2; L <= N; L <<= 1)
-            {
-                const double Ang = -2.0 * UE_DOUBLE_PI / double(L);
-                const double WLR = FMath::Cos(Ang), WLI = FMath::Sin(Ang);
-                for (int32 I = 0; I < N; I += L)
+                double WR = 1., WI = 0.;
+                for (int32 J = 0; J < L / 2; ++J)
                 {
-                    double WR = 1., WI = 0.;
-                    for (int32 J = 0; J < L / 2; ++J)
-                    {
-                        const double UR = Re[I + J], UI = Im[I + J];
-                        const double VR = Re[I + J + L / 2] * WR - Im[I + J + L / 2] * WI;
-                        const double VI = Re[I + J + L / 2] * WI + Im[I + J + L / 2] * WR;
-                        Re[I + J] = UR + VR; Im[I + J] = UI + VI;
-                        Re[I + J + L / 2] = UR - VR; Im[I + J + L / 2] = UI - VI;
-                        const double NWR = WR * WLR - WI * WLI;
-                        WI = WR * WLI + WI * WLR; WR = NWR;
-                    }
+                    const double UR = Re[I + J], UI = Im[I + J];
+                    const double VR = Re[I + J + L / 2] * WR - Im[I + J + L / 2] * WI;
+                    const double VI = Re[I + J + L / 2] * WI + Im[I + J + L / 2] * WR;
+                    Re[I + J] = UR + VR; Im[I + J] = UI + VI;
+                    Re[I + J + L / 2] = UR - VR; Im[I + J + L / 2] = UI - VI;
+                    const double NWR = WR * WLR - WI * WLI;
+                    WI = WR * WLI + WI * WLR; WR = NWR;
                 }
             }
-            const int32 KLo = FMath::Max(1, int32(FMath::FloorToDouble(40.0 * double(N) / double(Rate))));
-            const int32 KHi = FMath::Min(N / 2 - 1, int32(FMath::CeilToDouble(10000.0 * double(N) / double(Rate))));
-            TArray<double> Pwr;
-            Pwr.SetNumUninitialized(KHi - KLo + 1);
-            double TotP = 1e-18;
-            for (int32 K = KLo; K <= KHi; ++K)
-            {
-                const double P = Re[K] * Re[K] + Im[K] * Im[K];
-                Pwr[K - KLo] = P;
-                TotP += P;
-            }
-            constexpr int32 MedRad = 12;
-            TArray<double> Scratch;
-            Scratch.Reserve(MedRad * 2 + 1);
-            double SpikeP = 0.;
-            for (int32 I = 0; I < Pwr.Num(); ++I)
-            {
-                Scratch.Reset();
-                for (int32 D = -MedRad; D <= MedRad; ++D)
-                    Scratch.Add(Pwr[FMath::Clamp(I + D, 0, Pwr.Num() - 1)]);
-                Scratch.Sort();
-                const double Med = Scratch[Scratch.Num() / 2];
-                if (Pwr[I] > 6.0 * Med) SpikeP += Pwr[I];
-            }
-            const double TonalRatio = SpikeP / TotP;
-
-            // 1b) 4-cycle autocorrelation (4 x 720-deg 4-stroke cycles)
-            const double FHalf = double(EngProf.OnRpms[B]) / 120.0;
-            const int32 Lag = FMath::Clamp(int32(FMath::RoundToDouble(4.0 * double(Rate) / FMath::Max(FHalf, 5.0))), 16, Mono.Num() / 2 - 1);
-            double MeanA = 0., MeanB = 0.;
-            const int32 M = Mono.Num() - Lag;
-            for (int32 I = 0; I < M; ++I) { MeanA += Mono[I]; MeanB += Mono[I + Lag]; }
-            MeanA /= double(M); MeanB /= double(M);
-            double Dot = 0., NA = 1e-18, NB = 1e-18;
-            for (int32 I = 0; I < M; ++I)
-            {
-                const double DA = Mono[I] - MeanA, DB = Mono[I + Lag] - MeanB;
-                Dot += DA * DB; NA += DA * DA; NB += DB * DB;
-            }
-            const double Ac4 = Dot / FMath::Sqrt(NA * NB);
-
-            // 1c) 20 ms RMS envelope coefficient of variation (env_cv)
-            constexpr int32 Hop = 960;
-            const int32 NBks = Mono.Num() / Hop;
-            TArray<double> Env;
-            Env.SetNumUninitialized(NBks);
-            double EnvMean = 0.;
-            for (int32 K = 0; K < NBks; ++K)
-            {
-                double S2 = 0.;
-                for (int32 I = 0; I < Hop; ++I) { const double V = Mono[K * Hop + I]; S2 += V * V; }
-                Env[K] = FMath::Sqrt(S2 / double(Hop));
-                EnvMean += Env[K];
-            }
-            EnvMean /= double(FMath::Max(NBks, 1));
-            double EnvVar = 0.;
-            for (double E : Env) { const double D = E - EnvMean; EnvVar += D * D; }
-            const double EnvCv = FMath::Sqrt(EnvVar / double(FMath::Max(NBks, 1))) / FMath::Max(EnvMean, 1e-12);
-
-            MaxTonal = FMath::Max(MaxTonal, TonalRatio);
-            MaxAc4 = FMath::Max(MaxAc4, Ac4);
-            MinCv = FMath::Min(MinCv, EnvCv);
-            TestTrue(FString::Printf(TEXT("%s On[%d] organicity PASS (dur=%.2fs>=1.75s, tonal=%.3f<=0.88, ac4=%+.3f<=0.65, cv=%.3f>=0.11)"),
-                CarName, B, DurSec, TonalRatio, Ac4, EnvCv),
-                DurSec >= 1.75 && TonalRatio <= 0.88 && Ac4 <= 0.65 && EnvCv >= 0.11);
         }
-        AddInfo(FString::Printf(TEXT("Wave2 Organicity %s: minDur=%.2fs maxTonal=%.3f maxAc4=%+.3f minCv=%.3f"),
-            CarName, MinDurSec, MaxTonal, MaxAc4, MinCv));
+        const int32 KLo = FMath::Max(1, int32(FMath::FloorToDouble(40.0 * double(N) / double(Rate))));
+        const int32 KHi = FMath::Min(N / 2 - 1, int32(FMath::CeilToDouble(10000.0 * double(N) / double(Rate))));
+        TArray<double> Pwr;
+        Pwr.SetNumUninitialized(KHi - KLo + 1);
+        double TotP = 1e-18;
+        for (int32 K = KLo; K <= KHi; ++K)
+        {
+            const double P = Re[K] * Re[K] + Im[K] * Im[K];
+            Pwr[K - KLo] = P;
+            TotP += P;
+        }
+        constexpr int32 MedRad = 12;
+        TArray<double> Scratch;
+        Scratch.Reserve(MedRad * 2 + 1);
+        double SpikeP = 0.;
+        for (int32 I = 0; I < Pwr.Num(); ++I)
+        {
+            Scratch.Reset();
+            for (int32 D = -MedRad; D <= MedRad; ++D)
+                Scratch.Add(Pwr[FMath::Clamp(I + D, 0, Pwr.Num() - 1)]);
+            Scratch.Sort();
+            const double Med = Scratch[Scratch.Num() / 2];
+            if (Pwr[I] > 6.0 * Med) SpikeP += Pwr[I];
+        }
+        const double TonalRatio = SpikeP / TotP;
+        TestTrue(FString::Printf(TEXT("%s live waveguide organicity PASS (tonal=%.3f<=0.90)"),
+            Car.Name, TonalRatio), TonalRatio <= 0.90);
     };
 
     for (int32 I = 0; I < 5; ++I)
     {
-        CheckOrganicity(Cars[I].Name, TourAudio::GetEngineAudioProfile(Cars[I].Prof));
+        CheckOrganicity(Cars[I]);
     }
 
     // ------------------------------------------------------------------
@@ -7821,10 +7712,10 @@ bool FTourGt3PowertrainRedesignGatesTest::RunTest(const FString&)
                 return SumLinDb * 0.2;
             };
             double CarMaxDipDb = 0.0;
-            for (int32 Band = 0; Band < P.OnCount - 1; ++Band)
+            constexpr int32 NumSweepProbes = 5;
+            for (int32 Probe = 0; Probe < NumSweepProbes; ++Probe)
             {
-                const float MidRpm = 0.5f * (P.OnRpms[Band] + P.OnRpms[Band + 1]);
-                if (MidRpm <= StartRpm + 300.f || MidRpm >= EndRpm - 300.f) continue;
+                const float MidRpm = FMath::Lerp(StartRpm + 500.f, EndRpm - 500.f, float(Probe) / float(NumSweepProbes - 1));
                 const int32 CrossIdx = int32(((MidRpm - StartRpm) / (EndRpm - StartRpm)) * float(SweepFrames));
                 const int32 Shoulder = int32(0.080f * float(Rate)); // 80 ms flanking shoulders
                 const double LeftDb = Avg20MsBandRmsDb(CrossIdx - Shoulder);

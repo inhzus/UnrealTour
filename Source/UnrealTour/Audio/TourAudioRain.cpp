@@ -91,7 +91,9 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
     const float SubDt = Dt * float(Count);
     const bool bTvMode = (State.bTvBroadcast != 0u);
     const bool bGT3 = IsGt3IceProfile(State.Profile);
-    const float CabinWeight = bTvMode ? 0.f : Unit(State.Hood);
+    // Audio 4.0 Wave 4.0A: Roof & Bumper exterior cameras have CabinRain == 0.0 (zero windshield drops / wheel-arch drum),
+    // Hood has 0.65 (cowl bleed), Onboard has 1.0 (full enclosed cabin), Legacy mirrors State.Hood 1:1.
+    const float CabinWeight = bTvMode ? 0.f : Unit(Persp.CabinRain);
     const float SpeedKph = FMath::Clamp(SafeFiniteRain(State.SpeedKph, 0.f), 0.f, RA::MaxSpeedKph);
 
     // =========================================================================
@@ -260,7 +262,7 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
     }
     const float BurstFrac = Unit(D.BridgeExitBurstS / RA::BridgeExitBurstDurSec);
 
-    const float FarWeight = bTvMode ? 1.f : Unit(State.Far);
+    const float FarWeight = bTvMode ? 1.f : Unit(Persp.ExteriorDist);
     const float SpeedMps = SpeedKph * RA::KphToMps;
     // Windshield normal impact velocity v_n = v_fall * cos(30 deg) + v_car * sin(30 deg).
     const float NormalVelMps = RA::RainTerminalFallMps * RA::WindshieldCosTheta + SpeedMps * RA::WindshieldSinTheta;

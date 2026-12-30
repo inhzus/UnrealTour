@@ -662,38 +662,17 @@ bool FTourAudio13OptionCTest::RunTest(const FString&)
     static_assert(std::is_trivially_copyable_v<TourSound::FRivalFrame>, "FRivalFrame must remain lock-free POD");
 
     // ------------------------------------------------------------------
-    // T1: Rebuilt Powertrain WAV Spectral Contracts & ExpectedCount=156
+    // T1: SampleBank Completeness (ExpectedCount=86 post Toggle H1) & Active WAV Purity
     // ------------------------------------------------------------------
     {
         const TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> Bank = TourSound::FSampleBank::Get();
-        TestTrue(FString::Printf(TEXT("T1a: SampleBank complete (%d/%d == 156)"), Bank->LoadedCount, Bank->ExpectedCount),
-            Bank->IsComplete() && Bank->ExpectedCount == 156);
+        TestTrue(FString::Printf(TEXT("T1a: SampleBank complete (%d/%d == 86)"), Bank->LoadedCount, Bank->ExpectedCount),
+            Bank->IsComplete() && Bank->ExpectedCount == 86);
 
-        const TourSound::FSample* GbWavs[5] = {
-            &Bank->Gt3Gearbox, &Bank->Gt3Flat6Gearbox, &Bank->Gt3V8AmgGearbox,
-            &Bank->Gt3TurboI6Gearbox, &Bank->Gt3TurboV8Gearbox
-        };
-        for (int32 K = 0; K < 5; ++K)
-        {
-            const FAudio13Metrics M = AnalyzeSampleAsset(*GbWavs[K]);
-            TestTrue(FString::Printf(TEXT("T1b: Gearbox[%d] non-sine spectral purity (maxBin=%.4f < 0.09, top3=%.4f < 0.24)"),
-                K, M.MaxSingleBinRatio, M.Top3BinRatio),
-                M.bFinite && M.MaxSingleBinRatio < 0.09 && M.Top3BinRatio < 0.24);
-        }
-
-        const FAudio13Metrics V10On2800 = AnalyzeSampleAsset(Bank->Gt3On[1]);
-        TestTrue(FString::Printf(TEXT("T1c: gt3_v10_on_2800 single-bin peak reduced (maxBin=%.4f < 0.15)"), V10On2800.MaxSingleBinRatio),
-            V10On2800.MaxSingleBinRatio < 0.15);
-
-        const FAudio13Metrics AmgInHi = AnalyzeSampleAsset(Bank->Gt3V8AmgIntake[2]);
-        TestTrue(FString::Printf(TEXT("T1d: AMG intake 6800 >2 kHz restored (share=%.1f%% >= 5.0%%)"), AmgInHi.Band2000To12000Share * 100.0),
-            AmgInHi.Band2000To12000Share >= 0.05);
-
-        const FAudio13Metrics M4Spool = AnalyzeSampleAsset(Bank->Gt3TurboI6TurboSpool);
-        const FAudio13Metrics MacSpool = AnalyzeSampleAsset(Bank->Gt3TurboV8TurboSpool);
-        TestTrue(FString::Printf(TEXT("T1e: Turbo spools non-sine (M4 maxBin=%.4f, 720S maxBin=%.4f < 0.07)"),
-            M4Spool.MaxSingleBinRatio, MacSpool.MaxSingleBinRatio),
-            M4Spool.MaxSingleBinRatio < 0.07 && MacSpool.MaxSingleBinRatio < 0.07);
+        const FAudio13Metrics EvLowM = AnalyzeSampleAsset(Bank->EvInverterLow);
+        const FAudio13Metrics EvHiM  = AnalyzeSampleAsset(Bank->EvMotorHigh);
+        TestTrue(TEXT("T1b: SU7 Ultra EV active loops remain intact and finite"),
+            EvLowM.bFinite && EvHiM.bFinite);
     }
 
     // ------------------------------------------------------------------

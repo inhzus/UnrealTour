@@ -56,7 +56,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("Default audio unity"),FMath::IsNearlyEqual(D.MasterVolume,1.)&&
         FMath::IsNearlyEqual(D.EngineVolume,1.)&&FMath::IsNearlyEqual(D.RivalVolume,1.)&&
         FMath::IsNearlyEqual(D.TireVolume,1.)&&FMath::IsNearlyEqual(D.WindVolume,1.)&&
-        FMath::IsNearlyEqual(D.MenuMusicVolume,1.));
+        FMath::IsNearlyEqual(D.MenuMusicVolume,1.)&&
+        D.AudioOutputMode==EAudioOutputMode::Headphones&&
+        D.AudioDynamicRange==EAudioDynamicRange::FullSim);
     TestTrue(TEXT("Default steering"),FMath::IsNearlyEqual(D.SteeringSensitivity,1.)&&
         FMath::IsNearlyEqual(D.SteeringCurve,1.)&&FMath::IsNearlyEqual(D.SteeringDeadzone,.11)&&
         FMath::IsNearlyEqual(D.BrakeGamma,1.)&&
@@ -90,9 +92,10 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         TestTrue(TEXT("Steering curve exponent changes stick response"),FMath::Abs(Curve1-Curve2)>.01f);
     }
 
-    // Descriptor schema and category counts (HUD 2.3B: StandingsGapMode + SpectateBroadcastHud exposed in Driving).
+    // Descriptor schema and category counts (HUD 2.3B: StandingsGapMode + SpectateBroadcastHud exposed in Driving;
+    // Audio 4.0A: AudioOutputMode + AudioDynamicRange exposed in Audio).
     TestEqual(TEXT("Default language is English"),D.Language,ETourLanguage::English);
-    TestEqual(TEXT("Option count"),Options().Num(),47);
+    TestEqual(TEXT("Option count"),Options().Num(),49);
     TestEqual(TEXT("Assists & Physics full options (Language + 6 essentials + DamageMode)"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
     TestEqual(TEXT("Language is row 0 of first tab"),CategoryOptions(ECategory::PhysicsBrakes)[0],ESettingId::Language);
     TestEqual(TEXT("Row 1 is Gearbox"),CategoryOptions(ECategory::PhysicsBrakes)[1],ESettingId::ManualShiftMode);
@@ -124,7 +127,36 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestEqual(TEXT("Language choice count"),ChoiceKeys(ESettingId::Language).Num(),2);
     TestEqual(TEXT("Driving & Camera options (HUD Profile + ProximityRadar + Ultrawide Inset + Standings Timing + Spectate Broadcast HUD + ManualCooldownLap)"),CategoryOptions(ECategory::Driving).Num(),11);
     TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
-    TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),6);
+    TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),8);
+    TestEqual(TEXT("AudioOutputMode choice count"),ChoiceKeys(ESettingId::AudioOutputMode).Num(),2);
+    TestEqual(TEXT("AudioDynamicRange choice count"),ChoiceKeys(ESettingId::AudioDynamicRange).Num(),3);
+    TestTrue(TEXT("AudioOutputMode & DynamicRange default texts"),
+        ValueText(D,ESettingId::AudioOutputMode)==TEXT("Headphones (Binaural)")&&
+        ValueText(D,ESettingId::AudioDynamicRange)==TEXT("Full Sim (Default)"));
+    {
+        FTourSettings AudEdit = D;
+        TestTrue(TEXT("AudioOutputMode cycles Headphones -> Speakers -> Headphones"),
+            AdjustValue(AudEdit, ESettingId::AudioOutputMode, 1) &&
+            AudEdit.AudioOutputMode == EAudioOutputMode::Speakers &&
+            ValueText(AudEdit, ESettingId::AudioOutputMode) == TEXT("Stereo Speakers / TV") &&
+            AdjustValue(AudEdit, ESettingId::AudioOutputMode, 1) &&
+            AudEdit.AudioOutputMode == EAudioOutputMode::Headphones);
+        TestTrue(TEXT("AudioDynamicRange cycles FullSim -> LivingRoom -> Night -> FullSim"),
+            AdjustValue(AudEdit, ESettingId::AudioDynamicRange, 1) &&
+            AudEdit.AudioDynamicRange == EAudioDynamicRange::LivingRoom &&
+            ValueText(AudEdit, ESettingId::AudioDynamicRange) == TEXT("Living Room") &&
+            AdjustValue(AudEdit, ESettingId::AudioDynamicRange, 1) &&
+            AudEdit.AudioDynamicRange == EAudioDynamicRange::Night &&
+            ValueText(AudEdit, ESettingId::AudioDynamicRange) == TEXT("Night") &&
+            AdjustValue(AudEdit, ESettingId::AudioDynamicRange, 1) &&
+            AudEdit.AudioDynamicRange == EAudioDynamicRange::FullSim);
+        AudEdit.AudioOutputMode = EAudioOutputMode::Speakers;
+        AudEdit.AudioDynamicRange = EAudioDynamicRange::Night;
+        const TArray<FString> AudCmds = BuildAudioCommands(AudEdit);
+        TestTrue(TEXT("BuildAudioCommands emits OutputMode & DynamicRange cvars"),
+            AudCmds.Contains(TEXT("tour.Audio.OutputMode 1")) &&
+            AudCmds.Contains(TEXT("tour.Audio.DynamicRange 2")));
+    }
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),10);
     TestEqual(TEXT("Bindings category has no editable rows"),CategoryOptions(ECategory::Bindings).Num(),0);
     TestEqual(TEXT("Credits category has no editable rows"),CategoryOptions(ECategory::Credits).Num(),0);
@@ -789,9 +821,10 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("Friendly path trims project dir"),FriendlyPath(CustomPath)==TEXT("Saved/Settings/Probe.ini"));
     const TArray<FString> Audio=BuildAudioCommands(D);
     TestTrue(TEXT("Audio commands"),
-        Audio.Num()==6&&Audio[0]==TEXT("tour.Audio.Master 1.000")&&Audio[1]==TEXT("tour.Audio.Engine 1.000")&&
+        Audio.Num()==8&&Audio[0]==TEXT("tour.Audio.Master 1.000")&&Audio[1]==TEXT("tour.Audio.Engine 1.000")&&
         Audio[2]==TEXT("tour.Audio.Rivals 1.000")&&Audio[3]==TEXT("tour.Audio.Tires 1.000")&&
-        Audio[4]==TEXT("tour.Audio.Wind 1.000")&&Audio[5]==TEXT("tour.Audio.MenuMusic 1.000"));
+        Audio[4]==TEXT("tour.Audio.Wind 1.000")&&Audio[5]==TEXT("tour.Audio.MenuMusic 1.000")&&
+        Audio[6]==TEXT("tour.Audio.OutputMode 0")&&Audio[7]==TEXT("tour.Audio.DynamicRange 0"));
     TArray<FString> DefaultDisplay=BuildDisplayCommands(D,3,1920,1080,true);
     TestTrue(TEXT("Default display commands"),
         DefaultDisplay.Contains(TEXT("r.Lumen.Reflections.Allow 1"))&&DefaultDisplay.Contains(TEXT("r.VSync 0"))&&

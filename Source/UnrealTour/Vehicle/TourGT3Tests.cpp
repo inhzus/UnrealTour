@@ -646,7 +646,7 @@ bool FTourMultiGT3RegistryTest::RunTest(const FString&)
     TestTrue(TEXT("Porsche audio profile maps to GT3_Flat6 and IsGt3IceProfile"),
         P992Audio == TourSound::EVehicleProfile::GT3_Flat6 && TourSound::IsGt3IceProfile(P992Audio));
     const TourAudio::FEngineAudioProfile& P992AudioSpec = TourAudio::GetEngineAudioProfile(P992Audio);
-    TestTrue(TEXT("Porsche audio profile supports >= 9250 RPM"), P992AudioSpec.MaxRpm >= 9250.f && P992AudioSpec.OnCount >= 5);
+    TestTrue(TEXT("Porsche audio profile supports >= 9250 RPM"), P992AudioSpec.MaxRpm >= 9250.f && P992AudioSpec.PrimaryFiringOrder > 0.f);
 
     // 6. Pure physics step + asset + audio seam smoke check across ALL 5 GT3 vehicles (zero NaN, zero missing assets).
     const ETourVehicleId NewGt3Ids[3] = {
@@ -725,7 +725,7 @@ bool FTourMultiGT3RegistryTest::RunTest(const FString&)
             TourBrakeController::FControllerConfig::ForGt3Vehicle(NewId).bHardwarePackage);
         const TourSound::EVehicleProfile AudioProf = TourSound::ToAudioVehicleProfile(Entry.AudioProfile);
         TestTrue(FString::Printf(TEXT("%s maps to valid GT3 ICE audio profile"), Entry.Id),
-            TourSound::IsGt3IceProfile(AudioProf) && TourAudio::GetEngineAudioProfile(AudioProf).OnCount >= 5);
+            TourSound::IsGt3IceProfile(AudioProf) && TourAudio::GetEngineAudioProfile(AudioProf).MaxRpm >= 7000.f);
 
         const TourUltra::FVehicleProfile NewProf = MakeProfile(Entry);
         const TourAero::FAeroMap NewAero = TourAero::FAeroMap::ForVehicle(NewProf);

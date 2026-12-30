@@ -264,6 +264,9 @@ void FAudioMixerGraph::Reset()
     bCloseRivalActive = false;
     bFarRivalActive = false;
     MasterLimiter.Reset();
+    ActiveDynamicRange = 0u;
+    DynamicRangeMakeup = 1.f;
+    DynamicRangeCeil = 1.f;
     EgoAmbUltrasonicLp4.Reset();
     TireWindUltrasonicLp4.Reset();
     RivalUltrasonicLp.Reset();
@@ -297,7 +300,8 @@ void FAudioMixerGraph::BeginSubBlock(int32 Count)
 }
 
 void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState,
-    uint16 MuteMask, uint16 SoloMask, const float (&Trim)[TourSound::NumAudioBuses])
+    uint16 MuteMask, uint16 SoloMask, const float (&Trim)[TourSound::NumAudioBuses],
+    const TourSound::FAudioPerspectiveWeights* OverridePersp)
 {
     using TourSound::EAudioBus;
     auto SafeTrim = [&](EAudioBus B) -> float
@@ -365,11 +369,37 @@ void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState
     FdnParams.UnderpassBoost = FMath::Clamp(
         FMath::IsFinite(SmoothedState.UnderpassReverbBoost) ? SmoothedState.UnderpassReverbBoost : 0.f,
         0.f, TourSound::UnderpassReverbBoostMax);
-    FdnParams.HoodAmt = Unit(SmoothedState.Hood);
-    FdnParams.FarAmt = Unit(SmoothedState.Far);
+    FdnParams.HoodAmt = OverridePersp ? Unit(OverridePersp->Enclosure) : Unit(SmoothedState.Hood);
+    FdnParams.FarAmt = OverridePersp ? Unit(OverridePersp->ExteriorDist) : Unit(SmoothedState.Far);
     FdnParams.TrackWetness = Unit(FMath::IsFinite(SmoothedState.TrackWetnessGlobal) ? SmoothedState.TrackWetnessGlobal : 0.f);
     FdnParams.SpeedKph = FMath::Clamp(FMath::IsFinite(SmoothedState.SpeedKph) ? SmoothedState.SpeedKph : 0.f, 0.f, 380.f);
     FdnParams.bHasRivals = (SmoothedState.NumRivals > 0);
+    // Audio 4.0 Wave 4.0A: Master Dynamic Range preset (FullSim=0 bit-identical default, LivingRoom=1, Night=2).
+    const uint8 DesiredDynRange = (SmoothedState.AudioDynamicRange <= 2u) ? SmoothedState.AudioDynamicRange : 0u;
+    if (ActiveDynamicRange != DesiredDynRange)
+    {
+        ActiveDynamicRange = DesiredDynRange;
+        namespace PA = PackAcoustics;
+        if (DesiredDynRange == static_cast<uint8>(TourSound::EAudioDynamicRange::LivingRoom))
+        {
+            MasterLimiter.Init(Rate, 1.4f, 115.f, 0.48f, 0.24f);
+            DynamicRangeMakeup = 1.18f; // +1.4 dB low-level lift while capping peaks smoothly
+            DynamicRangeCeil = 0.82f;
+        }
+        else if (DesiredDynRange == static_cast<uint8>(TourSound::EAudioDynamicRange::Night))
+        {
+            MasterLimiter.Init(Rate, 0.8f, 145.f, 0.34f, 0.16f);
+            DynamicRangeMakeup = 1.32f; // +2.4 dB quiet-cue clarity with strict -6 dBFS ceiling
+            DynamicRangeCeil = 0.52f;
+        }
+        else
+        {
+            MasterLimiter.Init(Rate, PA::MasterLimiterAttackMs, PA::MasterLimiterReleaseMs,
+                PA::MasterLimiterThreshold, PA::MasterLimiterHeadroom);
+            DynamicRangeMakeup = 1.f;
+            DynamicRangeCeil = 1.f;
+        }
+    }
     // Wet-track elliptical sub-mono tightening (225 Hz dry -> 305 Hz wet): preserves dry parity while
     // keeping wet-track rain/spray/puddle 40-250 Hz stereo phase coherence >= +0.88 in Hood view.
     const float WetMonoBlend = Unit(FMath::Max(FdnParams.TrackWetness,
@@ -769,8 +799,13 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
             WarmLpR = R;
         }
 
+        if (ActiveDynamicRange != 0u)
+        {
+            L *= DynamicRangeMakeup;
+            R *= DynamicRangeMakeup;
+        }
         LastMasterLimGain = MasterLimiter.Process(L, R);
-        const float VehicleBusGain = PA::MasterVehicleBusGain * CurMaster;
+        const float VehicleBusGain = PA::MasterVehicleBusGain * CurMaster * DynamicRangeCeil;
         L *= VehicleBusGain;
         R *= VehicleBusGain;
 

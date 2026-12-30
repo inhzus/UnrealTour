@@ -475,7 +475,13 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
     }
 }
 
-void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
+void FPanel::DrawMinimap(const ATourDriver& Car, const ATourDriver* View) const
+{
+    DrawMinimapStaticTrackAndWind(Car, View);
+    DrawMinimapCarMarkers(Car, View);
+}
+
+void FPanel::DrawMinimapStaticTrackAndWind(const ATourDriver& Car, const ATourDriver* View) const
 {
     if (Car.bStraight || Car.Route.Length <= 0.) return;
     const TourTrackRegistry::ETourCircuitId TrackId = Car.ActiveTrackId();
@@ -496,15 +502,6 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
     const TourMinimapCacheInternal::FCachedInRaceMinimap& Cached =
         TourMinimapCacheInternal::GetCachedInRaceMinimap(TrackId);
     if (Cached.SlateLoop.Num() < 4) return;
-
-    const FVector2D CenterDesign{
-        static_cast<double>(MinimapWindHud::TrackCenterDesignX),
-        static_cast<double>(MinimapWindHud::TrackCenterDesignY)};
-    auto ToSlate = [&](const FVector2D& Q) -> V
-    {
-        const FVector2D D = CenterDesign + (Q - Cached.MidPt) * Cached.ScaleFit;
-        return V(float(D.X) * K, float(D.Y) * K);
-    };
 
     // =========================================================================
     // Item 549 (Option A): Seamless 28 px Integrated Weather/Wind Footer Strip
@@ -586,7 +583,7 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
                             (Cy + float(NDir.Y) * (RingR - 1.8f)) * K);
             const V NorthOut((Cx + float(NDir.X) * (RingR + 2.0f)) * K,
                              (Cy + float(NDir.Y) * (RingR + 2.0f)) * K);
-            Path({NorthIn, NorthOut}, RaceHud::Primary, 1.6f * K, 3);
+            Line(NorthIn, NorthOut, RaceHud::Primary, 1.6f * K, 3);
 
             if (WindV.bShowArrow)
             {
@@ -601,8 +598,8 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
                 const V WingR = Tip + V((-float(WDir.X) * 4.0f - float(WPerp.X) * 2.9f) * K,
                                         (-float(WDir.Y) * 4.0f - float(WPerp.Y) * 2.9f) * K);
                 CircleFill(float(Tail.X), float(Tail.Y), 1.25f * K, WindV.ArrowColor, 4);
-                Path({Tail, Tip}, WindV.ArrowColor, 1.75f * K, 4);
-                Path({WingL, Tip, WingR}, WindV.ArrowColor, 1.7f * K, 4);
+                Line(Tail, Tip, WindV.ArrowColor, 1.75f * K, 4);
+                Poly3(WingL, Tip, WingR, WindV.ArrowColor, 1.7f * K, 4);
             }
             else
             {
@@ -650,10 +647,10 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
                     for (int32 D = 0; D < Drops; ++D)
                     {
                         const float Dx = IconX + ((Drops == 3) ? (1.2f + float(D) * 2.6f) : (2.2f + float(D) * 3.4f));
-                        Path({
+                        Line(
                             TourUI::V((Dx + 0.8f) * K, (IconY + 5.6f) * K),
-                            TourUI::V(Dx * K,          (IconY + 8.6f) * K)
-                        }, RaceHud::RainBlue, 1.25f * K, 3);
+                            TourUI::V(Dx * K,          (IconY + 8.6f) * K),
+                            RaceHud::RainBlue, 1.25f * K, 3);
                     }
                     break;
                 }
@@ -686,10 +683,11 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
             && (PreviewMode.Equals(TEXT("yellow_flag"), ESearchCase::IgnoreCase)
                 || PreviewMode.Equals(TEXT("fia_yellow"), ESearchCase::IgnoreCase)
                 || PreviewMode.Equals(TEXT("double_yellow"), ESearchCase::IgnoreCase)
-                || PreviewMode.Equals(TEXT("fia_double_yellow"), ESearchCase::IgnoreCase)))
+                || PreviewMode.Equals(TEXT("fia_double_yellow"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("hud22_wet_aqua"), ESearchCase::IgnoreCase)))
         {
             PreviewSignals.bValid = true;
-            PreviewSignals.SectorFlags[1] = (PreviewMode.Contains(TEXT("double")))
+            PreviewSignals.SectorFlags[1] = (PreviewMode.Contains(TEXT("double")) || PreviewMode.Contains(TEXT("hud22_wet_aqua")))
                 ? TourCircuitSignals::EFiaFlagState::DoubleYellow
                 : TourCircuitSignals::EFiaFlagState::Yellow;
             PreviewSignals.BlinkPhase01 = 1.0f;
@@ -702,9 +700,18 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
     {
         if (MinimapSectors.bSectorYellow[S] && Cached.SectorLoops[S].Num() >= 2)
         {
-            Path(Cached.SectorLoops[S],
-                ScaleAlpha(RaceHud::FiaYellow, MinimapSectors.YellowPulseAlpha),
-                5.f * K, 2);
+            const C YellowCol = ScaleAlpha(RaceHud::FiaYellow, MinimapSectors.YellowPulseAlpha);
+            if (MinimapSectors.bSectorDoubleYellow[S])
+            {
+                // HUD 2.2A: Twin parallel yellow track highlight (8.5 px yellow outer + 3.0 px charcoal center split)
+                // unmistakably distinguishes Double Yellow from single Yellow.
+                Path(Cached.SectorLoops[S], YellowCol, 8.5f * K, 2);
+                Path(Cached.SectorLoops[S], RaceHud::Surface, 3.0f * K, 2);
+            }
+            else
+            {
+                Path(Cached.SectorLoops[S], YellowCol, 5.f * K, 2);
+            }
         }
     }
 
@@ -722,6 +729,30 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
         Path(Cached.StartTick, RaceHud::Surface, 4.2f * K, 4);
         Path(Cached.StartTick, RaceHud::Primary, 2.0f * K, 5);
     }
+}
+
+void FPanel::DrawMinimapCarMarkers(const ATourDriver& Car, const ATourDriver* View) const
+{
+    if (Car.bStraight || Car.Route.Length <= 0.) return;
+    const TourTrackRegistry::ETourCircuitId TrackId = Car.ActiveTrackId();
+    const auto& Pts = TourMenu::DiagramPoints(TrackId);
+    const int32 Count = Pts.Num();
+    if (Count < 4) return;
+
+    const TourMinimapCacheInternal::FCachedInRaceMinimap& Cached =
+        TourMinimapCacheInternal::GetCachedInRaceMinimap(TrackId);
+    if (Cached.SlateLoop.Num() < 4) return;
+
+    constexpr float K = TourHudLayout::DesignToSlate;
+    const bool bHasBridge = !Cached.OverpassBridgeSegment.IsEmpty();
+    const FVector2D CenterDesign{
+        static_cast<double>(MinimapWindHud::TrackCenterDesignX),
+        static_cast<double>(MinimapWindHud::TrackCenterDesignY)};
+    auto ToSlate = [&](const FVector2D& Q) -> V
+    {
+        const FVector2D D = CenterDesign + (Q - Cached.MidPt) * Cached.ScaleFit;
+        return V(float(D.X) * K, float(D.Y) * K);
+    };
 
     auto SampleCarSlatePos = [&](const ATourDriver* Driver) -> V
     {

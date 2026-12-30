@@ -187,6 +187,9 @@ namespace TourRace
         double BestCleanLapS = 0.0;
         bool bValid = true;
         bool bRecovering = false;
+        bool bHasFastestLap = false;
+        double GapTrendSecPerSec = 0.0; // Damped 1.5 s d(IntervalToAhead)/dt (< 0 closing, > 0 opening)
+        bool bHasGapTrend = false;
         ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
         ERacecraftState RacecraftState = ERacecraftState::FreeAir;
         FDriverIdentity Identity;
@@ -251,6 +254,44 @@ namespace TourRace
     void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriverIdentity>& Identities,
         TArray<FCarStanding>& OutStandings, double TrackLengthM = 0.0,
         FLeaderTimingBuffer* LeaderTiming = nullptr);
+
+    // HUD 2.2 Wave 2.2A: Zero-heap POD live race awareness tracker (session overall Fastest Lap,
+    // session-best S1/S2/S3 sectors, and 1.5 s damped interval-to-ahead gap trend).
+    // Strictly read-only presentation output; zero impact on physics/AI determinism.
+    struct FLiveRaceAwarenessTracker
+    {
+        static constexpr int32 MaxCars                = 16;
+        static constexpr double GapTrendTauS          = 1.5;   // s, 1st-order LPF time constant on d(Interval)/dt
+        static constexpr double GapTrendDisplayMinSps = 0.08;  // s/s, deadband threshold to display trend chevron
+        static constexpr double GapTrendMaxRateSps    = 3.0;   // s/s, sanity clamp rejecting teleport/lap-wrap spikes
+        static constexpr double MinValidLapTimeS      = 1.0;   // s, floor for valid clean lap/sector timing
+        static constexpr double MinImprovementEpsS    = 0.001; // s, minimum improvement to fire new FL toast
+
+        int32 OverallFastestLapCarIndex = INDEX_NONE;
+        double OverallFastestLapS = 0.0;
+        double SessionBestSectorS[3] = {0.0, 0.0, 0.0};
+        int32 SessionBestSectorCarIndex[3] = {INDEX_NONE, INDEX_NONE, INDEX_NONE};
+        double PrevIntervalS[MaxCars] = {};
+        int32 PrevAheadCarIndex[MaxCars] = {};
+        double DampedGapTrendSps[MaxCars] = {};
+        bool bHasPrevInterval[MaxCars] = {};
+        bool bHasGapTrend[MaxCars] = {};
+
+        void Reset() { *this = FLiveRaceAwarenessTracker{}; }
+    };
+
+    UNREALTOUR_API void UpdateLiveRaceAwareness(
+        FLiveRaceAwarenessTracker& Tracker,
+        TArray<FCarStanding>& InOutStandings,
+        double Dt,
+        bool bGridHold,
+        int32& OutNewFastestLapCarIndex,
+        double& OutNewFastestLapS);
+
+    UNREALTOUR_API void UpdateSessionBestSectors(
+        FLiveRaceAwarenessTracker& Tracker,
+        int32 CarIndex,
+        const double (&CarBestSectorsS)[3]);
 
     // --- Two-Phase End-of-Race State Machine & Deterministic Classification (Item 227/230) ---
     enum class ERaceFinishPhase : uint8

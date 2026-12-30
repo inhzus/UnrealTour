@@ -405,6 +405,21 @@ public:
         return SessionOwner ? SessionOwner->LiveCircuitSignals : LiveCircuitSignals;
     }
 
+    // --- HUD 2.2 Wave 2.2A: Read-only live race awareness (Fastest Lap, session best sectors, gap trend) ---
+    const TourHudLayout::FTourFastestLapToast& GetFastestLapToast() const
+    {
+        return SessionOwner ? SessionOwner->FastestLapToast : FastestLapToast;
+    }
+    const TourRace::FLiveRaceAwarenessTracker& GetRaceAwarenessTracker() const
+    {
+        return SessionOwner ? SessionOwner->RaceAwarenessTracker : RaceAwarenessTracker;
+    }
+    double GetSessionBestSectorSeconds(int32 SectorIdx) const
+    {
+        const TourRace::FLiveRaceAwarenessTracker& T = GetRaceAwarenessTracker();
+        return (SectorIdx >= 0 && SectorIdx < TourCircuitSignals::SectorCount) ? T.SessionBestSectorS[SectorIdx] : 0.0;
+    }
+
     // --- Main Menu State & Actions (Mode/TourModeMenu.cpp) ---
     bool EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId);
     TourTrackRegistry::ETourCircuitId ActiveTrackId() const;
@@ -728,6 +743,8 @@ private:
     TArray<TourRace::FDriverIdentity> CarIdentities;
     TArray<TourRace::FCarStanding> Standings;
     TourRace::FLeaderTimingBuffer LeaderTimingHistory;
+    TourRace::FLiveRaceAwarenessTracker RaceAwarenessTracker;
+    TourHudLayout::FTourFastestLapToast FastestLapToast;
     TourRace::FRacecraftMemory RacecraftMemory;
     TourAI::FAIRecoveryState AiRecoveryState;
     TourRace::ERacecraftState CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;

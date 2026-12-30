@@ -98,23 +98,13 @@ namespace
         return FMath::Lerp(0.35f, 0.55f, ProxT);
     }
 
-    // Cached rounded-box brush for crisp tapered GT3 car silhouettes & cockpit canopies.
+    // HUD 2.2A: Unified through FHudRoundedBrushCache (bounded 128-entry LRU, zero private static TMap).
     const FSlateRoundedBoxBrush* GetTaperedBrush(float TopRadius, float BottomRadius)
     {
-        const uint32 RTop = static_cast<uint32>(FMath::Clamp(FMath::RoundToInt(TopRadius * 4.f), 0, 255));
-        const uint32 RBot = static_cast<uint32>(FMath::Clamp(FMath::RoundToInt(BottomRadius * 4.f), 0, 255));
-        const uint64 Key = (uint64(RTop) << 16) ^ uint64(RBot);
-        static TMap<uint64, TUniquePtr<FSlateRoundedBoxBrush>> Brushes;
-        auto& Brush = Brushes.FindOrAdd(Key);
-        if (!Brush)
-        {
-            const float RT = float(RTop) * 0.25f;
-            const float RB = float(RBot) * 0.25f;
-            Brush = MakeUnique<FSlateRoundedBoxBrush>(
-                FLinearColor::White,
-                FVector4(RT, RT, RB, RB));
-        }
-        return Brush.Get();
+        return TourUI::FHudRoundedBrushCache::Get().AcquireRounded4Brush(
+            FVector4(TopRadius, TopRadius, BottomRadius, BottomRadius),
+            FLinearColor::Transparent,
+            0.f);
     }
 
     // Draw a solid anti-aliased rotated rounded box centered at (CxSlate, CySlate).
@@ -494,26 +484,26 @@ namespace
             const float R16 = MidRingM * PxPerM;
             const bool bDangerTint = Radar.HasDangerThreat();
             const FLinearColor InnerRingCol = bDangerTint
-                ? TourUI::RGB(0xff2430, 0.64f * Alpha)
+                ? TourUI::ScaleAlpha(TourUI::RaceHud::RadarDanger, 0.64f * Alpha)
                 : TourUI::RGB(0xffffff, 0.22f * Alpha);
             Panel.CircleStroke(Cx, Cy, R8, InnerRingCol, (bDangerTint ? 1.3f : 1.0f) * K, 36, 2);
             Panel.CircleStroke(Cx, Cy, R16, TourUI::RGB(0xffffff, 0.14f * Alpha), 1.0f * K, 44, 2);
 
             const FLinearColor CrossCol = TourUI::RGB(0xffffff, 0.10f * Alpha);
-            Panel.Path({
+            Panel.Line(
                 TourUI::V(Cx, (DockDesignY + DockHeaderDesignH + 4.f) * K),
-                TourUI::V(Cx, (DockDesignY + DockDesignH - 4.f) * K)}, CrossCol, 1.0f * K, 2);
-            Panel.Path({
+                TourUI::V(Cx, (DockDesignY + DockDesignH - 4.f) * K), CrossCol, 1.0f * K, 2);
+            Panel.Line(
                 TourUI::V((DockDesignX + 4.f) * K, Cy),
-                TourUI::V((DockDesignX + DockDesignW - 4.f) * K, Cy)}, CrossCol, 1.0f * K, 2);
+                TourUI::V((DockDesignX + DockDesignW - 4.f) * K, Cy), CrossCol, 1.0f * K, 2);
 
             // Crisp nose-up heading tick at top center of dock body.
             const float TickTopY = (DockDesignY + DockHeaderDesignH + 4.f) * K;
-            Panel.Path({
+            Panel.Poly3(
                 TourUI::V(Cx - 4.f * K, TickTopY + 4.f * K),
                 TourUI::V(Cx, TickTopY),
-                TourUI::V(Cx + 4.f * K, TickTopY + 4.f * K)},
-                TourUI::RGB(0xfaf9f5, 0.65f * Alpha), 1.3f * K, 3);
+                TourUI::V(Cx + 4.f * K, TickTopY + 4.f * K),
+                TourUI::ScaleAlpha(TourUI::RaceHud::Primary, 0.65f * Alpha), 1.3f * K, 3);
 
             // Synchronized inner edge accent strips mirroring Left / Right / Rear LED rails.
             const float LeftEff = FMath::Clamp(Radar.LeftArc.SmoothedIntensity * Alpha, 0.f, 1.f);
@@ -571,24 +561,26 @@ namespace
                 FLinearColor HaloCol;
                 if (Blip.Tier == EThreatTier::Danger)
                 {
-                    BodyCol = TourUI::RGB(0xff2430, 0.98f * BlipAlpha);
-                    HaloCol = TourUI::RGB(0x280406, 0.92f * BlipAlpha);
+                    BodyCol = TourUI::ScaleAlpha(TourUI::RaceHud::RadarDanger, 0.98f * BlipAlpha);
+                    HaloCol = TourUI::ScaleAlpha(TourUI::RaceHud::RadarDangerHalo, 0.92f * BlipAlpha);
                 }
                 else if (Blip.Tier == EThreatTier::Closing)
                 {
-                    BodyCol = TourUI::RGB(0xff9f1c, 0.97f * BlipAlpha);
-                    HaloCol = TourUI::RGB(0x241404, 0.90f * BlipAlpha);
+                    BodyCol = TourUI::ScaleAlpha(TourUI::RaceHud::RadarFlankClosing, 0.97f * BlipAlpha);
+                    HaloCol = TourUI::ScaleAlpha(TourUI::RaceHud::RadarClosingHalo, 0.90f * BlipAlpha);
                 }
                 else
                 {
                     const bool bMostlyRear = (Blip.ForwardM < -0.5 * Radar.EgoLengthM)
                         && (FMath::Abs(Blip.RightM) <= FMath::Abs(Blip.ForwardM) * 0.72);
-                    BodyCol = bMostlyRear
-                        ? TourUI::RGB(0x38bdf8, 0.94f * BlipAlpha)
-                        : TourUI::RGB(0x7dd3fc, 0.92f * BlipAlpha);
-                    HaloCol = TourUI::RGB(0x090909, 0.90f * BlipAlpha);
+                    FLinearColor ApproachBase = bMostlyRear
+                        ? TourUI::RaceHud::RadarRearApproach
+                        : TourUI::RaceHud::RadarFlankApproach;
+                    ApproachBase.A = 1.f;
+                    BodyCol = TourUI::ScaleAlpha(ApproachBase, (bMostlyRear ? 0.94f : 0.92f) * BlipAlpha);
+                    HaloCol = TourUI::ScaleAlpha(TourUI::RaceHud::Socket, 0.90f * BlipAlpha);
                 }
-                const FLinearColor CanopyCol = TourUI::RGB(0x151517, 0.88f * BlipAlpha);
+                const FLinearColor CanopyCol = TourUI::ScaleAlpha(TourUI::RaceHud::Surface, 0.88f * BlipAlpha);
 
                 DrawGtCarSilhouette(Panel, Bx, By, Bw, Bl,
                     float(Blip.RelativeYawRad), BodyCol, HaloCol, CanopyCol, /*bEgoCar=*/false, 5);
@@ -617,9 +609,9 @@ FLinearColor ResolveRearRailColor(EThreatTier Tier)
 {
     switch (Tier)
     {
-    case EThreatTier::Approaching: return TourUI::RGB(0x38bdf8, 1.f); // Electric Cyan
-    case EThreatTier::Closing:     return TourUI::RGB(0xffad2e, 1.f); // Warm Amber
-    case EThreatTier::Danger:      return TourUI::RGB(0xff2430, 1.f); // Signal Red
+    case EThreatTier::Approaching: return TourUI::RaceHud::RadarRearApproach;
+    case EThreatTier::Closing:     return TourUI::RaceHud::RadarRearClosing;
+    case EThreatTier::Danger:      return TourUI::RaceHud::RadarDanger;
     default:                       return FLinearColor(0.f, 0.f, 0.f, 0.f);
     }
 }
@@ -628,11 +620,43 @@ FLinearColor ResolveFlankRailColor(EThreatTier Tier)
 {
     switch (Tier)
     {
-    case EThreatTier::Approaching: return TourUI::RGB(0x7dd3fc, 0.45f); // Ice Blue @ 45%
-    case EThreatTier::Closing:     return TourUI::RGB(0xff9f1c, 1.f);   // Blind-Spot Amber
-    case EThreatTier::Danger:      return TourUI::RGB(0xff2430, 1.f);   // Signal Red
+    case EThreatTier::Approaching: return TourUI::RaceHud::RadarFlankApproach;
+    case EThreatTier::Closing:     return TourUI::RaceHud::RadarFlankClosing;
+    case EThreatTier::Danger:      return TourUI::RaceHud::RadarDanger;
     default:                       return FLinearColor(0.f, 0.f, 0.f, 0.f);
     }
+}
+
+bool ShouldUpdateProximityRadar(
+    bool bParticipantCar,
+    bool bHudVisible,
+    bool bRadarEnabled,
+    bool bInMenu,
+    bool bSettingsOpen,
+    bool bPauseOpen,
+    bool bResultsOpen,
+    bool bFinishBlocking,
+    bool bInspect,
+    bool bHasRoute,
+    bool bMultiCarSession,
+    bool bStartHoldActive,
+    bool bSpectateBroadcastActive,
+    bool bTvBroadcastCameraActive)
+{
+    return !bParticipantCar
+        && bHudVisible
+        && bRadarEnabled
+        && !bInMenu
+        && !bSettingsOpen
+        && !bPauseOpen
+        && !bResultsOpen
+        && !bFinishBlocking
+        && !bInspect
+        && bHasRoute
+        && bMultiCarSession
+        && !bStartHoldActive
+        && !bSpectateBroadcastActive
+        && !bTvBroadcastCameraActive;
 }
 
 float ComputeRearBeaconCenterDesignX(float ClosestRearRightNorm, float HalfBeaconWidthDesign)

@@ -1,5 +1,6 @@
 #include "TourMode.h"
 #include "Mode/TourModeInternal.h"
+#include "HUD/TourHudViewContracts.h"
 #include "Audio/TourAudioComponent.h"
 #include "Menu/TourMenuStage.h"
 #include "Menu/TourMenuUI.h"
@@ -574,6 +575,8 @@ void ATourDriver::InitDrive()
     RaceStats.Reset();
     Standings.Reset();
     LeaderTimingHistory.Reset();
+    RaceAwarenessTracker.Reset();
+    FastestLapToast.Reset();
     CarTrackStates.Reset();
     CarIdentities.Reset();
     RaceCars.Reset();
@@ -1093,6 +1096,8 @@ void ATourDriver::ReturnToGrid()
     {
         ResetFinishPresentationState(/*bRestoreCameraView=*/true);
         LeaderTimingHistory.Reset();
+        RaceAwarenessTracker.Reset();
+        FastestLapToast.Reset();
     }
     Chase.Reset();
     Cue = {};
@@ -1894,17 +1899,23 @@ bool ATourDriver::RecoverAiCarToTrack()
 
 void ATourDriver::UpdateProximityRadar(float Dt)
 {
-    const bool bAllowed = !bParticipantCar
-        && Settings.bHud
-        && Settings.bShowProximityRadar
-        && !bMenu
-        && !IsSettingsOpen()
-        && !IsPauseMenuOpen()
-        && !IsRaceResultsOpen()
-        && (!IsFinishSequenceActive() || IsManualCooldownActive())
-        && !bInspect
-        && (Route.Length > 0.0)
-        && IsMultiCarSession();
+    const bool bSpectateBroadcastActive = IsSpectatorSession() && TourUI::IsSpectateBroadcastHudEnabled();
+    const bool bFinishBlocking = IsFinishSequenceActive() && !IsManualCooldownActive();
+    const bool bAllowed = TourRadar::ShouldUpdateProximityRadar(
+        bParticipantCar,
+        Settings.bHud,
+        Settings.bShowProximityRadar,
+        bMenu,
+        IsSettingsOpen(),
+        IsPauseMenuOpen(),
+        IsRaceResultsOpen(),
+        bFinishBlocking,
+        bInspect,
+        Route.Length > 0.0,
+        IsMultiCarSession(),
+        IsStartHoldActive(),
+        bSpectateBroadcastActive,
+        IsTvBroadcastCameraActive());
 
     if (!bAllowed)
     {
@@ -2113,6 +2124,7 @@ void ATourDriver::Tick(float Dt)
     StepPrimaryVehicleDrive(PC, Dt, Live, bMenuBlocking, bReference, bKerbGrassPhotos, bCircuitPhotos);
     PushBrakeDiscGlowTemps();
     UpdateRaceFinishState(Dt);
+    FastestLapToast.Step(bMenuBlocking ? 0.f : Dt);
     UpdateLiveCircuitSignals(bMenuBlocking ? 0.f : Dt);
     UpdateProximityRadar(Dt);
     if (PhysicsDebugState.bOpen)

@@ -61,14 +61,17 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
         MfdData.Tc2Level = bIsGT3 ? 0.60f : 0.0f;
         MfdData.AbsModeIndex = 3;
     }
-    else if (PreviewMode.Equals(TEXT("mfd_tyres"), ESearchCase::IgnoreCase))
+    else if (PreviewMode.Equals(TEXT("mfd_tyres"), ESearchCase::IgnoreCase)
+        || PreviewMode.Equals(TEXT("hud22_wet_aqua"), ESearchCase::IgnoreCase))
     {
+        const bool bAquaPrev = PreviewMode.Equals(TEXT("hud22_wet_aqua"), ESearchCase::IgnoreCase);
         PinnedPage = EMfdPage::TyresBrakes;
         PreviewData.bHasValidSample = true;
         PreviewData.SampleStaleS = 0.016;
-        const double Temps[4] = {92.0, 96.0, 84.0, 87.0};
+        const double Temps[4] = {bAquaPrev ? 64.0 : 92.0, bAquaPrev ? 66.0 : 96.0, bAquaPrev ? 62.0 : 84.0, bAquaPrev ? 65.0 : 87.0};
         const double Press[4] = {184.8, 187.5, 181.3, 182.7}; // ~26.8 / 27.2 / 26.3 / 26.5 PSI
         const double Wears[4] = {0.08, 0.11, 0.06, 0.07};
+        const double Hydro[4] = {bAquaPrev ? 0.42 : 0.0, bAquaPrev ? 0.36 : 0.0, bAquaPrev ? 0.12 : 0.0, 0.0};
         for (int32 I = 0; I < 4; ++I)
         {
             PreviewData.TireDisplay[I].bThermalValid = true;
@@ -78,6 +81,7 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
             PreviewData.TireDisplay[I].OptimalHighC = 105.0;
             PreviewData.TireDisplay[I].PressureKPa = Press[I];
             PreviewData.TireDisplay[I].Wear = Wears[I];
+            PreviewData.TireDisplay[I].HydroplaneFactor = Hydro[I];
         }
         PreviewData.BrakeDiscFrontC = 515.0;
         PreviewData.BrakePadFrontC = 372.0;
@@ -272,9 +276,17 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
 
             P.HudBox(CX, CY, CellW, CellH, RaceHud::Header, 1);
             P.HudBox(CX, CY, 3.f, CellH, CV.bDamaged ? RaceHud::Critical : CV.TempColor, 2);
+            if (CV.bAquaplaning)
+            {
+                P.HudBox(CX + 3.f, CY, CellW - 3.f, 2.5f, RaceHud::RainBlue, 2);
+            }
 
             P.HudText(CX + 9.f, CY + 16.f, CV.CornerTag, 11.5f, RaceHud::Secondary, -1, "Bold", false, 3, 28.f, 9.5f);
-            P.HudText(CX + CellW - 8.f, CY + 17.f, CV.TempText, 14.5f, CV.TempColor, 1, "Bold", true, 3, 78.f, 10.5f);
+            if (CV.bAquaplaning)
+            {
+                P.HudText(CX + 31.f, CY + 16.f, TEXT("AQUA"), 10.f, RaceHud::RainBlue, -1, "Bold", false, 3, 38.f, 8.5f);
+            }
+            P.HudText(CX + CellW - 8.f, CY + 17.f, CV.TempText, 14.5f, CV.TempColor, 1, "Bold", true, 3, 66.f, 10.5f);
 
             P.HudText(CX + 9.f, CY + 33.f, CV.PressureText, 11.f, RaceHud::Primary, -1, "Regular", true, 3, 76.f, 9.f);
             P.HudText(CX + CellW - 8.f, CY + 33.f, CV.LifeText, 11.f,
@@ -339,7 +351,8 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
     else if (Eff.EffectivePage == EMfdPage::Stint)
     {
         const FMfdStintView SV = EvaluateMfdStintView(
-            *UseData, DeltaSnap, DisplayLap, TotalLaps, View->Lap.Elapsed, BestLapS, LastLapS, bIsGT3);
+            *UseData, DeltaSnap, DisplayLap, TotalLaps, View->Lap.Elapsed, BestLapS, LastLapS, bIsGT3,
+            View->GetPenaltyLedger().WarningCount, View->GetTotalPenaltySeconds());
         FooterText = SV.FooterHint;
 
         const float IX = PX + 10.f;
@@ -366,13 +379,17 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
             P.HudText(SX + SecW * 0.5f, SecY + 19.f, SV.SectorTexts[S], 11.5f, RaceHud::Primary, 0, "Bold", true, 3, SecW - 6.f, 9.f);
         }
 
-        // Bottom Condition / Damage / Compound band
+        // Bottom Condition / Damage / Steward / Compound band
         const float CondY = BodyY + 104.f;
         P.HudBox(IX, CondY, IW, 42.f, RaceHud::Header, 1);
         P.HudBox(IX, CondY, 3.f, 42.f, SV.DamageColor, 2);
         P.HudText(IX + 10.f, CondY + 17.f, SV.DamageLabel, 10.5f, RaceHud::Secondary, -1, "Bold", false, 3, 72.f, 9.f);
         P.HudText(IX + IW - 8.f, CondY + 17.f, SV.DamageValue, 11.5f, SV.DamageColor, 1, "Bold", false, 3, 186.f, 9.5f);
-        P.HudText(IX + 10.f, CondY + 35.f, SV.ConditionRightText, 11.5f, RaceHud::Primary, -1, "Bold", false, 3, IW - 18.f, 9.5f);
+        P.HudText(IX + 10.f, CondY + 35.f, SV.ConditionRightText, 11.5f, RaceHud::Primary, -1, "Bold", false, 3, IW - 96.f, 9.5f);
+        if (!SV.StewardText.IsEmpty())
+        {
+            P.HudText(IX + IW - 8.f, CondY + 35.f, SV.StewardText, 11.f, SV.StewardColor, 1, "Bold", true, 3, 82.f, 9.f);
+        }
     }
 
     // Bottom footer hint (100% English)
@@ -395,13 +412,13 @@ namespace
         P.HudBox(X, Y, W, H, TourUI::RGB(0x493720, 1.f), BaseDepth);
         TourUI::FPanel::FScopedClip Clip(P, X, Y, W, H);
         const TourUI::C StripeCol = TourUI::RGB(0xfdba48, 1.f);
-        // Diagonal stripes angled ~60 deg (dx = +8 over dy = -14) spaced 6 design px apart.
+        // Diagonal stripes angled ~60 deg (dx = +8 over dy = -14) spaced 6 design px apart (zero heap alloc via P.Line).
         const float Span = W + H + 8.f;
         for (float Off = -H; Off < Span; Off += 6.f)
         {
             const TourUI::V A((X + Off) * K, (Y + H + 1.f) * K);
             const TourUI::V B((X + Off + 8.f) * K, (Y - 1.f) * K);
-            P.Path({A, B}, StripeCol, 2.4f * K, BaseDepth + 1);
+            P.Line(A, B, StripeCol, 2.4f * K, BaseDepth + 1);
         }
     }
 }
@@ -481,10 +498,14 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
     if (PreviewMode.Equals(TEXT("broadcast"), ESearchCase::IgnoreCase)
         || PreviewMode.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase)
         || PreviewMode.Equals(TEXT("broadcast_wet"), ESearchCase::IgnoreCase)
-        || PreviewMode.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase))
+        || PreviewMode.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase)
+        || PreviewMode.Equals(TEXT("hud22_broadcast"), ESearchCase::IgnoreCase)
+        || PreviewMode.Equals(TEXT("hud22_ev"), ESearchCase::IgnoreCase))
     {
         const bool bWetPrev = PreviewMode.Equals(TEXT("broadcast_wet"), ESearchCase::IgnoreCase);
-        const bool bEvPrev = PreviewMode.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase);
+        const bool bEvPrev = PreviewMode.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase)
+            || PreviewMode.Equals(TEXT("hud22_ev"), ESearchCase::IgnoreCase);
+        const bool bHud22Ev100 = PreviewMode.Equals(TEXT("hud22_ev"), ESearchCase::IgnoreCase);
         LTIn.Rank = 3;
         LTIn.TotalCars = 8;
         LTIn.RacingNumber = 83;
@@ -501,8 +522,8 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
         LTIn.Rpm = bWetPrev ? 6310.0 : 7420.0;
         LTIn.RedlineRpm = 8000.0;
         LTIn.UpshiftRpm = 7000.0;
-        LTIn.EvPowerKw = bEvPrev ? -146.0 : 0.0;
-        LTIn.EvSocPct = 76.0;
+        LTIn.EvPowerKw = bEvPrev ? (bHud22Ev100 ? 112.0 : -146.0) : 0.0;
+        LTIn.EvSocPct = bHud22Ev100 ? 100.0 : 76.0;
         LTIn.BrakeInput = 0.86f;
         LTIn.ThrottleInput = bEvPrev ? 0.0f : 0.0f;
         LTIn.LatG = bWetPrev ? 0.78 : 0.96;
@@ -535,7 +556,8 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
         LTIn.bTvManualHold = bWetPrev;
         bPreviewTvBadge = true;
 
-        if (PreviewMode.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase))
+        if (PreviewMode.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase)
+            || PreviewMode.Equals(TEXT("hud22_broadcast"), ESearchCase::IgnoreCase))
         {
             BattleRows.SetNum(3);
             BattleRows[0].CarIndex = 1; BattleRows[0].Rank = 2; BattleRows[0].GapToLeaderS = 0.561;
@@ -550,6 +572,8 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
             BattleRows[1].Identity.AccentColor = RGB(0xffba39, 1.f);
             BattleRows[1].Identity.Role = TourRace::ECarRole::AI; BattleRows[1].Identity.GridSlot = 2;
             BattleRows[1].RacecraftState = TourRace::ERacecraftState::Overtaking;
+            BattleRows[1].bHasGapTrend = true;
+            BattleRows[1].GapTrendSecPerSec = -0.22; // Closing rapidly on P2
 
             BattleRows[2].CarIndex = 3; BattleRows[2].Rank = 4; BattleRows[2].GapToLeaderS = 2.650;
             BattleRows[2].VehicleId = ETourVehicleId::Porsche992Gt3R; BattleRows[2].Identity.ShortCode = TEXT("VAN");
@@ -644,11 +668,41 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
         DrawBattleRacer(BX + HeaderW, BattleV.DefenderPosText, BattleV.DefenderNumText,
             BattleV.DefenderCode, BattleV.DefenderLiveryColor, BattleV.bDefenderIsFocus);
 
-        // Center split pill (+0.382 s)
+        // Center split pill (+0.382 s) with optional damped closing/opening trend chevron (HUD 2.2A)
         const float SplitX = BX + HeaderW + RacerW;
         BattleP.HudBox(SplitX, BY + 6.f, SplitW, 32.f, RaceHud::Header, 1);
-        BattleP.HudText(SplitX + SplitW * 0.5f, BY + 29.f, BattleV.GapText,
-            19.f, RaceHud::Primary, 0, "Bold", true, 3, SplitW - 10.f, 13.f);
+        if (BattleV.GapTrend != EGapTrend::Steady)
+        {
+            BattleP.HudText(SplitX + SplitW * 0.5f - 6.f, BY + 29.f, BattleV.GapText,
+                18.5f, RaceHud::Primary, 0, "Bold", true, 3, SplitW - 22.f, 12.5f);
+            const float ChevCx = (SplitX + SplitW - 11.f) * K;
+            const float ChevCy = (BY + 22.f) * K;
+            const float ChevHalfW = 3.5f * K;
+            const float ChevHalfH = 2.6f * K;
+            if (BattleV.GapTrend == EGapTrend::Closing)
+            {
+                // Downward green chevron: gap shrinking (attacker catching defender).
+                BattleP.Poly3(
+                    V(ChevCx - ChevHalfW, ChevCy - ChevHalfH),
+                    V(ChevCx,             ChevCy + ChevHalfH),
+                    V(ChevCx + ChevHalfW, ChevCy - ChevHalfH),
+                    RaceHud::Positive, 1.9f * K, 3);
+            }
+            else
+            {
+                // Upward caution chevron: gap opening (defender pulling away).
+                BattleP.Poly3(
+                    V(ChevCx - ChevHalfW, ChevCy + ChevHalfH),
+                    V(ChevCx,             ChevCy - ChevHalfH),
+                    V(ChevCx + ChevHalfW, ChevCy + ChevHalfH),
+                    RaceHud::Caution, 1.9f * K, 3);
+            }
+        }
+        else
+        {
+            BattleP.HudText(SplitX + SplitW * 0.5f, BY + 29.f, BattleV.GapText,
+                19.f, RaceHud::Primary, 0, "Bold", true, 3, SplitW - 10.f, 13.f);
+        }
 
         // Attacker slot (right of split pill)
         DrawBattleRacer(SplitX + SplitW, BattleV.AttackerPosText, BattleV.AttackerNumText,
@@ -838,8 +892,32 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
                 : (LTV.bEvRegen ? RaceHud::RainBlue : RaceHud::Primary);
             HudText(RpmCenterX, LY + 63.5f, LTV.EvKwText,
                 22.f, KwCol, 0, "Bold", true, 3, 68.f, 14.f);
-            HudText(RpmCenterX, LY + 84.f, FString::Printf(TEXT("SOC %s"), *LTV.EvSocText),
-                12.5f, RaceHud::Primary, 0, "Bold", true, 3, 68.f, 9.5f);
+            // Item 591 / HUD 2.2A: Split SOC label (11.0f Secondary) and value (12.5f Primary tabular)
+            // with explicit BroadcastHud::EvSocGapDesign (5.0 px) inside the 72 px slot (zero cramping / zero shrink at 100%).
+            FHudFontMetricsEntry& SocLblEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, BroadcastHud::EvSocLabelEm, FName("Bold"));
+            FHudFontMetricsEntry& SocValEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, BroadcastHud::EvSocValueEm, FName("Bold"));
+            const float LblW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, SocLblEntry, FStringView(TEXT("SOC"))).X) / K;
+            float ValW = 0.f;
+            for (TCHAR Ch : LTV.EvSocText)
+            {
+                if (Ch >= TEXT('0') && Ch <= TEXT('9'))
+                {
+                    ValW += SocValEntry.MaxDigitW / K;
+                }
+                else
+                {
+                    ValW += float(FHudFontMetricsCache::MeasureCoreView(*Measure, SocValEntry, FStringView(&Ch, 1)).X) / K;
+                }
+            }
+            const float MaxSlotUsableW = BroadcastHud::LowerThirdRpmSlotW - 2.f * BroadcastHud::EvSocSlotPadDesign; // 64.f
+            const float GapPx = FMath::Min(BroadcastHud::EvSocGapDesign, FMath::Max(3.f, MaxSlotUsableW - LblW - ValW));
+            const float PairW = LblW + GapPx + ValW;
+            const float PairLeftX = RpmCenterX - PairW * 0.5f;
+            HudText(PairLeftX, LY + 84.f, TEXT("SOC"),
+                BroadcastHud::EvSocLabelEm, RaceHud::Secondary, -1, "Bold", false, 3, LblW + 2.f, BroadcastHud::EvSocLabelEm);
+            HudText(PairLeftX + LblW + GapPx, LY + 84.f, LTV.EvSocText,
+                BroadcastHud::EvSocValueEm, LTIn.bStale ? RaceHud::Secondary : RaceHud::Primary, -1, "Bold", true, 3,
+                FMath::Max(ValW + 2.f, MaxSlotUsableW - LblW - GapPx), BroadcastHud::EvSocValueEm);
         }
 
         // ---------------------------------------------------------------------
@@ -902,7 +980,7 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
                 const float BlipL = PedTrackW * LTV.PedalView.BlipBottom;
                 const float BlipR = PedTrackW * LTV.PedalView.BlipTop;
                 const float BlipW = FMath::Max(2.f, BlipR - BlipL);
-                HudBox(PedTrackX + BlipL, ThrotRowY, BlipW, PedTrackH, RGB(0xb8ecff, 1.f), 3);
+                HudBox(PedTrackX + BlipL, ThrotRowY, BlipW, PedTrackH, RaceHud::ShiftBlipIce, 3);
             }
             if (LTV.PedalView.RawThrottleHeight > 0.005f)
             {
@@ -911,7 +989,7 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
             }
             if (!LTV.ThrottleTagText.IsEmpty())
             {
-                const C TagCol = LTV.PedalView.bTcActive ? RaceHud::FocusAmber : RGB(0xb8ecff, 1.f);
+                const C TagCol = LTV.PedalView.bTcActive ? RaceHud::FocusAmber : RaceHud::ShiftBlipIce;
                 HudText(PedTagX, ThrotRowY + 12.5f, LTV.ThrottleTagText,
                     13.5f, TagCol, -1, "Bold", false, 3, 34.f, 10.f);
             }
@@ -928,20 +1006,20 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
         CircleFill(GCx * K, GCy * K, R2 * K, RGB(0x101012, 1.f), 1);
         CircleStroke(GCx * K, GCy * K, R1 * K, RGB(0x57585f, 1.f), 1.0f * K, 32, 2);
         CircleStroke(GCx * K, GCy * K, R2 * K, RGB(0x797a80, 1.f), 1.4f * K, 40, 2);
-        Path({V((GCx - R2) * K, GCy * K), V((GCx + R2) * K, GCy * K)}, RGB(0x57585f, 1.f), 1.0f * K, 2);
-        Path({V(GCx * K, (GCy - R2) * K), V(GCx * K, (GCy + R2) * K)}, RGB(0x57585f, 1.f), 1.0f * K, 2);
+        Line(V((GCx - R2) * K, GCy * K), V((GCx + R2) * K, GCy * K), RGB(0x57585f, 1.f), 1.0f * K, 2);
+        Line(V(GCx * K, (GCy - R2) * K), V(GCx * K, (GCy + R2) * K), RGB(0x57585f, 1.f), 1.0f * K, 2);
 
-        // 4 cardinal outer ticks
+        // 4 cardinal outer ticks (zero heap alloc via Line)
         constexpr float TickLen = 4.2f;
         const C TickCol = RGB(0xb9babe, 1.f);
-        Path({V(GCx * K, (GCy - R2 - 0.6f) * K), V(GCx * K, (GCy - R2 + TickLen) * K)}, TickCol, 1.6f * K, 3);
-        Path({V(GCx * K, (GCy + R2 + 0.6f) * K), V(GCx * K, (GCy + R2 - TickLen) * K)}, TickCol, 1.6f * K, 3);
-        Path({V((GCx - R2 - 0.6f) * K, GCy * K), V((GCx - R2 + TickLen) * K, GCy * K)}, TickCol, 1.6f * K, 3);
-        Path({V((GCx + R2 + 0.6f) * K, GCy * K), V((GCx + R2 - TickLen) * K, GCy * K)}, TickCol, 1.6f * K, 3);
+        Line(V(GCx * K, (GCy - R2 - 0.6f) * K), V(GCx * K, (GCy - R2 + TickLen) * K), TickCol, 1.6f * K, 3);
+        Line(V(GCx * K, (GCy + R2 + 0.6f) * K), V(GCx * K, (GCy + R2 - TickLen) * K), TickCol, 1.6f * K, 3);
+        Line(V((GCx - R2 - 0.6f) * K, GCy * K), V((GCx - R2 + TickLen) * K, GCy * K), TickCol, 1.6f * K, 3);
+        Line(V((GCx + R2 + 0.6f) * K, GCy * K), V((GCx + R2 - TickLen) * K, GCy * K), TickCol, 1.6f * K, 3);
 
         if (LTV.bShowGDot)
         {
-            Path({V(GCx * K, GCy * K), V(LTV.GDotDesignX * K, LTV.GDotDesignY * K)}, RaceHud::FocusAmber, 1.8f * K, 3);
+            Line(V(GCx * K, GCy * K), V(LTV.GDotDesignX * K, LTV.GDotDesignY * K), RaceHud::FocusAmber, 1.8f * K, 3);
             CircleFill(GCx * K, GCy * K, 1.5f * K, RaceHud::Primary, 4);
             CircleFill(LTV.GDotDesignX * K, LTV.GDotDesignY * K, 4.9f * K, RaceHud::Surface, 4);
             CircleFill(LTV.GDotDesignX * K, LTV.GDotDesignY * K, 3.6f * K, RaceHud::FocusAmber, 5);

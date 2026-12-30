@@ -202,6 +202,22 @@ namespace TourRadar
     };
 
     // Pure 1600x900 Slate-space bounding box contracts (matches TourHudLayout convention).
+    UNREALTOUR_API bool ShouldUpdateProximityRadar(
+        bool bParticipantCar,
+        bool bHudVisible,
+        bool bRadarEnabled,
+        bool bInMenu,
+        bool bSettingsOpen,
+        bool bPauseOpen,
+        bool bResultsOpen,
+        bool bFinishBlocking,
+        bool bInspect,
+        bool bHasRoute,
+        bool bMultiCarSession,
+        bool bStartHoldActive,
+        bool bSpectateBroadcastActive,
+        bool bTvBroadcastCameraActive);
+
     UNREALTOUR_API FTourHudRect ComputeRadarRect(
         bool bHudVisible, bool bRadarEnabled,
         bool bInMenu, bool bSettingsOpen, bool bPauseOpen, bool bResultsOpen, bool bInspect);

@@ -129,6 +129,16 @@ namespace RaceHud
     inline const C FiaBlue        = RGB(0x3b82f6, 1.f); // #3B82F6 FIA Blue flag
     inline const C FiaGreen       = RGB(0x91ce73, 1.f); // #91CE73 FIA Green flag (matches Positive)
     inline const C FiaRed         = RGB(0xe5252a, 1.f); // #E5252A FIA Red stripe on Slippery Surface flag
+    // HUD 2.2 Wave 2.2A: FIA Fastest Lap purple, downshift blip & Option A Proximity Radar tokens.
+    inline const C FastestPurple      = RGB(0xc084fc, 1.f);   // #C084FC FIA overall fastest lap / best sector
+    inline const C ShiftBlipIce       = RGB(0xb8ecff, 1.f);   // #B8ECFF GT3 sequential downshift auto-blip
+    inline const C RadarRearApproach  = RGB(0x38bdf8, 1.f);   // #38BDF8 Rear approaching (10..26 m)
+    inline const C RadarFlankApproach = RGB(0x7dd3fc, 0.45f); // #7DD3FC @ 45% Flank approaching (10..26 m)
+    inline const C RadarRearClosing   = RGB(0xffad2e, 1.f);   // #FFAD2E Rear closing (<=10 m / rapid)
+    inline const C RadarFlankClosing  = RGB(0xff9f1c, 1.f);   // #FF9F1C Flank closing blind-spot
+    inline const C RadarDanger        = RGB(0xff2430, 1.f);   // #FF2430 Side-by-side / imminent bumper
+    inline const C RadarDangerHalo    = RGB(0x280406, 1.f);   // #280406 Dark silhouette halo (danger)
+    inline const C RadarClosingHalo   = RGB(0x241404, 1.f);   // #241404 Dark silhouette halo (closing)
 }
 
 // Continuous per-sRGB-channel tyre thermal ramp (replaces cyan/mint/lime completely):

@@ -25,6 +25,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     int32 DisplayLap = Lap.Count + 1;
     int32 TotalLaps = Car.GetActiveLapGoal();
     double DisplayPenaltyS = View->GetTotalPenaltySeconds();
+    int32 DisplayTrackLimitWarnings = View->GetPenaltyLedger().WarningCount;
     bool bNextLapInvalid = bQualifyingMode && (Lap.bNextLapInvalid || View->GetPenaltyLedger().bNextLapInvalid);
     bool bFinalLapBanner = (Car.GetFinalLapBannerRemainingS() > 0.0);
     bool bCheckeredBanner = Car.IsCheckeredBannerActive();
@@ -32,10 +33,24 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     double CheckeredElapsedS = Car.GetCheckeredBannerElapsedS();
     const TourRaceRules::FStewardEvent* ActiveStewardPtr = &View->GetActiveStewardEvent();
     const TourCircuitSignals::FLiveCircuitSignalSnapshot* ActiveLiveSignalsPtr = &Car.GetLiveCircuitSignals();
+    const TourHudLayout::FTourFastestLapToast* ActiveFastestLapPtr = &Car.GetFastestLapToast();
+    ESectorPaceState FocusSectorPace[TourCircuitSignals::SectorCount] = {
+        ESectorPaceState::Pending, ESectorPaceState::Pending, ESectorPaceState::Pending
+    };
+    {
+        const FContinuousDeltaSnapshot PaceDeltaSnap = GetContinuousDeltaSnapshot(Data);
+        const double SessionBestSec[TourCircuitSignals::SectorCount] = {
+            Car.GetSessionBestSectorSeconds(0),
+            Car.GetSessionBestSectorSeconds(1),
+            Car.GetSessionBestSectorSeconds(2)
+        };
+        EvaluateFocusSectorPaceStates(Sector, PaceDeltaSnap, SessionBestSec, FocusSectorPace);
+    }
 
 #if WITH_DEV_AUTOMATION_TESTS
     TourRaceRules::FStewardEvent PreviewSteward;
     TourCircuitSignals::FLiveCircuitSignalSnapshot PreviewLiveSignals;
+    TourHudLayout::FTourFastestLapToast PreviewFastestLap;
     FString PreviewMode;
     if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false) && !PreviewMode.IsEmpty())
     {
@@ -175,8 +190,59 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             PreviewLiveSignals.BlinkPhase01 = 1.0f;
             ActiveLiveSignalsPtr = &PreviewLiveSignals;
         }
+        else if (PreviewMode.Equals(TEXT("hud22_broadcast"), ESearchCase::IgnoreCase))
+        {
+            DisplayLap = 2;
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            DisplayTrackLimitWarnings = 3; // Persistent TL 3/3 B&W warning in Timing Row 3
+            FocusSectorPace[0] = ESectorPaceState::SessionBest;  // Purple S1
+            FocusSectorPace[1] = ESectorPaceState::PersonalBest; // Green S2
+            FocusSectorPace[2] = ESectorPaceState::Active;       // Active S3
+            PreviewFastestLap.Trigger(1, TEXT("WEB"), 138.412);
+            ActiveFastestLapPtr = &PreviewFastestLap;
+        }
+        else if (PreviewMode.Equals(TEXT("hud22_wet_aqua"), ESearchCase::IgnoreCase))
+        {
+            using TourCircuitSignals::EFiaFlagState;
+            DisplayLap = 2;
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            DisplayTrackLimitWarnings = 2;
+            PreviewLiveSignals.bValid = true;
+            PreviewLiveSignals.GlobalFlag = EFiaFlagState::DoubleYellow;
+            PreviewLiveSignals.SectorFlags[0] = EFiaFlagState::Green;
+            PreviewLiveSignals.SectorFlags[1] = EFiaFlagState::DoubleYellow;
+            PreviewLiveSignals.SectorFlags[2] = EFiaFlagState::Green;
+            PreviewLiveSignals.FocusCarFlag = EFiaFlagState::DoubleYellow;
+            PreviewLiveSignals.FocusCarFlagSector = 2;
+            PreviewLiveSignals.bFocusCarBlueFlag = true; // Preempted by Double Yellow -> BLUE chip in Timing
+            PreviewLiveSignals.BlinkPhase01 = 1.0f;
+            ActiveLiveSignalsPtr = &PreviewLiveSignals;
+        }
     }
 #endif
+
+    // Evaluate active TopCenter alert early so Timing Header knows if Blue Flag is preempted.
+    const FTourHudAlert Alert = TourHudLayout::EvaluateActiveAlert(
+        View->bWrongWay,
+        View->IsGT3(),
+        Data.IsStale(),
+        Data.BrakeFadeMin,
+        Data.bBrakeWarning,
+        Data.WheelLockHoldTimerS > 0.,
+        View->bRecovering,
+        Data.LapInvalidAlertTimerS > 0.,
+        bQualifyingMode,
+        bFinalLapBanner,
+        ActiveStewardPtr,
+        ActiveLiveSignalsPtr,
+        ActiveFastestLapPtr);
+    const bool bBlueFlagPreempted = (ActiveLiveSignalsPtr != nullptr)
+        && ActiveLiveSignalsPtr->bValid
+        && !ActiveLiveSignalsPtr->bInMenuShowcase
+        && !ActiveLiveSignalsPtr->bStartHoldActive
+        && ActiveLiveSignalsPtr->bFocusCarBlueFlag
+        && (Alert.Kind != ETourHudAlertKind::BlueFlag)
+        && (Alert.Kind != ETourHudAlertKind::None);
 
     // =========================================================================
     // Top-Right Combined Timing Header (1528, 32, 360, 136) — Seamless top of 360 x 336 panel
@@ -196,14 +262,24 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         TimingP.HudBox(TX, TY, TW, HeaderH, RaceHud::Header, 1);
         TimingP.HudBox(TX, FooterY, TW, FooterH, RaceHud::Header, 1);
 
-        // Row 1 Header (y=32..77, baseline y=62): LAP 1 / 3, 3 sector bars (white current, #656568 pending, #F5C400 pulsing yellow flag), S1.
+        // Row 1 Header (y=32..77, baseline y=62): LAP 1 / 3, 3 sector bars (Purple SB / Green PB / Caution / Yellow / Double-Yellow twin bar), S1.
         TimingP.HudText(TX + 16.f, TY + 30.f, TourHudLayout::FormatLapHeader(DisplayLap, TotalLaps),
             18.f, RaceHud::Primary, -1, "Bold", true, 2, 124.f, 13.f);
-        const FTourSectorBarsView SectorBars = EvaluateSectorBarsView(Sector, ActiveLiveSignalsPtr);
+        const FTourSectorBarsView SectorBars = EvaluateSectorBarsView(Sector, ActiveLiveSignalsPtr, FocusSectorPace);
         for (int32 I = 0; I < TourCircuitSignals::SectorCount; ++I)
         {
             const FTourSectorBarView& Bar = SectorBars.Bars[I];
-            TimingP.HudBox(Bar.RectDesign.X, Bar.RectDesign.Y, Bar.RectDesign.W, Bar.RectDesign.H, Bar.Color, 2);
+            if (Bar.bDoubleYellow)
+            {
+                // HUD 2.2A: Twin parallel pulsing bars with dark separation gap distinguish Double Yellow from single Yellow.
+                TimingP.HudBox(Bar.RectDesign.X, Bar.RectDesign.Y - 2.f, Bar.RectDesign.W, 2.5f, Bar.Color, 2);
+                TimingP.HudBox(Bar.RectDesign.X, Bar.RectDesign.Y + 0.5f, Bar.RectDesign.W, 2.0f, RaceHud::Socket, 2);
+                TimingP.HudBox(Bar.RectDesign.X, Bar.RectDesign.Y + 2.5f, Bar.RectDesign.W, 2.5f, Bar.Color, 2);
+            }
+            else
+            {
+                TimingP.HudBox(Bar.RectDesign.X, Bar.RectDesign.Y, Bar.RectDesign.W, Bar.RectDesign.H, Bar.Color, 2);
+            }
         }
         TimingP.HudText(TX + TW - 16.f, TY + 30.f, FString::Printf(TEXT("S%d"), Sector),
             18.f, RaceHud::Primary, 1, "Bold", true, 2, 36.f, 13.f);
@@ -212,6 +288,18 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         TimingP.HudText(TX + 16.f, TY + 91.f, Clock(Lap.Elapsed), 48.f,
             bQualiLapInvalid ? RaceHud::Caution : RaceHud::Primary,
             -1, "Bold", true, 2, 216.f, 34.f);
+
+        // HUD 2.2A: Compact persistent BLUE chip when Blue Flag is active but TopCenter is preempted by Priority 1-5 alerts.
+        if (bBlueFlagPreempted)
+        {
+            constexpr float BlueX = TX + 236.f; // 1764..1812 (clear of Clock <=1726 and S1 DELTA >=1820)
+            constexpr float BlueY = TY + 49.f;  // 81..98
+            constexpr float BlueW = 46.f;
+            constexpr float BlueH = 17.f;
+            TimingP.HudBox(BlueX, BlueY, BlueW, BlueH, RaceHud::FiaBlue, 2);
+            TimingP.HudText(BlueX + BlueW * 0.5f, BlueY + 12.5f, TEXT("BLUE"),
+                10.5f, RaceHud::Primary, 0, "Bold", false, 3, BlueW - 4.f, 9.f);
+        }
 
         // HUD 2.1 (B2.1): Explicit S1/S2/S3 DELTA micro-caption disambiguates sector delta from TopCenter full-lap DELTA.
         TimingP.HudText(TX + TW - 16.f, TY + 62.f, FormatTimingSectorDeltaLabel(Sector),
@@ -235,9 +323,9 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             TimingP.HudText(TX + TW - 16.f, TY + 91.f, DeltaStr, 24.f, DeltaCol, 1, "Bold", true, 2, 104.f, 18.f);
         }
 
-        // Row 3 Footer (y=136..168, baseline y=158): BEST, best lap time, and penalty / NEXT LAP INVALID.
+        // Row 3 Footer (y=136..168, baseline y=158): BEST, best lap time, and penalty / NEXT LAP INVALID / persistent TL X/3.
         const TourHudLayout::FTourTimingRow3Layout Row3 = TourHudLayout::ComputeTimingRow3Layout(
-            DisplayPenaltyS, bQualifyingMode, bNextLapInvalid);
+            DisplayPenaltyS, bQualifyingMode, bNextLapInvalid, DisplayTrackLimitWarnings);
         TimingP.HudText(Row3.BestLabelRect.X, FooterY + 22.f, TourHudLayout::BestLapLabel(),
             15.f, RaceHud::Secondary, -1, "Bold", false, 2, Row3.BestLabelRect.W, 11.f);
         const FString BestStr = (Lap.Best > 0.) ? Clock(Lap.Best) : FString(TEXT("\u2014"));
@@ -259,6 +347,26 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             TimingP.HudBox(NR.X, NR.Y, 3.f, NR.H, RaceHud::Caution, 3);
             TimingP.HudText(NR.X + NR.W * 0.5f + 1.5f, FooterY + 21.f, Row3.RightBadgeText,
                 12.f, RaceHud::Caution, 0, "Bold", false, 4, NR.W - 10.f, 9.f);
+        }
+        else if (Row3.bShowTrackLimitStrikes && Row3.RightBadgeRect.bVisible)
+        {
+            const FTourHudRect& TR = Row3.RightBadgeRect;
+            if (Row3.bFinalStrikeWarning)
+            {
+                // 3/3 Final Warning: Black-and-White FIA edge split accent + high-contrast amber readout.
+                TimingP.HudBox(TR.X, TR.Y, TR.W, TR.H, ScaleAlpha(RaceHud::Caution, 0.20f), 2);
+                TimingP.HudBox(TR.X, TR.Y, 4.f, TR.H * 0.5f, RaceHud::Primary, 3);
+                TimingP.HudBox(TR.X, TR.Y + TR.H * 0.5f, 4.f, TR.H * 0.5f, RaceHud::Socket, 3);
+                TimingP.HudText(TR.X + TR.W - 6.f, FooterY + 21.5f, Row3.RightBadgeText,
+                    13.f, RaceHud::Primary, 1, "Bold", true, 4, TR.W - 12.f, 9.5f);
+            }
+            else
+            {
+                TimingP.HudBox(TR.X, TR.Y, TR.W, TR.H, ScaleAlpha(RaceHud::Caution, 0.14f), 2);
+                TimingP.HudBox(TR.X, TR.Y, 3.f, TR.H, RaceHud::Caution, 3);
+                TimingP.HudText(TR.X + TR.W - 6.f, FooterY + 21.5f, Row3.RightBadgeText,
+                    13.f, RaceHud::Caution, 1, "Bold", true, 4, TR.W - 12.f, 9.5f);
+            }
         }
     }
 
@@ -294,7 +402,9 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             && (BcPreview.Equals(TEXT("broadcast"), ESearchCase::IgnoreCase)
                 || BcPreview.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase)
                 || BcPreview.Equals(TEXT("broadcast_wet"), ESearchCase::IgnoreCase)
-                || BcPreview.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase)))
+                || BcPreview.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase)
+                || BcPreview.Equals(TEXT("hud22_broadcast"), ESearchCase::IgnoreCase)
+                || BcPreview.Equals(TEXT("hud22_ev"), ESearchCase::IgnoreCase)))
         {
             bBroadcastModeActive = true;
         }
@@ -487,19 +597,6 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     // =========================================================================
     // Top-Center Single Priority Banner (770, 70, 380 x 56 nominal; symmetrical expansion)
     // =========================================================================
-    const FTourHudAlert Alert = TourHudLayout::EvaluateActiveAlert(
-        View->bWrongWay,
-        View->IsGT3(),
-        Data.IsStale(),
-        Data.BrakeFadeMin,
-        Data.bBrakeWarning,
-        Data.WheelLockHoldTimerS > 0.,
-        View->bRecovering,
-        Data.LapInvalidAlertTimerS > 0.,
-        bQualifyingMode,
-        bFinalLapBanner,
-        ActiveStewardPtr,
-        ActiveLiveSignalsPtr);
     if (Alert.Kind != ETourHudAlertKind::None)
     {
         using TourCircuitSignals::EFiaFlagState;
@@ -574,6 +671,11 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
                 AccentCol = RaceHud::FiaGreen;
                 HeadlineCol = RaceHud::Primary;
                 CountCol = RaceHud::FiaGreen;
+                break;
+            case ETourHudAlertTone::FiaPurple:
+                AccentCol = RaceHud::FastestPurple;
+                HeadlineCol = RaceHud::FastestPurple;
+                CountCol = RaceHud::Primary;
                 break;
             case ETourHudAlertTone::Caution:
             default:
@@ -1403,12 +1505,12 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
                 const float BlipTopH = BarH * PedalV.BlipTop;
                 const float BlipBotH = BarH * PedalV.BlipBottom;
                 const float BlipH = FMath::Max(2.f, BlipTopH - BlipBotH);
-                HudBox(ThrX, BarBotY - BlipTopH, BarW, BlipH, RGB(0xb8ecff, 0.92f), 3);
+                HudBox(ThrX, BarBotY - BlipTopH, BarW, BlipH, ScaleAlpha(RaceHud::ShiftBlipIce, 0.92f), 3);
                 HudBox(ThrX, BarBotY - BlipTopH, BarW, FMath::Min(2.f, BlipH), Pal.Primary, 4);
             }
         }
         HudText(ThrX + 9.5f, OY + 97.f, TEXT("THR"), 13.5f,
-            PedalV.bTcActive ? Pal.FocusAmber : (PedalV.bShowShiftBlip ? RGB(0xc8eeff, 1.f) : Pal.Secondary),
+            PedalV.bTcActive ? Pal.FocusAmber : (PedalV.bShowShiftBlip ? RaceHud::ShiftBlipIce : Pal.Secondary),
             0, "Bold", false, 3);
     }
 

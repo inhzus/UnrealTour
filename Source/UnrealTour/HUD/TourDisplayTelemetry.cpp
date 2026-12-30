@@ -411,7 +411,7 @@ FTourHudRect ComputeAlertBannerRect(
 }
 
 FTourTimingRow3Layout ComputeTimingRow3Layout(
-    double TotalPenaltyS, bool bQualifyingMode, bool bNextLapInvalid)
+    double TotalPenaltyS, bool bQualifyingMode, bool bNextLapInvalid, int32 TrackLimitWarnings)
 {
     FTourTimingRow3Layout Out;
     // Timing footer band: (1528, 136, 360, 32), right edge 1888, 16 px padding -> x = 1544..1872.
@@ -430,6 +430,15 @@ FTourTimingRow3Layout ComputeTimingRow3Layout(
         Out.RightBadgeText = NextLapInvalidLabel();
         Out.RightBadgeRect = {1738.f, 141.f, 134.f, 22.f, true};
         Out.BestValueRect = {1602.f, 141.f, 130.f, 22.f, true};
+    }
+    else if (!bQualifyingMode && TrackLimitWarnings > 0)
+    {
+        const int32 ClampedStrikes = FMath::Clamp(TrackLimitWarnings, 1, TourRaceRules::WarningStrikeLimit);
+        Out.bShowTrackLimitStrikes = true;
+        Out.bFinalStrikeWarning = (TrackLimitWarnings >= TourRaceRules::WarningStrikeLimit);
+        Out.RightBadgeText = FString::Printf(TEXT("TL %d/%d"), ClampedStrikes, TourRaceRules::WarningStrikeLimit);
+        Out.RightBadgeRect = {1800.f, 141.f, 72.f, 22.f, true};
+        Out.BestValueRect = {1602.f, 141.f, 190.f, 22.f, true};
     }
     else
     {
@@ -488,8 +497,10 @@ FTourHudAlert EvaluateActiveAlert(
     bool bQualifyingMode,
     bool bFinalLapBannerActive,
     const TourRaceRules::FStewardEvent* StewardEvent,
-    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals)
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals,
+    const FTourFastestLapToast* FastestLapToast)
 {
+    (void)bIsGT3;
     using TourCircuitSignals::EFiaFlagState;
     constexpr float FullBlink = TourCircuitSignals::FConfig::BlinkHighValue;
 
@@ -511,8 +522,8 @@ FTourHudAlert EvaluateActiveAlert(
             TEXT("WRONG WAY"),
             ETourHudAlertTone::Critical, true, false, EFiaFlagState::Off, FullBlink};
     }
-    // Priority 2: Brake Fade / Brake Temp (Critical Red)
-    if (!bStale && bIsGT3 && FMath::IsFinite(BrakeFadeMin) && BrakeFadeMin < 0.95)
+    // Priority 2: Brake Fade / Brake Temp (Critical Red — GT3 & SU7 Ultra EV parity via named threshold).
+    if (!bStale && FMath::IsFinite(BrakeFadeMin) && BrakeFadeMin < BrakeFadeAlertThreshold)
     {
         return {ETourHudAlertKind::BrakeFade,
             TEXT("BRAKE FADE"),
@@ -630,6 +641,20 @@ FTourHudAlert EvaluateActiveAlert(
         return {ETourHudAlertKind::OffTrackNoGain,
             TourRaceRules::FormatVerdictHeadline(*StewardEvent),
             ETourHudAlertTone::Neutral, false, false, EFiaFlagState::Off, FullBlink};
+    }
+    // Priority 11: Live Overall Fastest Lap (Purple #C084FC) — strictly below all FIA Flags, Penalties & Safety Alerts.
+    if (FastestLapToast != nullptr && FastestLapToast->bActive && FastestLapToast->RemainingS > 0.f
+        && FMath::IsFinite(FastestLapToast->LapTimeS) && FastestLapToast->LapTimeS > 1.0)
+    {
+        const int32 TotalMs = FMath::Max(1, FMath::RoundToInt(FastestLapToast->LapTimeS * 1000.0));
+        const FString TimeStr = FString::Printf(TEXT("%d:%02d.%03d"), TotalMs / 60000, (TotalMs / 1000) % 60, TotalMs % 1000);
+        const FString CodeClean = FastestLapToast->DriverCode.TrimStartAndEnd().ToUpper();
+        const FString Headline = CodeClean.IsEmpty()
+            ? FString::Printf(TEXT("FASTEST LAP \u00B7 %s"), *TimeStr)
+            : FString::Printf(TEXT("FASTEST LAP %s \u00B7 %s"), *CodeClean, *TimeStr);
+        return {ETourHudAlertKind::FastestLap,
+            Headline,
+            ETourHudAlertTone::FiaPurple, false, false, EFiaFlagState::Off, FullBlink};
     }
     return {};
 }
@@ -1600,9 +1625,61 @@ FDamageHudView EvaluateDamageHudView(const FTourTelemetry& Data)
     return Out;
 }
 
+void EvaluateFocusSectorPaceStates(
+    int32 ActiveSector1Based,
+    const FContinuousDeltaSnapshot& DeltaSnap,
+    const double (&SessionBestSectorS)[TourCircuitSignals::SectorCount],
+    ESectorPaceState (&OutPace)[TourCircuitSignals::SectorCount])
+{
+    const int32 CurIdx = FMath::Clamp(ActiveSector1Based, 1, TourCircuitSignals::SectorCount) - 1;
+    constexpr double SectorEqualEpsS = 0.002;
+    for (int32 I = 0; I < TourCircuitSignals::SectorCount; ++I)
+    {
+        if (I == CurIdx)
+        {
+            OutPace[I] = ESectorPaceState::Active;
+        }
+        else if (I > CurIdx)
+        {
+            OutPace[I] = ESectorPaceState::Pending;
+        }
+        else
+        {
+            const double CurS = DeltaSnap.CurrentSectorS[I];
+            if (FMath::IsFinite(CurS) && CurS >= TourRace::FLiveRaceAwarenessTracker::MinValidLapTimeS)
+            {
+                const double SessBestS = SessionBestSectorS[I];
+                const double PbS = DeltaSnap.BestSectorS[I];
+                const double RefS = DeltaSnap.RefSectorS[I];
+                if (FMath::IsFinite(SessBestS) && SessBestS >= TourRace::FLiveRaceAwarenessTracker::MinValidLapTimeS
+                    && CurS <= SessBestS + SectorEqualEpsS)
+                {
+                    OutPace[I] = ESectorPaceState::SessionBest;
+                }
+                else if ((FMath::IsFinite(PbS) && PbS >= TourRace::FLiveRaceAwarenessTracker::MinValidLapTimeS
+                        && CurS <= PbS + SectorEqualEpsS)
+                    || (FMath::IsFinite(RefS) && RefS >= TourRace::FLiveRaceAwarenessTracker::MinValidLapTimeS
+                        && CurS < RefS - 0.001))
+                {
+                    OutPace[I] = ESectorPaceState::PersonalBest;
+                }
+                else
+                {
+                    OutPace[I] = ESectorPaceState::CompletedSlow;
+                }
+            }
+            else
+            {
+                OutPace[I] = ESectorPaceState::Pending;
+            }
+        }
+    }
+}
+
 FTourSectorBarsView EvaluateSectorBarsView(
     int32 ActiveSector1Based,
-    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals)
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals,
+    const ESectorPaceState* SectorPace)
 {
     using TourCircuitSignals::EFiaFlagState;
     FTourSectorBarsView Out;
@@ -1627,6 +1704,8 @@ FTourSectorBarsView EvaluateSectorBarsView(
             LiveSignalHud::SectorBarDesignH,
             true
         };
+        Bar.PaceState = SectorPace ? SectorPace[I]
+            : ((I == ClampedSector - 1) ? ESectorPaceState::Active : ESectorPaceState::Pending);
 
         const EFiaFlagState SectorFlag = bLiveValid ? LiveSignals->SectorFlags[I] : EFiaFlagState::Off;
         if (SectorFlag == EFiaFlagState::Yellow || SectorFlag == EFiaFlagState::DoubleYellow)
@@ -1641,12 +1720,147 @@ FTourSectorBarsView EvaluateSectorBarsView(
             Bar.bYellowActive = false;
             Bar.bDoubleYellow = false;
             Bar.PulseAlpha = 1.f;
-            Bar.Color = (I == ClampedSector - 1) ? RaceHud::Primary
-                : (I < ClampedSector - 1) ? RaceHud::Secondary
-                : RaceHud::Pending;
+            if (SectorPace != nullptr)
+            {
+                switch (SectorPace[I])
+                {
+                    case ESectorPaceState::SessionBest:   Bar.Color = RaceHud::FastestPurple; break;
+                    case ESectorPaceState::PersonalBest:  Bar.Color = RaceHud::Positive;      break;
+                    case ESectorPaceState::CompletedSlow: Bar.Color = RaceHud::Caution;       break;
+                    case ESectorPaceState::Active:        Bar.Color = RaceHud::Primary;       break;
+                    case ESectorPaceState::Pending:
+                    default:
+                        Bar.Color = (I < ClampedSector - 1) ? RaceHud::Secondary : RaceHud::Pending;
+                        break;
+                }
+            }
+            else
+            {
+                Bar.Color = (I == ClampedSector - 1) ? RaceHud::Primary
+                    : (I < ClampedSector - 1) ? RaceHud::Secondary
+                    : RaceHud::Pending;
+            }
         }
     }
     return Out;
+}
+
+uint64 FSlowHudDirtyKey::ComputeHash() const
+{
+    uint64 H = 14695981039346656037ULL;
+    auto Mix = [&H](uint64 V)
+    {
+        H ^= V;
+        H *= 1099511628211ULL;
+    };
+    Mix(TrackId);
+    Mix(uint64(StandingsCount) | (uint64(GapMode) << 8) | (uint64(FocusCarIndex) << 16) | (uint64(FastestLapCarIndex) << 24));
+    Mix(uint64(MfdPinnedPage) | (uint64(MfdSelectedRow) << 8) | (uint64(MfdAlphaStep) << 16) | (uint64(MfdTcTier) << 24) | (uint64(MfdAbsMode) << 32));
+    Mix(uint64(uint16(MfdBrakeBiasDeciPct)) | (uint64(PerfOverlayMode) << 16) | (uint64(uint16(PerfFpsInt)) << 24) | (uint64(uint16(PerfMsTenths)) << 40));
+    Mix(uint64(WeatherState) | (uint64(WeatherWetnessTier) << 8) | (uint64(uint16(WeatherTrackTempC)) << 16) | (uint64(uint16(WindSpeedKph)) << 32));
+    Mix(uint64(SectorYellowMask) | (uint64(SafeZonePctInt) << 8) | (uint64(FlagsMask) << 16));
+    Mix(StandingsSignature);
+    return H;
+}
+
+bool FSlowHudDirtyKey::operator==(const FSlowHudDirtyKey& O) const
+{
+    return TrackId == O.TrackId
+        && StandingsCount == O.StandingsCount
+        && GapMode == O.GapMode
+        && FocusCarIndex == O.FocusCarIndex
+        && FastestLapCarIndex == O.FastestLapCarIndex
+        && MfdPinnedPage == O.MfdPinnedPage
+        && MfdSelectedRow == O.MfdSelectedRow
+        && MfdAlphaStep == O.MfdAlphaStep
+        && MfdBrakeBiasDeciPct == O.MfdBrakeBiasDeciPct
+        && MfdTcTier == O.MfdTcTier
+        && MfdAbsMode == O.MfdAbsMode
+        && PerfOverlayMode == O.PerfOverlayMode
+        && PerfFpsInt == O.PerfFpsInt
+        && PerfMsTenths == O.PerfMsTenths
+        && WeatherState == O.WeatherState
+        && WeatherWetnessTier == O.WeatherWetnessTier
+        && WeatherTrackTempC == O.WeatherTrackTempC
+        && WindSpeedKph == O.WindSpeedKph
+        && SectorYellowMask == O.SectorYellowMask
+        && SafeZonePctInt == O.SafeZonePctInt
+        && FlagsMask == O.FlagsMask
+        && StandingsSignature == O.StandingsSignature;
+}
+
+FSlowHudDirtyKey CaptureSlowHudDirtyKey(
+    const ATourDriver& Car,
+    const ATourDriver* View,
+    bool bUseBroadcastHud)
+{
+    if (!View) View = &Car;
+    FSlowHudDirtyKey Key;
+    Key.TrackId = uint32(Car.ActiveTrackId());
+    const auto& Rows = Car.GetStandings();
+    Key.StandingsCount = uint8(FMath::Min(Rows.Num(), 255));
+    Key.GapMode = uint8(GetStandingsGapMode());
+    Key.FocusCarIndex = uint8(FMath::Clamp(Car.GetFocusCarIndex(), 0, 255));
+
+    uint64 RowSig = 14695981039346656037ULL;
+    for (const auto& R : Rows)
+    {
+        if (R.bHasFastestLap)
+        {
+            Key.FastestLapCarIndex = uint8(FMath::Clamp(R.CarIndex, 0, 254));
+        }
+        const int32 GapDeci = FMath::IsFinite(R.GapToLeaderS) ? FMath::RoundToInt(R.GapToLeaderS * 10.0) : 0;
+        const int32 PenDeci = FMath::IsFinite(R.TotalPenaltyS) ? FMath::RoundToInt(R.TotalPenaltyS * 10.0) : 0;
+        const uint8 TrendBits = uint8(EvaluateGapTrend(R.GapTrendSecPerSec, R.bHasGapTrend));
+        const uint64 Packed = (uint64(uint8(R.CarIndex)) << 0)
+            | (uint64(uint8(R.Rank)) << 8)
+            | (uint64(uint16(GapDeci)) << 16)
+            | (uint64(uint16(PenDeci)) << 32)
+            | (uint64(R.bRecovering ? 1u : 0u) << 48)
+            | (uint64(R.bHasFastestLap ? 1u : 0u) << 49)
+            | (uint64(TrendBits & 0x3u) << 50);
+        RowSig ^= Packed;
+        RowSig *= 1099511628211ULL;
+    }
+    Key.StandingsSignature = RowSig;
+
+    Key.MfdPinnedPage = uint8(GetMfdPinnedPage());
+    Key.MfdSelectedRow = uint8(View->Instruments.Mfd.SelectedRow);
+    Key.MfdAlphaStep = uint8(FMath::Clamp(FMath::RoundToInt(View->Instruments.Mfd.ActiveAlpha * 32.f), 0, 32));
+    Key.MfdBrakeBiasDeciPct = int16(FMath::RoundToInt(View->Instruments.Mfd.BrakeBiasFrontPct * 10.f));
+    Key.MfdTcTier = uint8(FMath::Clamp(View->Instruments.Mfd.TcTierIndex, 0, 3));
+    Key.MfdAbsMode = uint8(FMath::Clamp(View->Instruments.Mfd.AbsModeIndex, 0, 4));
+
+    Key.PerfOverlayMode = uint8(Car.Settings.PerfOverlay);
+    const TourPerf::FTourPerfOverlayStats& PerfS = Car.GetPerfOverlayStats();
+    Key.PerfFpsInt = PerfS.bHasValidTiming ? int16(FMath::RoundToInt(PerfS.FpsSmoothed)) : -1;
+    Key.PerfMsTenths = PerfS.bHasValidTiming ? int16(FMath::RoundToInt(PerfS.FrameTimeMs * 10.f)) : -1;
+
+    const FTourWeatherRuntimeTelemetry& Wx = View->GetWeatherTelemetry().bValid
+        ? View->GetWeatherTelemetry()
+        : Car.GetWeatherTelemetry();
+    const FMinimapWindView WindV = EvaluateMinimapWindView(Car.ActiveTrackId(), Wx);
+    Key.WeatherState = uint8(WindV.WeatherState);
+    Key.WeatherWetnessTier = uint8(WindV.WetnessTier);
+    Key.WeatherTrackTempC = Wx.bValid && FMath::IsFinite(Wx.TrackTempC) ? int16(FMath::RoundToInt(Wx.TrackTempC)) : 0;
+    Key.WindSpeedKph = int16(FMath::Clamp(WindV.SpeedKph, 0, 999));
+
+    const FMinimapSectorVisuals SecVis = EvaluateMinimapSectorVisuals(&Car.GetLiveCircuitSignals());
+    uint8 YellowMask = 0;
+    for (int32 S = 0; S < TourCircuitSignals::SectorCount; ++S)
+    {
+        const uint8 Bits = SecVis.bSectorDoubleYellow[S] ? 2u : (SecVis.bSectorYellow[S] ? 1u : 0u);
+        YellowMask |= uint8(Bits << (S * 2));
+    }
+    Key.SectorYellowMask = YellowMask;
+    Key.SafeZonePctInt = uint8(FMath::Clamp(FMath::RoundToInt(Car.Settings.HudSafeZoneMarginPct * 100.0), 0, 20));
+    Key.FlagsMask = (Car.Settings.bHud ? 0x01u : 0u)
+        | (bUseBroadcastHud ? 0x02u : 0u)
+        | (Car.IsSpectatorSession() ? 0x04u : 0u)
+        | (Car.bAutoDrive ? 0x08u : 0u)
+        | (WindV.bGust ? 0x10u : 0u)
+        | (WindV.bShowingForecast ? 0x20u : 0u);
+    return Key;
 }
 
 namespace
@@ -2243,6 +2457,19 @@ FMfdTyresBrakesView EvaluateMfdTyresBrakesView(const FTourTelemetry& Data)
         CV.LifeText = bStale
             ? FString(TEXT("\u2014%"))
             : FString::Printf(TEXT("%d%%"), FMath::Clamp(FMath::RoundToInt(CV.LifeFrac01 * 100.f), 0, 100));
+
+        const double HydroClamped = (!bStale && FMath::IsFinite(Snap.HydroplaneFactor))
+            ? FMath::Clamp(Snap.HydroplaneFactor, 0.0, 1.0) : 0.0;
+        CV.HydroplaneFactor = float(HydroClamped);
+        CV.bAquaplaning = !bStale && (HydroClamped >= TourHudLayout::HydroplaneWarnThreshold);
+        if (CV.bAquaplaning)
+        {
+            Out.bAnyAquaplaning = true;
+        }
+    }
+    if (Out.bAnyAquaplaning)
+    {
+        Out.AquaStatusText = TEXT("AQUA");
     }
 
     const double DiscC = (!bStale && FMath::IsFinite(Data.BrakeDiscFrontC)) ? Data.BrakeDiscFrontC : 0.0;
@@ -2430,7 +2657,9 @@ FMfdStintView EvaluateMfdStintView(
     double LapElapsedS,
     double BestLapS,
     double LastLapS,
-    bool bIsGT3)
+    bool bIsGT3,
+    int32 TrackLimitWarnings,
+    double TotalPenaltyS)
 {
     FMfdStintView Out;
     Out.LapText = TourHudLayout::FormatLapHeader(CurrentLap, TotalLaps);
@@ -2480,6 +2709,25 @@ FMfdStintView EvaluateMfdStintView(
     {
         Out.ConditionRightText = FString::Printf(TEXT("%s  \u00B7  %s"),
             CompStr, bIsGT3 ? TEXT("GT3") : TEXT("EV"));
+    }
+
+    if (FMath::IsFinite(TotalPenaltyS) && TotalPenaltyS > 0.05)
+    {
+        Out.StewardText = FString::Printf(TEXT("PEN +%.1fs"), TotalPenaltyS);
+        Out.StewardColor = RaceHud::Caution;
+    }
+    else if (TrackLimitWarnings > 0)
+    {
+        const int32 Clamped = FMath::Clamp(TrackLimitWarnings, 1, TourRaceRules::WarningStrikeLimit);
+        Out.StewardText = FString::Printf(TEXT("TL %d/%d"), Clamped, TourRaceRules::WarningStrikeLimit);
+        Out.StewardColor = (TrackLimitWarnings >= TourRaceRules::WarningStrikeLimit)
+            ? RaceHud::Critical
+            : RaceHud::Caution;
+    }
+    else
+    {
+        Out.StewardText = TEXT("CLEAN");
+        Out.StewardColor = RaceHud::Positive;
     }
 
     Out.FooterHint = TourInput::IsGamepad()
@@ -3109,6 +3357,7 @@ namespace
         OutView.bAttackerIsFocus = (Atk.CarIndex == FocusCarIndex);
         OutView.GapSeconds = SafeGapS;
         OutView.GapText = FString::Printf(TEXT("+%.3f s"), SafeGapS);
+        OutView.GapTrend = EvaluateGapTrend(Atk.GapTrendSecPerSec, Atk.bHasGapTrend);
         OutView.bSideBySide = (Def.RacecraftState == TourRace::ERacecraftState::SideBySide
             || Atk.RacecraftState == TourRace::ERacecraftState::SideBySide
             || SafeGapS <= 0.18);
@@ -3469,6 +3718,7 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
         {
             for (int32 S = 0; S < 3; ++S)
             {
+                Snap.CurrentSectorS[S] = 0.0;
                 if (CompletedSectors[S] > 0.01 && (Snap.BestSectorS[S] <= 0.01 || CompletedSectors[S] < Snap.BestSectorS[S]))
                 {
                     Snap.BestSectorS[S] = CompletedSectors[S];
@@ -3507,7 +3757,7 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
             }
         }
     }
-    else if (bLapJustCompleted)
+    else if (bLapJustCompleted || Sector > PrevSector)
     {
         FScopeLock Lock(&TourUI::GContinuousDeltaMutex);
         if (TourUI::GContinuousDeltaMap.Num() >= TourUI::MaxContinuousDeltaEntries && !TourUI::GContinuousDeltaMap.Contains(this))
@@ -3515,13 +3765,35 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
             TourUI::GContinuousDeltaMap.Reset();
         }
         TourUI::FContinuousDeltaSnapshot& Snap = TourUI::GContinuousDeltaMap.FindOrAdd(this);
-        Snap.LastLapS = Lap.Last;
-        for (int32 S = 0; S < 3; ++S)
+        if (bLapJustCompleted)
         {
-            if (CompletedSectors[S] > 0.01 && (Snap.BestSectorS[S] <= 0.01 || CompletedSectors[S] < Snap.BestSectorS[S]))
+            Snap.LastLapS = Lap.Last;
+            for (int32 S = 0; S < 3; ++S)
             {
-                Snap.BestSectorS[S] = CompletedSectors[S];
+                Snap.CurrentSectorS[S] = 0.0;
+                if (CompletedSectors[S] > 0.01 && (Snap.BestSectorS[S] <= 0.01 || CompletedSectors[S] < Snap.BestSectorS[S]))
+                {
+                    Snap.BestSectorS[S] = CompletedSectors[S];
+                }
             }
+        }
+        else if (PrevSector == 1 && Current[ActiveSplitOne] > 0.01)
+        {
+            Snap.CurrentSectorS[0] = Current[ActiveSplitOne];
+            if (Snap.BestSectorS[0] <= 0.01 || Snap.CurrentSectorS[0] < Snap.BestSectorS[0])
+            {
+                Snap.BestSectorS[0] = Snap.CurrentSectorS[0];
+            }
+            Snap.LastCompletedSector = 1;
+        }
+        else if (PrevSector == 2 && Current[ActiveSplitTwo] > Current[ActiveSplitOne])
+        {
+            Snap.CurrentSectorS[1] = Current[ActiveSplitTwo] - Current[ActiveSplitOne];
+            if (Snap.BestSectorS[1] <= 0.01 || Snap.CurrentSectorS[1] < Snap.BestSectorS[1])
+            {
+                Snap.BestSectorS[1] = Snap.CurrentSectorS[1];
+            }
+            Snap.LastCompletedSector = 2;
         }
     }
 }

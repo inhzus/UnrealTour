@@ -878,6 +878,151 @@ void ComputeStandings(const TArray<FCarTrackState>& States, const TArray<FDriver
     }
 }
 
+void UpdateLiveRaceAwareness(
+    FLiveRaceAwarenessTracker& Tracker,
+    TArray<FCarStanding>& InOutStandings,
+    double Dt,
+    bool bGridHold,
+    int32& OutNewFastestLapCarIndex,
+    double& OutNewFastestLapS)
+{
+    OutNewFastestLapCarIndex = INDEX_NONE;
+    OutNewFastestLapS = 0.0;
+
+    if (InOutStandings.IsEmpty())
+    {
+        return;
+    }
+
+    int32 BestRowIdx = INDEX_NONE;
+    double BestLapS = TNumericLimits<double>::Max();
+
+    for (int32 I = 0; I < InOutStandings.Num(); ++I)
+    {
+        FCarStanding& Row = InOutStandings[I];
+        Row.bHasFastestLap = false;
+        Row.bHasGapTrend = false;
+        Row.GapTrendSecPerSec = 0.0;
+
+        if (FMath::IsFinite(Row.BestCleanLapS)
+            && Row.BestCleanLapS >= FLiveRaceAwarenessTracker::MinValidLapTimeS
+            && Row.BestCleanLapS < BestLapS)
+        {
+            BestLapS = Row.BestCleanLapS;
+            BestRowIdx = I;
+        }
+    }
+
+    if (BestRowIdx != INDEX_NONE)
+    {
+        FCarStanding& BestRow = InOutStandings[BestRowIdx];
+        BestRow.bHasFastestLap = true;
+
+        const bool bIsNewOverallBest = (Tracker.OverallFastestLapCarIndex == INDEX_NONE)
+            || (BestLapS + FLiveRaceAwarenessTracker::MinImprovementEpsS < Tracker.OverallFastestLapS);
+        if (bIsNewOverallBest)
+        {
+            Tracker.OverallFastestLapCarIndex = BestRow.CarIndex;
+            Tracker.OverallFastestLapS = BestLapS;
+            OutNewFastestLapCarIndex = BestRow.CarIndex;
+            OutNewFastestLapS = BestLapS;
+        }
+    }
+
+    if (bGridHold)
+    {
+        for (int32 K = 0; K < FLiveRaceAwarenessTracker::MaxCars; ++K)
+        {
+            Tracker.bHasPrevInterval[K] = false;
+            Tracker.bHasGapTrend[K] = false;
+            Tracker.DampedGapTrendSps[K] = 0.0;
+        }
+        return;
+    }
+
+    const int32 LeaderIdx = InOutStandings[0].CarIndex;
+    if (LeaderIdx >= 0 && LeaderIdx < FLiveRaceAwarenessTracker::MaxCars)
+    {
+        Tracker.bHasPrevInterval[LeaderIdx] = false;
+        Tracker.bHasGapTrend[LeaderIdx] = false;
+        Tracker.DampedGapTrendSps[LeaderIdx] = 0.0;
+    }
+
+    const bool bStepValid = FMath::IsFinite(Dt) && Dt > 1.e-4 && Dt <= 0.25;
+    const double Alpha = bStepValid ? (1.0 - FMath::Exp(-Dt / FLiveRaceAwarenessTracker::GapTrendTauS)) : 0.0;
+
+    for (int32 I = 1; I < InOutStandings.Num(); ++I)
+    {
+        FCarStanding& Row = InOutStandings[I];
+        const FCarStanding& Ahead = InOutStandings[I - 1];
+        const int32 CarIdx = Row.CarIndex;
+        if (CarIdx < 0 || CarIdx >= FLiveRaceAwarenessTracker::MaxCars)
+        {
+            continue;
+        }
+
+        if (Row.LapsBehind != Ahead.LapsBehind
+            || !FMath::IsFinite(Row.GapToLeaderS)
+            || !FMath::IsFinite(Ahead.GapToLeaderS))
+        {
+            Tracker.bHasPrevInterval[CarIdx] = false;
+            Tracker.bHasGapTrend[CarIdx] = false;
+            Tracker.DampedGapTrendSps[CarIdx] = 0.0;
+            continue;
+        }
+
+        const double IntervalS = FMath::Max(0.0, Row.GapToLeaderS - Ahead.GapToLeaderS);
+        if (Tracker.bHasPrevInterval[CarIdx] && Tracker.PrevAheadCarIndex[CarIdx] == Ahead.CarIndex)
+        {
+            if (bStepValid)
+            {
+                const double RawRate = FMath::Clamp(
+                    (IntervalS - Tracker.PrevIntervalS[CarIdx]) / Dt,
+                    -FLiveRaceAwarenessTracker::GapTrendMaxRateSps,
+                    FLiveRaceAwarenessTracker::GapTrendMaxRateSps);
+                Tracker.DampedGapTrendSps[CarIdx] = Tracker.bHasGapTrend[CarIdx]
+                    ? FMath::Lerp(Tracker.DampedGapTrendSps[CarIdx], RawRate, Alpha)
+                    : RawRate;
+                Tracker.bHasGapTrend[CarIdx] = true;
+            }
+            if (Tracker.bHasGapTrend[CarIdx])
+            {
+                Row.GapTrendSecPerSec = Tracker.DampedGapTrendSps[CarIdx];
+                Row.bHasGapTrend = true;
+            }
+        }
+        else
+        {
+            Tracker.bHasGapTrend[CarIdx] = false;
+            Tracker.DampedGapTrendSps[CarIdx] = 0.0;
+        }
+
+        Tracker.PrevIntervalS[CarIdx] = IntervalS;
+        Tracker.PrevAheadCarIndex[CarIdx] = Ahead.CarIndex;
+        Tracker.bHasPrevInterval[CarIdx] = true;
+    }
+}
+
+void UpdateSessionBestSectors(
+    FLiveRaceAwarenessTracker& Tracker,
+    int32 CarIndex,
+    const double (&CarBestSectorsS)[3])
+{
+    for (int32 S = 0; S < 3; ++S)
+    {
+        const double SecS = CarBestSectorsS[S];
+        if (FMath::IsFinite(SecS) && SecS >= FLiveRaceAwarenessTracker::MinValidLapTimeS)
+        {
+            if (Tracker.SessionBestSectorS[S] < FLiveRaceAwarenessTracker::MinValidLapTimeS
+                || SecS + FLiveRaceAwarenessTracker::MinImprovementEpsS < Tracker.SessionBestSectorS[S])
+            {
+                Tracker.SessionBestSectorS[S] = SecS;
+                Tracker.SessionBestSectorCarIndex[S] = CarIndex;
+            }
+        }
+    }
+}
+
 TArray<FCarRaceResult> ComputeFinalResults(
     const TArray<FCarFinishInput>& Inputs,
     int32 LapGoal,

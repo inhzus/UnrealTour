@@ -353,8 +353,10 @@ bool FTourDisplayV3BrakingAndTelemetryTest::RunTest(const FString&)
             EvaluateActiveAlert(true, true, false, 1.0, false, false, false, false).bCritical);
         TestEqual(TEXT("BRAKE FADE beats BRAKE TEMP on GT3"),
             EvaluateActiveAlert(false, true, false, 0.90, true, true, true, true).Kind, ETourHudAlertKind::BrakeFade);
-        TestEqual(TEXT("EV ignores GT3 BRAKE FADE and shows BRAKE TEMP"),
-            EvaluateActiveAlert(false, false, false, 0.80, true, true, true, true).Kind, ETourHudAlertKind::BrakeTemp);
+        TestEqual(TEXT("EV shares BRAKE FADE parity below named threshold (HUD 2.2A)"),
+            EvaluateActiveAlert(false, false, false, 0.80, true, true, true, true).Kind, ETourHudAlertKind::BrakeFade);
+        TestEqual(TEXT("EV shows BRAKE TEMP when fade is above threshold"),
+            EvaluateActiveAlert(false, false, false, 0.98, true, true, true, true).Kind, ETourHudAlertKind::BrakeTemp);
         TestEqual(TEXT("LOCK beats RECOVERY"),
             EvaluateActiveAlert(false, true, false, 1.0, false, true, true, true).Kind, ETourHudAlertKind::WheelLock);
         TestFalse(TEXT("LOCK uses caution edge"),

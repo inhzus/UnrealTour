@@ -51,7 +51,8 @@ enum class ETourHudAlertKind : uint8
     DoubleYellowFlag = 12,
     BlueFlag = 13,
     SlipperySurface = 14,
-    GreenFlagClear = 15
+    GreenFlagClear = 15,
+    FastestLap = 16
 };
 
 enum class ETourHudAlertTone : uint8
@@ -62,7 +63,8 @@ enum class ETourHudAlertTone : uint8
     Neutral = 3,  // Mist / Ice (#5CD7FF / #F5F8FB)
     FiaYellow = 4,// FIA Yellow (#F5C400)
     FiaBlue = 5,  // FIA Blue (#3B82F6)
-    FiaGreen = 6  // FIA Green (#91CE73)
+    FiaGreen = 6, // FIA Green (#91CE73)
+    FiaPurple = 7 // FIA Fastest Lap Purple (#C084FC)
 };
 
 struct FTourHudAlert
@@ -159,6 +161,7 @@ struct FTourTelemetry
         double OptimalLowC = 75.;
         double OptimalHighC = 105.;
         double Wear = 0.;
+        double HydroplaneFactor = 0.;
         bool bThreeZone = false;
         bool bThermalValid = false;
         bool bFlashValid = false;
@@ -436,6 +439,48 @@ namespace TourHudLayout
 
     UNREALTOUR_API TourSettings::EPerfOverlayMode NextPerfOverlayMode(TourSettings::EPerfOverlayMode Current);
 
+    struct FTourFastestLapToast
+    {
+        static constexpr float DisplayDurationS = 2.2f; // s, non-blocking overall fastest-lap toast
+        bool bActive = false;
+        int32 HolderCarIndex = INDEX_NONE;
+        FString DriverCode; // 100% English 3-letter broadcast code
+        double LapTimeS = 0.0;
+        float RemainingS = 0.f;
+
+        void Reset()
+        {
+            bActive = false;
+            HolderCarIndex = INDEX_NONE;
+            DriverCode.Reset();
+            LapTimeS = 0.0;
+            RemainingS = 0.f;
+        }
+
+        void Trigger(int32 InCarIndex, const FString& InDriverCode, double InLapTimeS)
+        {
+            bActive = true;
+            HolderCarIndex = InCarIndex;
+            DriverCode = InDriverCode;
+            LapTimeS = InLapTimeS;
+            RemainingS = DisplayDurationS;
+        }
+
+        void Step(float Dt)
+        {
+            if (!bActive) return;
+            const float SafeDt = (FMath::IsFinite(Dt) && Dt > 0.f) ? FMath::Min(Dt, 0.25f) : 0.f;
+            RemainingS = FMath::Max(0.f, RemainingS - SafeDt);
+            if (RemainingS <= 0.f)
+            {
+                bActive = false;
+            }
+        }
+    };
+
+    inline constexpr double BrakeFadeAlertThreshold = 0.95; // dimensionless, PadFadeMin below which BRAKE FADE triggers (GT3 & EV)
+    inline constexpr double HydroplaneWarnThreshold = 0.08; // dimensionless, matches TourBrakeSurface::Constants::HydroplaneWarnFactor
+
     struct FTourTimingRow3Layout
     {
         FTourHudRect BestLabelRect;
@@ -444,6 +489,8 @@ namespace TourHudLayout
         FString RightBadgeText;
         bool bShowPenalty = false;
         bool bShowNextLapInvalid = false;
+        bool bShowTrackLimitStrikes = false;
+        bool bFinalStrikeWarning = false;
     };
 
     struct FTourStandingsPenaltyLayout
@@ -466,7 +513,7 @@ namespace TourHudLayout
         bool bInMenu, bool bSettingsOpen, bool bInspect);
 
     UNREALTOUR_API FTourTimingRow3Layout ComputeTimingRow3Layout(
-        double TotalPenaltyS, bool bQualifyingMode, bool bNextLapInvalid);
+        double TotalPenaltyS, bool bQualifyingMode, bool bNextLapInvalid, int32 TrackLimitWarnings = 0);
 
     UNREALTOUR_API FTourStandingsPenaltyLayout ComputeStandingsRowPenaltyLayout(
         float RowY, double TotalPenaltyS);
@@ -481,9 +528,7 @@ namespace TourHudLayout
         bool bFinalLapBannerActive = false,
         const TourRaceRules::FStewardEvent* StewardEvent = nullptr);
 
-    // Wave 0 -> Wave 1B HUD contract: 12-arg overload consuming optional live circuit signals.
-    // Existing <=11-arg callers resolve unambiguously to the base overload above;
-    // Wave 1B implements this overload in HUD/TourDisplayTelemetry.cpp without modifying TourDisplay.h.
+    // Wave 0 -> Wave 1B -> HUD 2.2A HUD contract: optional live circuit signals & non-blocking Fastest Lap toast.
     UNREALTOUR_API FTourHudAlert EvaluateActiveAlert(
         bool bWrongWay, bool bIsGT3, bool bStale,
         double BrakeFadeMin, bool bBrakeWarning,
@@ -492,7 +537,8 @@ namespace TourHudLayout
         bool bQualifyingMode,
         bool bFinalLapBannerActive,
         const TourRaceRules::FStewardEvent* StewardEvent,
-        const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals);
+        const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals,
+        const FTourFastestLapToast* FastestLapToast = nullptr);
 
     UNREALTOUR_API int32 ComputeSuggestedTargetGear(
         bool bIsGT3,

@@ -549,6 +549,7 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
             InInnerC, InMidC, InOuterC, InFlashC, bInFlashValid, OptLowC, OptHighC);
         Snap.PressureKPa = PressureKPa;
         Snap.Wear = bThermalOn ? FMath::Clamp(W.Wear, 0., 1.) : 0.;
+        Snap.HydroplaneFactor = FMath::IsFinite(W.HydroplaneFactor) ? FMath::Clamp(W.HydroplaneFactor, 0., 1.) : 0.;
         Snap.bWearActive = false;
         Snap.bDamaged = TireState.DamageState.IsEnabled()
             && (TireState.DamageState.CornerSusp[I] >= TourDamage::Constants::HudCornerWarnThreshold);

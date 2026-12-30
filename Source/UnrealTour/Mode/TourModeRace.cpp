@@ -1,5 +1,6 @@
 #include "../TourMode.h"
 #include "TourModeInternal.h"
+#include "../HUD/TourHudViewContracts.h"
 #include "../Audio/TourAudioComponent.h"
 #include "../Rendering/TourExhaustBackfire.h"
 #include "../Rendering/TourLookDev.h"
@@ -371,6 +372,8 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
     RaceStats.LineFamilyCornerSpreadMedianM = GridSpreadMedM;
 
     LeaderTimingHistory.Reset();
+    RaceAwarenessTracker.Reset();
+    FastestLapToast.Reset();
 #if WITH_DEV_AUTOMATION_TESTS
     // AI 4.3 Wave 2 visual verification probes (strictly inactive unless explicit CLI flag is passed).
     if (!GIsEditor && Route.Length > 1000.0 && RaceCars.Num() >= 2)
@@ -465,6 +468,8 @@ void ATourDriver::DestroyGridParticipants()
     CarTrackStates.Reset();
     Standings.Reset();
     LeaderTimingHistory.Reset();
+    RaceAwarenessTracker.Reset();
+    FastestLapToast.Reset();
     FocusCarIndex = 0;
     LastAudioRivalIndices.Reset();
 }
@@ -652,6 +657,29 @@ void ATourDriver::UpdateRaceSession(float Dt, bool bAllowParallelDrivePrecompute
     }
 
     TourRace::ComputeStandings(CarTrackStates, CarIdentities, Standings, TrackLengthM, &LeaderTimingHistory);
+    {
+        int32 NewFlCarIdx = INDEX_NONE;
+        double NewFlTimeS = 0.0;
+        TourRace::UpdateLiveRaceAwareness(
+            RaceAwarenessTracker, Standings, double(Dt), bStartHold, NewFlCarIdx, NewFlTimeS);
+        for (int32 I = 0; I < RaceCars.Num(); ++I)
+        {
+            if (const ATourDriver* Car = RaceCars[I].Get())
+            {
+                const TourUI::FContinuousDeltaSnapshot DeltaSnap = TourUI::GetContinuousDeltaSnapshot(Car->Instruments);
+                TourRace::UpdateSessionBestSectors(RaceAwarenessTracker, I, DeltaSnap.BestSectorS);
+            }
+        }
+        if (NewFlCarIdx != INDEX_NONE && NewFlTimeS > 1.0 && ActiveRaceMode != TourMenu::ERaceMode::Qualifying)
+        {
+            FString HolderCode;
+            if (CarIdentities.IsValidIndex(NewFlCarIdx))
+            {
+                HolderCode = TourHudLayout::FormatStandingsDriverCode(CarIdentities[NewFlCarIdx]);
+            }
+            FastestLapToast.Trigger(NewFlCarIdx, HolderCode, NewFlTimeS);
+        }
+    }
     // AI 4.3 Wave 2 (P1-02): Propagate exact live LapsBehind from Standings back into FCarTrackState!
     for (const TourRace::FCarStanding& Row : Standings)
     {

@@ -451,6 +451,30 @@ inline FTourHudRect StandingsGapModeToggleRectDesign()
     };
 }
 
+enum class EGapTrend : uint8
+{
+    Steady  = 0,
+    Closing = 1, // Gap shrinking (attacker catching car ahead)
+    Opening = 2  // Gap growing (car ahead pulling away)
+};
+
+inline EGapTrend EvaluateGapTrend(double GapTrendSecPerSec, bool bHasTrend)
+{
+    if (!bHasTrend || !FMath::IsFinite(GapTrendSecPerSec))
+    {
+        return EGapTrend::Steady;
+    }
+    if (GapTrendSecPerSec <= -TourRace::FLiveRaceAwarenessTracker::GapTrendDisplayMinSps)
+    {
+        return EGapTrend::Closing;
+    }
+    if (GapTrendSecPerSec >= TourRace::FLiveRaceAwarenessTracker::GapTrendDisplayMinSps)
+    {
+        return EGapTrend::Opening;
+    }
+    return EGapTrend::Steady;
+}
+
 struct FStandingsRowView
 {
     ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
@@ -459,8 +483,12 @@ struct FStandingsRowView
     C TagFillColor = FLinearColor(0.f, 0.f, 0.f, 0.f);
     C TagTextColor = RaceHud::Secondary;
     bool bFocused = false;
+    bool bHasFastestLap = false;
+    bool bRecovering = false;
+    EGapTrend GapTrend = EGapTrend::Steady;
 
     FAssistHudRect RowRect;
+    FAssistHudRect FastestLapBarRect;
     FAssistHudRect RankRect;
     FAssistHudRect VehicleAccentRect;
     FAssistHudRect VehicleTagRect;
@@ -484,8 +512,12 @@ inline FStandingsRowView EvaluateStandingsRowView(
     Out.TagFillColor = FLinearColor(0.f, 0.f, 0.f, 0.f);
     Out.TagTextColor = bFocused ? RaceHud::Surface : RaceHud::Secondary;
     Out.bFocused = bFocused;
+    Out.bHasFastestLap = Row.bHasFastestLap;
+    Out.bRecovering = Row.bRecovering;
+    Out.GapTrend = EvaluateGapTrend(Row.GapTrendSecPerSec, Row.bHasGapTrend);
 
     Out.RowRect           = {PanelX, RowY, PanelW, RowH, true};
+    Out.FastestLapBarRect = {PanelX, RowY + 3.f, 4.f, RowH - 6.f, Row.bHasFastestLap};
     Out.RankRect          = {40.f,   RowY,        24.f, RowH, true};
     Out.VehicleAccentRect = {68.f,   RowY + 11.f,  3.f, 16.f, true};
     Out.VehicleTagRect    = {73.f,   RowY + 10.f, 38.f, 18.f, true};
@@ -897,8 +929,10 @@ struct FMfdTyreCornerView
     FString LifeText;
     float TempC = 0.f;
     float LifeFrac01 = 1.f;
+    float HydroplaneFactor = 0.f;
     bool bThermalValid = false;
     bool bDamaged = false;
+    bool bAquaplaning = false;
     C TempColor = RaceHud::Secondary;
 };
 
@@ -909,6 +943,8 @@ struct FMfdTyresBrakesView
     FString PadTempText;
     FString FluidTempText;
     FString BrakeStatusText;
+    bool bAnyAquaplaning = false;
+    FString AquaStatusText;
     C BrakeStatusColor = RaceHud::Positive;
     C DiscColor = RaceHud::Primary;
     FString FooterHint;
@@ -956,6 +992,8 @@ struct FMfdStintView
     FString DamageValue;
     C DamageColor = RaceHud::Positive;
     FString ConditionRightText;
+    FString StewardText;
+    C StewardColor = RaceHud::Positive;
     FString FooterHint;
 };
 
@@ -990,7 +1028,9 @@ UNREALTOUR_API FMfdStintView EvaluateMfdStintView(
     double LapElapsedS,
     double BestLapS,
     double LastLapS,
-    bool bIsGT3);
+    bool bIsGT3,
+    int32 TrackLimitWarnings = 0,
+    double TotalPenaltyS = 0.0);
 
 // =========================================================================
 // HUD 2.1 Track B1: GTWC-Style Spectate / Broadcast Mode Contract (Variant B)
@@ -1023,6 +1063,11 @@ namespace BroadcastHud
     inline constexpr float LowerThirdGearSlotW    = 72.f;
     inline constexpr float LowerThirdSpeedSlotW   = 96.f;
     inline constexpr float LowerThirdRpmSlotW     = 72.f;
+    // Item 591 / HUD 2.2A: Explicit split SOC label + value spacing constants inside the 72 px EV right slot.
+    inline constexpr float EvSocLabelEm           = 11.0f;
+    inline constexpr float EvSocValueEm           = 12.5f;
+    inline constexpr float EvSocGapDesign         = 5.0f;   // px clear gap between "SOC" and "95%"/"100%"
+    inline constexpr float EvSocSlotPadDesign     = 4.0f;   // px horizontal margin inside 72 px slot (usable 64 px)
     inline constexpr float RevBarDesignX          = LowerThirdSpeedCenterX - 108.f;                 // 852.f
     inline constexpr float RevBarDesignY          = LowerThirdDesignY + 10.f;                       // 974.f
     inline constexpr float RevBarDesignW          = 216.f;
@@ -1227,6 +1272,7 @@ struct FBroadcastBattleView
     bool bAttackerIsFocus = false;
     FString GapText;             // e.g. "+0.382 s"
     double GapSeconds = 0.0;
+    EGapTrend GapTrend = EGapTrend::Steady;
     bool bSideBySide = false;
     bool bInvolvesFocus = false;
     bool bDirectorSynced = false;
@@ -1544,9 +1590,19 @@ namespace LiveSignalHud
     inline constexpr float YellowPulseMaxAlpha   = 1.0f;
 }
 
+enum class ESectorPaceState : uint8
+{
+    Pending       = 0,
+    Active        = 1,
+    CompletedSlow = 2, // Slower than personal best sector
+    PersonalBest  = 3, // Personal best sector (#91CE73 green)
+    SessionBest   = 4  // Overall session best sector (#C084FC purple)
+};
+
 struct FTourSectorBarView
 {
     C Color = FLinearColor::White;
+    ESectorPaceState PaceState = ESectorPaceState::Pending;
     bool bYellowActive = false;
     bool bDoubleYellow = false;
     float PulseAlpha = 1.f;
@@ -1558,9 +1614,58 @@ struct FTourSectorBarsView
     FTourSectorBarView Bars[TourCircuitSignals::SectorCount];
 };
 
+UNREALTOUR_API void EvaluateFocusSectorPaceStates(
+    int32 ActiveSector1Based,
+    const FContinuousDeltaSnapshot& DeltaSnap,
+    const double (&SessionBestSectorS)[TourCircuitSignals::SectorCount],
+    ESectorPaceState (&OutPace)[TourCircuitSignals::SectorCount]);
+
 UNREALTOUR_API FTourSectorBarsView EvaluateSectorBarsView(
     int32 ActiveSector1Based,
-    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals);
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals,
+    const ESectorPaceState* SectorPace = nullptr);
+
+// =========================================================================
+// HUD 2.2A -> Perf 2.3B Coordination: Pure Slow-Rail HUD Dirty Key
+//   Deterministic fingerprint covering all slow-rail (2-10 Hz) panels:
+//   Standings Tower, Left Auto/Spectate Footer, PerfOverlay, Static Minimap
+//   track + FIA yellow sectors, Weather/Wind Footer, and Single-Slot MFD.
+//   Hash() feeds TourSlateInvalidation::FTourHudPanelCadenceGate directly.
+// =========================================================================
+struct FSlowHudDirtyKey
+{
+    uint32 TrackId = 0;
+    uint8 StandingsCount = 0;
+    uint8 GapMode = 0;
+    uint8 FocusCarIndex = 0;
+    uint8 FastestLapCarIndex = 0xFF;
+    uint8 MfdPinnedPage = 0;
+    uint8 MfdSelectedRow = 0;
+    uint8 MfdAlphaStep = 0;
+    int16 MfdBrakeBiasDeciPct = 0;
+    uint8 MfdTcTier = 0;
+    uint8 MfdAbsMode = 0;
+    uint8 PerfOverlayMode = 0;
+    int16 PerfFpsInt = 0;
+    int16 PerfMsTenths = 0;
+    uint8 WeatherState = 0;
+    uint8 WeatherWetnessTier = 0;
+    int16 WeatherTrackTempC = 0;
+    int16 WindSpeedKph = 0;
+    uint8 SectorYellowMask = 0; // 2 bits per sector: 0=none, 1=yellow, 2=double-yellow
+    uint8 SafeZonePctInt = 0;
+    uint8 FlagsMask = 0;        // bit0=bHud, bit1=bBroadcast, bit2=bSpectate, bit3=bAutoDrive, bit4=bGust, bit5=bForecast
+    uint64 StandingsSignature = 0;
+
+    uint64 ComputeHash() const;
+    bool operator==(const FSlowHudDirtyKey& Other) const;
+    bool operator!=(const FSlowHudDirtyKey& Other) const { return !(*this == Other); }
+};
+
+UNREALTOUR_API FSlowHudDirtyKey CaptureSlowHudDirtyKey(
+    const ATourDriver& Car,
+    const ATourDriver* View,
+    bool bUseBroadcastHud);
 
 // =========================================================================
 // Pause & Race Results Telemetry / Steward Summary Helpers (Bilingual EN/ZH)

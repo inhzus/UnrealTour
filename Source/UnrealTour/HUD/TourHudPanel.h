@@ -651,6 +651,27 @@ struct FPanel
         FSlateDrawElement::MakeLines(List, Z + Depth, PaintGeo, Points, ESlateDrawEffect::None, ModColor(Color), true, Width * Scale);
     }
 
+    void Line(V A, V B, C Color, float Width, int Depth = 0) const
+    {
+        // HUD 2.2A: Zero-allocation static scratch buffer for 2-point segments (coordinates with Perf 2.2C).
+        static TArray<V> LineScratch;
+        LineScratch.SetNumUninitialized(2, EAllowShrinking::No);
+        LineScratch[0] = A;
+        LineScratch[1] = B;
+        Path(LineScratch, Color, Width, Depth);
+    }
+
+    void Poly3(V P0, V P1, V P2, C Color, float Width, int Depth = 0) const
+    {
+        // HUD 2.2A: Zero-allocation static scratch buffer for 3-point chevrons/wedges.
+        static TArray<V> Poly3Scratch;
+        Poly3Scratch.SetNumUninitialized(3, EAllowShrinking::No);
+        Poly3Scratch[0] = P0;
+        Poly3Scratch[1] = P1;
+        Poly3Scratch[2] = P2;
+        Path(Poly3Scratch, Color, Width, Depth);
+    }
+
     void Arrow(float X, float Y, int Dir, C Color = Paper) const
     {
         static TArray<V> ArrowScratch;
@@ -671,6 +692,9 @@ struct FPanel
     void Menu(const ATourDriver& Car) const;
     void Settings(const ATourDriver& Car) const;
     void Broadcast(const ATourDriver& Car) const;
+    // HUD 2.2A -> Perf 2.3B handoff: explicit slow-rail (2-10 Hz) vs fast-dynamic (60 Hz) HUD draw entry points.
+    void DrawSlowRailHud(const ATourDriver& Car, const ATourDriver* View, bool bUseBroadcastHud) const;
+    void DrawFastDynamicHud(const ATourDriver& Car, const ATourDriver* View, bool bUseBroadcastHud) const;
     void DrawFinishOverlays(const ATourDriver& Car) const;
     void PauseMenu(const ATourDriver& Car) const;
 
@@ -678,6 +702,8 @@ private:
     void DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawMinimap(const ATourDriver& Car, const ATourDriver* View) const;
+    void DrawMinimapStaticTrackAndWind(const ATourDriver& Car, const ATourDriver* View) const;
+    void DrawMinimapCarMarkers(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawProximityRadar(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* View) const;
     void DrawTvCameraZoneBadge(const ATourDriver& Car, bool bPreviewTvBadge = false) const;

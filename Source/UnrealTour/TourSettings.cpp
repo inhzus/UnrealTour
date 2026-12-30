@@ -558,11 +558,12 @@ namespace
             {TEXT("off"), TEXT("light"), TEXT("realistic")},
             {TEXT("\u5173\u95ED"), TEXT("\u8F7B\u5EA6\uFF08\u81EA\u52A8\u6062\u590D\uFF09"), TEXT("\u62DF\u771F")});
         static const FChoiceSet CameraEn = MakeChoices(
-            {TEXT("close"), TEXT("far"), TEXT("hood")},
-            {TEXT("Close Chase (Default)"), TEXT("Far Chase"), TEXT("Hood")});
+            {TEXT("close"), TEXT("far"), TEXT("hood"), TEXT("roof"), TEXT("onboard"), TEXT("bumper")},
+            {TEXT("Close Chase (Default)"), TEXT("Far Chase"), TEXT("Hood"), TEXT("Roof Pod (T-Cam)"), TEXT("Roll-Cage Onboard"), TEXT("Bumper")});
         static const FChoiceSet CameraZh = MakeChoices(
-            {TEXT("close"), TEXT("far"), TEXT("hood")},
-            {TEXT("\u8FD1\u666F\u8FFD\u5C3E (\u9ED8\u8BA4)"), TEXT("\u8FDC\u666F\u8FFD\u5C3E"), TEXT("\u673A\u76D6\u89C6\u89D2")});
+            {TEXT("close"), TEXT("far"), TEXT("hood"), TEXT("roof"), TEXT("onboard"), TEXT("bumper")},
+            {TEXT("\u8FD1\u666F\u8FFD\u5C3E (\u9ED8\u8BA4)"), TEXT("\u8FDC\u666F\u8FFD\u5C3E"), TEXT("\u673A\u76D6\u89C6\u89D2"),
+             TEXT("\u8F66\u9876\u89C6\u89D2 (T-Cam)"), TEXT("\u9632\u6EDA\u67B6\u8F66\u8F7D"), TEXT("\u524D\u4FDD\u9669\u6760")});
         static const FChoiceSet HudProfileEn = MakeChoices(
             {TEXT("full"), TEXT("minimal"), TEXT("off")},
             {TEXT("Full (Default)"), TEXT("Minimal"), TEXT("Off")});
@@ -790,7 +791,28 @@ namespace
     }
     const TCHAR* CameraKey(ECameraView View)
     {
-        return View == ECameraView::Far ? TEXT("far") : View == ECameraView::Hood ? TEXT("hood") : TEXT("close");
+        switch (View)
+        {
+        case ECameraView::Far:     return TEXT("far");
+        case ECameraView::Hood:    return TEXT("hood");
+        case ECameraView::Roof:    return TEXT("roof");
+        case ECameraView::Onboard: return TEXT("onboard");
+        case ECameraView::Bumper:  return TEXT("bumper");
+        case ECameraView::Close:
+        default:                   return TEXT("close");
+        }
+    }
+
+    bool TryParseCameraView(const FString& Raw, ECameraView& Out)
+    {
+        const FString Lower = LowerTrim(Raw);
+        if (Lower == TEXT("close")) { Out = ECameraView::Close; return true; }
+        if (Lower == TEXT("far")) { Out = ECameraView::Far; return true; }
+        if (Lower == TEXT("hood")) { Out = ECameraView::Hood; return true; }
+        if (Lower == TEXT("roof") || Lower == TEXT("tcam") || Lower == TEXT("t-cam") || Lower == TEXT("roofpod")) { Out = ECameraView::Roof; return true; }
+        if (Lower == TEXT("onboard") || Lower == TEXT("rollcage") || Lower == TEXT("roll-cage") || Lower == TEXT("cockpit")) { Out = ECameraView::Onboard; return true; }
+        if (Lower == TEXT("bumper") || Lower == TEXT("nose")) { Out = ECameraView::Bumper; return true; }
+        return false;
     }
     const TCHAR* HudProfileKey(EHudProfile Profile)
     {
@@ -1165,10 +1187,12 @@ namespace
             return true;
         }
         case ESettingId::CameraView:
-            if (Lower == TEXT("close")) { S.CameraView = ECameraView::Close; return true; }
-            if (Lower == TEXT("far")) { S.CameraView = ECameraView::Far; return true; }
-            if (Lower == TEXT("hood")) { S.CameraView = ECameraView::Hood; return true; }
-            return false;
+        {
+            ECameraView ParsedView = ECameraView::Close;
+            if (!TryParseCameraView(Lower, ParsedView)) return false;
+            S.CameraView = ParsedView;
+            return true;
+        }
         case ESettingId::Hud:
         {
             EHudProfile Parsed = EHudProfile::Full;
@@ -1306,7 +1330,7 @@ const TArray<FOptionDef>& Options()
         {ESettingId::DamageMode, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Damage Mode"), TEXT("Physics"), TEXT("DamageMode"),
             TEXT("Mechanical & aerodynamic collision damage: Off, Light (Auto-Repair, recovers on track), or Realistic (persists until restart).")},
         {ESettingId::CameraView, ECategory::Driving, EOptionKind::Choice, TEXT("Driving Camera"), TEXT("Camera"), TEXT("View"),
-            TEXT("In-race driving camera view: Close Chase, Far Chase or Hood (press V or gamepad View while driving to cycle).")},
+            TEXT("In-race driving camera view: Close Chase, Far Chase, Hood, Roof Pod, Roll-Cage Onboard, or Bumper (press V or gamepad View while driving to cycle).")},
         {ESettingId::FovOffset, ECategory::Driving, EOptionKind::Slider, TEXT("Field of View Offset"), TEXT("Camera"), TEXT("FovOffsetDeg"),
             TEXT("Added to the dynamic chase/hood driving FOV in degrees."),
             -12.0, 18.0, 1.0, false, TEXT("DEG")},
@@ -1491,7 +1515,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::CountersteerAssist: return TEXT("\u624B\u67C4\u4E0E\u952E\u76D8\u7529\u5C3E\u53CD\u6253\u4FEE\u6B63\u8F85\u52A9\uFF08\u5173 / \u5F31 / \u5F3A\uFF09\u3002\u7EAF\u524D\u8F6E\u8F6C\u89D2\u4FEE\u6B63\uFF0C\u8FDE\u63A5\u65B9\u5411\u76D8\u65F6\u81EA\u52A8\u9690\u85CF\u3002");
     case ESettingId::BrakingAid: return TEXT("\u5165\u5F2F\u5239\u8F66\u6307\u5F15\u4E0E\u4ECB\u5165\uFF1A\u5173\u3001HUD \u63D0\u793A\uFF08\u5165\u5F2F\u5239\u8F66\u70B9\u4E0E\u5EFA\u8BAE\u6321\u4F4D\uFF0CB \u952E\u53EF\u4E34\u65F6\u5F00\u5173\uFF09\u6216\u81EA\u52A8\u5239\u8F66\uFF08HUD \u63D0\u793A\u5E76\u53E0\u52A0\u6BD4\u4F8B\u5F0F\u5165\u5F2F\u8F85\u52A9\u5236\u52A8\uFF09\u3002");
     case ESettingId::DamageMode: return TEXT("\u673A\u68B0\u4E0E\u6C14\u52A8\u78B0\u649E\u8F66\u635F\u6A21\u5F0F\uFF1A\u5173\u95ED\u3001\u8F7B\u5EA6\uFF08\u81EA\u52A8\u6062\u590D\uFF0C\u884C\u9A76\u4E2D\u9010\u6E10\u4FEE\u590D\uFF09\u6216\u62DF\u771F\uFF08\u6301\u7EED\u751F\u6548\u76F4\u81F3\u91CD\u542F\uFF09\u3002");
-    case ESettingId::CameraView: return TEXT("\u8D5B\u4E8B\u9A7E\u9A76\u89C6\u89D2\uFF1A\u8FD1\u666F\u8FFD\u5C3E\u3001\u8FDC\u666F\u8FFD\u5C3E\u6216\u673A\u76D6\u89C6\u89D2\uFF08\u9A7E\u9A76\u4E2D\u6309 V \u6216\u624B\u67C4 View \u952E\u5207\u6362\uFF09\u3002");
+    case ESettingId::CameraView: return TEXT("\u8D5B\u4E8B\u9A7E\u9A76\u89C6\u89D2\uFF1A\u8FD1\u666F\u8FFD\u5C3E\u3001\u8FDC\u666F\u8FFD\u5C3E\u3001\u673A\u76D6\u3001\u8F66\u9876 (T-Cam)\u3001\u9632\u6EDA\u67B6\u8F66\u8F7D\u6216\u524D\u4FDD\u9669\u6760\uFF08\u9A7E\u9A76\u4E2D\u6309 V \u6216\u624B\u67C4 View \u952E\u5207\u6362\uFF09\u3002");
     case ESettingId::FovOffset: return TEXT("\u5728\u52A8\u6001\u9A7E\u9A76\u89C6\u91CE\u57FA\u7840\u4E0A\u53E0\u52A0 FOV \u89D2\u5EA6\u504F\u79FB\u3002");
     case ESettingId::HeightOffset: return TEXT("\u6309\u5398\u7C73\u8C03\u6574\u8FFD\u5C3E/\u673A\u76D6\u9A7E\u9A76\u76F8\u673A\u5B89\u88C5\u9AD8\u5EA6\u3002");
     case ESettingId::Hud: return TEXT("\u8D5B\u4E2D\u9A7E\u9A76 HUD \u9884\u8BBE\uFF1A\u5B8C\u6574\uFF08\u5168\u90E8\u9065\u6D4B\u9762\u677F\uFF09\u3001\u6781\u7B80\uFF08\u4EC5\u4FDD\u7559\u5E95\u90E8\u4EEA\u8868\u6761\u3001\u4F18\u5148\u8B66\u793A\u3001\u8FD1\u8F66\u96F7\u8FBE\u4E0E\u8D77\u8DD1\u706F\uFF09\u6216\u5173\u95ED\uFF08\u6309 F1 \u968F\u65F6\u53EF\u6253\u5F00\u8BBE\u7F6E\uFF09\u3002");
@@ -1821,7 +1845,7 @@ void Validate(FTourSettings& S)
     if (static_cast<uint8>(S.PhysicsMode) > static_cast<uint8>(EPhysicsMode::Compat)) S.PhysicsMode = EPhysicsMode::Overhaul;
     if (static_cast<uint8>(S.AiDifficulty) > static_cast<uint8>(EAIDifficulty::High)) S.AiDifficulty = EAIDifficulty::Medium;
     S.BrakeMode = NormalizeBrakeMode(S.BrakeMode, false);
-    if (static_cast<uint8>(S.CameraView) > static_cast<uint8>(ECameraView::Hood)) S.CameraView = ECameraView::Close;
+    if (static_cast<uint8>(S.CameraView) > static_cast<uint8>(ECameraView::Bumper)) S.CameraView = ECameraView::Close;
     if (static_cast<uint8>(S.PerfOverlay) > static_cast<uint8>(EPerfOverlayMode::Detailed)) S.PerfOverlay = EPerfOverlayMode::Compact;
     if (static_cast<uint8>(S.WindowMode) > static_cast<uint8>(ETourWindowMode::Windowed)) S.WindowMode = ETourWindowMode::Default;
     if (static_cast<uint8>(S.Quality) > static_cast<uint8>(EQualityPreset::Cinematic)) S.Quality = EQualityPreset::EngineDefault;
@@ -2737,6 +2761,17 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Add(TEXT("TourManualCooldown=1"));
     }
 
+    FString CameraViewText;
+    if (FParse::Value(Stream, TEXT("TourCameraView="), CameraViewText))
+    {
+        ECameraView ParsedCam = ECameraView::Close;
+        if (TryParseCameraView(CameraViewText, ParsedCam))
+        {
+            Cli.CameraView = ParsedCam;
+            Add(FString::Printf(TEXT("TourCameraView=%s"), CameraKey(ParsedCam)));
+        }
+    }
+
     FString PerfOverlayText;
     if (FParse::Value(Stream, TEXT("TourPerfOverlay="), PerfOverlayText))
     {
@@ -3012,6 +3047,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     if (Cli.AiSpeedCap.IsSet()) Out.AiSpeedCapKph = Cli.AiSpeedCap.GetValue();
     if (Cli.CornerAdvice.IsSet()) Out.bCornerAdvice = Cli.CornerAdvice.GetValue();
     if (Cli.ManualCooldownLap.IsSet()) Out.bManualCooldownLap = Cli.ManualCooldownLap.GetValue();
+    if (Cli.CameraView.IsSet()) Out.CameraView = Cli.CameraView.GetValue();
     if (Cli.PerfOverlay.IsSet()) Out.PerfOverlay = Cli.PerfOverlay.GetValue();
     if (Cli.Upscaler.IsSet()) Out.Upscaler = Cli.Upscaler.GetValue();
     if (Cli.RayReconstruction.IsSet()) Out.bRayReconstruction = Cli.RayReconstruction.GetValue();

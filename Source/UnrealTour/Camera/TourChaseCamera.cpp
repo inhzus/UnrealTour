@@ -259,7 +259,16 @@ void FTourChaseCamera::SetVehicle(ETourVehicleId InVehicleId)
 
 void FTourChaseCamera::CycleView()
 {
-    View=View==EView::Close ? EView::Far : View==EView::Far ? EView::Hood : EView::Close;
+    switch (View)
+    {
+    case EView::Close:   View = EView::Far; break;
+    case EView::Far:     View = EView::Hood; break;
+    case EView::Hood:    View = EView::Roof; break;
+    case EView::Roof:    View = EView::Onboard; break;
+    case EView::Onboard: View = EView::Bumper; break;
+    case EView::Bumper:
+    default:             View = EView::Close; break;
+    }
     ResetCollisionShock();
 }
 
@@ -365,20 +374,72 @@ void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, do
     LastFinishSweepAlpha=ClampedFinishSweep;
 
     const double PaceBlend=FMath::SmoothStep(0.,1.,Pace);
-    if (View==EView::Hood)
+    if (IsMountedView(View))
     {
-        const double BaseFov=Tuning.HoodFovBaseDeg+Tuning.HoodFovSpeedAddDeg*PaceBlend;
-        Fov=FMath::Clamp(BaseFov+FovOffsetDeg,35.0,110.0);
-        const FVector BaseHood(
-            VehicleRig.HoodXCm-3.*LongitudinalG,
-            0.,
-            VehicleRig.HoodZCm+HeightOffsetCm+.4*Vibration);
-        // Follow 70% of smooth road grade so uphill/downhill cowl sightlines stay aligned.
-        Offset=FRotator(SlopePitchDeg,0.,0.).RotateVector(BaseHood);
-        Aim=FRotator(
-            Tuning.HoodPitchDeg+SlopePitchDeg+.75*LongitudinalG,
-            Lag*Tuning.HoodYawLagScale,
-            Tuning.HoodAimRollDegPerG*LateralG);
+        double MountXCm = VehicleRig.HoodXCm;
+        double MountYCm = 0.0;
+        double MountZCm = VehicleRig.HoodZCm;
+        double BaseFovDeg = Tuning.HoodFovBaseDeg;
+        double SpeedFovDeg = Tuning.HoodFovSpeedAddDeg;
+        double BasePitchDeg = Tuning.HoodPitchDeg;
+        double MicroScale = 1.0;
+        double ApexScale = 0.85;
+        double SurgeBackCmPerG = 3.0;
+        double SurgePitchDegPerG = 0.75;
+
+        if (View == EView::Roof)
+        {
+            MountXCm = VehicleRig.RoofXCm;
+            MountZCm = VehicleRig.RoofZCm;
+            BaseFovDeg = Tuning.RoofFovBaseDeg;
+            SpeedFovDeg = Tuning.RoofFovSpeedAddDeg;
+            BasePitchDeg = Tuning.RoofPitchDeg;
+            MicroScale = 0.55;
+            ApexScale = 0.90;
+            SurgeBackCmPerG = 2.0;
+            SurgePitchDegPerG = 0.50;
+        }
+        else if (View == EView::Onboard)
+        {
+            MountXCm = VehicleRig.OnboardXCm;
+            MountYCm = VehicleRig.OnboardYCm;
+            MountZCm = VehicleRig.OnboardZCm;
+            BaseFovDeg = Tuning.OnboardFovBaseDeg;
+            SpeedFovDeg = Tuning.OnboardFovSpeedAddDeg;
+            BasePitchDeg = Tuning.OnboardPitchDeg;
+            MicroScale = 0.70;
+            ApexScale = 1.00;
+            SurgeBackCmPerG = 2.4;
+            SurgePitchDegPerG = 0.65;
+        }
+        else if (View == EView::Bumper)
+        {
+            MountXCm = VehicleRig.BumperXCm;
+            MountZCm = VehicleRig.BumperZCm;
+            BaseFovDeg = Tuning.BumperFovBaseDeg;
+            SpeedFovDeg = Tuning.BumperFovSpeedAddDeg;
+            BasePitchDeg = Tuning.BumperPitchDeg;
+            MicroScale = 0.60;
+            ApexScale = 0.75;
+            SurgeBackCmPerG = 1.5;
+            SurgePitchDegPerG = 0.40;
+        }
+
+        const double BaseFov = BaseFovDeg + SpeedFovDeg * PaceBlend;
+        Fov = FMath::Clamp(BaseFov + FovOffsetDeg, 35.0, 110.0);
+        const double ActiveMicroZ = HoodMicroVibrationZCm * MicroScale;
+        const FVector BaseMount(
+            MountXCm - SurgeBackCmPerG * LongitudinalG,
+            MountYCm,
+            MountZCm + HeightOffsetCm + ActiveMicroZ);
+        // Follow 70% of smooth road grade so uphill/downhill cowl/onboard sightlines stay aligned.
+        Offset = FRotator(SlopePitchDeg, 0., 0.).RotateVector(BaseMount);
+        const double MountedApexYaw = LastLookToApexMounted * ApexScale;
+        LookToApexYawDeg = MountedApexYaw;
+        Aim = FRotator(
+            BasePitchDeg + SlopePitchDeg + SurgePitchDegPerG * LongitudinalG + LastHoodMicroPitchDeg * MicroScale,
+            Lag * Tuning.HoodYawLagScale + MountedApexYaw,
+            Tuning.HoodAimRollDegPerG * LateralG + LastHoodMicroRollDeg * MicroScale);
         if (bCollisionShockActive)
         {
             FVector HoodShock(
@@ -392,7 +453,7 @@ void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, do
             {
                 HoodShock*=(MaxHoodShockCm/HoodShockLen);
             }
-            // Prevent cowl camera from ever dipping downward into the painted hood mesh.
+            // Prevent cowl/mounted camera from ever dipping downward into the painted hood/road mesh.
             HoodShock.Z=FMath::Max(HoodShock.Z,-CollisionShockHoodMaxDownCm);
             const double HoodPitchShock=FMath::Clamp(
                 ShockAnglePitch.Value*CollisionShockHoodAngleScale,
@@ -417,7 +478,7 @@ void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, do
         }
         if (ClampedFinishSweep>0.0)
         {
-            // Smoothly pull out of Hood into the 3/4 glory chase orbit without any camera cut.
+            // Smoothly pull out of mounted views into the 3/4 glory chase orbit without any camera cut.
             const double ExitBlend=FMath::SmoothStep(0.0,0.45,ClampedFinishSweep);
             const double SafeOrbit=FMath::IsFinite(FinishOrbitDeg) ? FinishOrbitDeg : 0.0;
             const double GloryArm=VehicleRig.CloseArmCm+FinishExtraArmCm*ClampedFinishSweep;
@@ -481,12 +542,14 @@ void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, do
 
     const double SafeFinishOrbit=(ClampedFinishSweep>0.0 && FMath::IsFinite(FinishOrbitDeg)) ? FinishOrbitDeg : 0.0;
     const double Orbit=Lag-Tuning.OrbitLateralDegPerG*LateralG*(1.0-ClampedFinishSweep)+SafeFinishOrbit;
+    const double ChaseApexYaw=LastLookToApexChase*(1.0-ClampedFinishSweep);
+    LookToApexYawDeg=ChaseApexYaw;
     // Rotate the chase boom by SlopePitchDeg (70% smooth road grade) + Orbit yaw so uphill climbs
     // (e.g. Spa Eau Rouge +16.8%) keep the crest readable and the rear bumper above the HUD.
     Offset=FRotator(SlopePitchDeg,Orbit,0.).RotateVector(FVector(-DynamicArm,0.,DynamicHeight));
     Aim=FRotator(
         -PitchDownDeg+SlopePitchDeg+Tuning.AimSurgePitchDegPerG*LongitudinalG*(1.0-0.65*ClampedFinishSweep)+.025*Vibration*(1.0-0.75*ClampedFinishSweep),
-        Orbit+Tuning.AimLateralLeadDegPerG*LateralG*(1.0-ClampedFinishSweep),
+        Orbit+Tuning.AimLateralLeadDegPerG*LateralG*(1.0-ClampedFinishSweep)+ChaseApexYaw,
         (Tuning.AimRollDegPerG*LateralG+.038*Vibration)*(1.0-ClampedFinishSweep));
 
     if (bCollisionShockActive)
@@ -542,7 +605,7 @@ void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, do
 void FTourChaseCamera::ReapplySettingsOffsets(double HeightOffsetCm, double FovOffsetDeg)
 {
     ComposePose(Speed.Value,LastLag,LastVibration,HeightOffsetCm,FovOffsetDeg);
-    if (IsOrbiting() || (View==EView::Hood && (LastGlance!=FTourLookInput::EGlance::None || LookYaw.Value!=0. || LookPitch.Value!=0.)))
+    if (IsOrbiting() || (IsMountedView(View) && (LastGlance!=FTourLookInput::EGlance::None || LookYaw.Value!=0. || LookPitch.Value!=0.)))
     {
         FTourLookInput HoldInput;
         HoldInput.Glance=LastGlance;
@@ -582,7 +645,7 @@ void FTourChaseCamera::ApplyLook(double Dt, const FTourLookInput& Input)
         Yaw=Input.Glance==EGlance::Rear ? 180. : Input.Glance==EGlance::Left ? -90. : 90.;
         Pitch=0.;
     }
-    if (View!=EView::Hood)
+    if (!IsMountedView(View))
     {
         // Rotate the whole chase arm about a point in the cabin. Store
         // only reachable angles so reversing at a limit responds immediately.
@@ -598,11 +661,12 @@ void FTourChaseCamera::ApplyLook(double Dt, const FTourLookInput& Input)
         return;
     }
 
-    // Keep the hood mount fixed horizontally. Raise the sightline over the roof when
-    // facing aft, instead of pointing into the windscreen or roof sensor.
+    // Keep mounted cameras fixed horizontally. Raise the sightline over the roof when
+    // facing aft on low mounts (Hood/Onboard/Bumper); Roof-Pod already clears the roofline.
     Aim.Yaw+=Yaw;
     const double Rear=FMath::SmoothStep(95.,155.,FMath::Abs(Yaw));
-    Offset.Z+=VehicleRig.HoodRearSightlineLiftCm*Rear;
+    const double AftLiftCm=(View==EView::Roof) ? 12.0 : VehicleRig.HoodRearSightlineLiftCm;
+    Offset.Z+=AftLiftCm*Rear;
     Aim.Pitch=FMath::Max(Aim.Pitch+Pitch,FMath::Lerp(-29.,3.,Rear));
 }
 
@@ -623,9 +687,40 @@ void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Head
     const double Moving=FMath::SmoothStep(0.,Tuning.MovingBlendEndKph,Kph);
     const double Lag=YawLag.Advance(FMath::Clamp(-YawRateDeg*Tuning.YawLagGainSec,-Tuning.YawLagMaxDeg,Tuning.YawLagMaxDeg)*Moving,
         Tuning.YawLagFreqRadS,Dt);
+    // Visuals 3.2B: Physics-grounded look-to-apex yaw anticipation (positive yaw rate = right turn -> +yaw into apex).
+    // Clamp targets BEFORE advancing the matched 22 rad/s critically damped springs (identical to YawLag/Sway)
+    // so post-release decay shares the exact same e^(-22t)(1+22t) envelope -> 0.000 deg phase drift & 0 overshoot.
+    const double ChaseApexTarget = (Tuning.LookToApexGainSec > 0.0 && Tuning.LookToApexMaxDeg > 0.0)
+        ? FMath::Clamp(YawRateDeg * Tuning.LookToApexGainSec, -Tuning.LookToApexMaxDeg, Tuning.LookToApexMaxDeg) * Moving
+        : 0.0;
+    const double MountedApexTarget = (Tuning.MountedLookToApexGainSec > 0.0 && Tuning.MountedLookToApexMaxDeg > 0.0)
+        ? FMath::Clamp(YawRateDeg * Tuning.MountedLookToApexGainSec, -Tuning.MountedLookToApexMaxDeg, Tuning.MountedLookToApexMaxDeg) * Moving
+        : 0.0;
+    LastLookToApexChase = LookToApex.Advance(ChaseApexTarget, Tuning.YawLagFreqRadS, Dt);
+    LastLookToApexMounted = LookToApexMounted.Advance(MountedApexTarget, Tuning.YawLagFreqRadS, Dt);
     const double Bump=Rumble.Advance(FMath::Clamp(Kerb,0.,1.),Tuning.RumbleFreqRadS,Dt);
     Phase=FMath::Fmod(Phase+2.*UE_DOUBLE_PI*(8.+6.*Pace)*Dt,200.*UE_DOUBLE_PI);
     const double Vibration=(.16*Pace+1.1*Bump*Moving)*(.65*FMath::Sin(Phase)+.35*FMath::Sin(Phase*1.37));
+    // Visuals 3.2B: Decoupled high-frequency Hood/mounted micro-vibration (19 Hz + 31 Hz incommensurate dual-sine),
+    // strictly gated by Moving so stationary == exact 0.0 (RenderStability <= 1.40 untouched).
+    if (Moving > 1.e-6)
+    {
+        HoodMicroPhase1=FMath::Fmod(HoodMicroPhase1+2.*UE_DOUBLE_PI*Tuning.HoodMicroVibFreq1Hz*(0.85+0.30*Pace)*Dt,200.*UE_DOUBLE_PI);
+        HoodMicroPhase2=FMath::Fmod(HoodMicroPhase2+2.*UE_DOUBLE_PI*Tuning.HoodMicroVibFreq2Hz*(0.85+0.30*Pace)*Dt,200.*UE_DOUBLE_PI);
+        const double MicroAmp = Moving * FMath::Clamp(0.28 * Pace + 0.72 * Bump, 0.0, 1.0);
+        const double WaveZ = 0.62 * FMath::Sin(HoodMicroPhase1) + 0.38 * FMath::Sin(HoodMicroPhase2);
+        const double WaveP = 0.58 * FMath::Cos(HoodMicroPhase1) + 0.42 * FMath::Sin(HoodMicroPhase2);
+        const double WaveR = 0.55 * FMath::Sin(HoodMicroPhase1 + 1.1) + 0.45 * FMath::Cos(HoodMicroPhase2);
+        HoodMicroVibrationZCm = Tuning.HoodMicroVibMaxZCm * MicroAmp * WaveZ;
+        LastHoodMicroPitchDeg = Tuning.HoodMicroVibMaxPitchDeg * MicroAmp * WaveP;
+        LastHoodMicroRollDeg  = Tuning.HoodMicroVibMaxRollDeg * MicroAmp * WaveR;
+    }
+    else
+    {
+        HoodMicroVibrationZCm = 0.0;
+        LastHoodMicroPitchDeg = 0.0;
+        LastHoodMicroRollDeg  = 0.0;
+    }
 
     // Critically-damped 70% road-slope pitch follower (4.0 rad/s), safely clamped so sudden
     // grade spikes never jolt the horizon while 3D uphill climbs (Spa Eau Rouge +16.8%) stay open.
@@ -745,6 +840,12 @@ bool FTourChaseChecks::RunTest(const FString&)
     Rig.CycleView();
     Rig.Update(.1,FVector::ZeroVector,0,0,0.);
     TestTrue(TEXT("Hood is forward"),Rig.Offset.X>0.);
+    Rig.CycleView();
+    TestTrue(TEXT("Cycle advances to Roof"),Rig.View==FTourChaseCamera::EView::Roof);
+    Rig.CycleView();
+    TestTrue(TEXT("Cycle advances to Onboard"),Rig.View==FTourChaseCamera::EView::Onboard);
+    Rig.CycleView();
+    TestTrue(TEXT("Cycle advances to Bumper"),Rig.View==FTourChaseCamera::EView::Bumper);
     Rig.CycleView();
     TestTrue(TEXT("Cycle restores chase"),Rig.View==FTourChaseCamera::EView::Close);
     const auto Bend=TourCircuit::FLayout().Bends[0];

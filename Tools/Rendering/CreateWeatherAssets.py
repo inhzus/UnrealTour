@@ -984,21 +984,20 @@ return min(0.34, saturate(active * VC_A * shape));
 
 
 def create_rain_lens_pp_material(mpc, voronoi_lut):
-    """P1.3-B1 + P1.2-A3: Offline-baked 256x256 coprime-tiled Voronoi LUT edge rain lens.
+    """Visuals 3.2B + P1.3-B1: Pre-tonemap HDR Voronoi LUT edge rain lens (0 MB RT pool).
 
-    Performance 1.3 (P1.3-B1) optimization:
-      - Preserves MD_POST_PROCESS (after tonemapping), single SceneTexture:PostProcessInput0 pass-through
-        for central ~66% clear view and empty bezel early-out, and branch-gated SceneTextureLookup 5-tap
-        optical foreground bokeh + Fresnel catchlight + bottom caustic inside droplets.
-      - Replaces all 3 runtime Voronoi neighborhood loops (12-27 cell hash/distance/sincos evaluations/px)
-        with 2-3 hardware bilinear lookups into the offline-baked 256x256 periodic T_RainLens_VoronoiLUT
-        using mutually coprime scales & rotations (+9 deg, +27 deg, -33 deg) so 4K screen edges exhibit
-        zero visible tiling repetition.
+    Visuals 3.2B upgrade:
+      - Moves MD_POST_PROCESS to BL_SCENE_COLOR_BEFORE_BLOOM (UE 5.9 pre-tonemap linear HDR scene color)
+        so droplets over glowing GT3 brake lights, headlamps, and sun glints refract true linear HDR
+        energy into crisp HDR specular bokeh crescents that feed naturally into Bloom & ACES Tonemapper!
+      - Preserves P1.3-B1 single-tap PostProcessInput0 early-out for the central ~66% clear view and
+        empty bezel pixels, coprime-tiled Voronoi LUT lookups, strict isfinite() safety clamps, and
+        0.00 ms / 0 MB RT pool overhead when dry, Showroom, CircuitShowcase, or RenderStability.
     """
     mat = load_or_create_material("M_PP_RainLens")
     mat.set_editor_property("material_domain", u.MaterialDomain.MD_POST_PROCESS)
     if hasattr(u, "BlendableLocation"):
-        for candidate in ("BL_SCENE_COLOR_AFTER_TONEMAPPING", "BL_AFTER_TONEMAPPING", "BL_REPLACEABLE"):
+        for candidate in ("BL_SCENE_COLOR_BEFORE_BLOOM", "BL_SCENE_COLOR_BEFORE_TONEMAPPING", "BL_BEFORE_TONEMAPPING", "BL_SCENE_COLOR_AFTER_DOF"):
             if hasattr(u.BlendableLocation, candidate):
                 mat.set_editor_property("blendable_location", getattr(u.BlendableLocation, candidate))
                 break
@@ -1032,16 +1031,17 @@ def create_rain_lens_pp_material(mpc, voronoi_lut):
         mat,
         -360,
         -80,
-        "P1.3-B1 Coprime dual/triple Voronoi LUT + single-tap early-out + droplet-gated bokeh edge rain lens",
+        "Visuals 3.2B Pre-tonemap HDR Voronoi LUT + single-tap early-out + HDR bokeh crescent rain lens",
         """
 // 1. Immediate single-tap pass-through when dry/Showroom or inside central ~66% crystal-clear driving view.
+float3 safeBase = isfinite(dot(BaseCol.rgb, float3(1.0, 1.0, 1.0))) ? max(BaseCol.rgb, 0.0) : float3(0.0, 0.0, 0.0);
 float eff = saturate((RainInt + DraftSpray * 0.75) * LensWeight * Showroom);
-if (eff <= 1e-4) return max(BaseCol.rgb, 0.0);
+if (eff <= 1e-4) return safeBase;
 
 float2 c = (UV - 0.5) * 2.0;
 float r = length(c * float2(0.94, 1.06));
 float edgeMask = smoothstep(clamp(ClearRad, 0.45, 0.85), 1.05, r);
-if (edgeMask <= 1e-4) return max(BaseCol.rgb, 0.0);
+if (edgeMask <= 1e-4) return safeBase;
 
 float speedNorm = saturate(WindCam.a / 55.0);
 float2 radialDir = normalize(c + float2(1e-4, 1e-4));
@@ -1107,52 +1107,80 @@ float m = saturate(totalMask * visGain);
 float b = saturate(max(totalBokeh, rimBokeh) * visGain);
 
 // 2. Empty bezel pixel early-out: still only 1 single BaseSceneCol fetch!
-if (m <= 1e-4 && b <= 0.01) return max(BaseCol.rgb, 0.0);
+if (m <= 1e-4 && b <= 0.01) return safeBase;
 
-// 3. Branch-gated refracted center & bokeh lookups:
-//    - Inside droplets (m > 1e-4): full 5-tap disk optical bokeh + Fresnel catchlight & bottom caustic.
-//    - Empty extreme corner bezel (m <= 1e-4, b > 0.01): lightweight 2-tap symmetric soft defocus.
+// 3. Pre-tonemap linear HDR refracted center & luminance-weighted optical bokeh lookups:
+//    IMPORTANT (UE 5.9 MaterialTemplate.ush:3439): MaterialExpressionSceneTexture (BaseCol) multiplies
+//    by View.OneOverPreExposure before handing off to custom nodes, whereas raw 3-arg SceneTextureLookup
+//    does NOT. Multiplying every lookup by View.OneOverPreExposure keeps all 5 HDR taps in exact 1:1
+//    linear HDR radiance space with BaseCol (zero brightness step or opaque grey blobs!).
 float2 rUV = clamp(UV - dropOff, float2(0.001, 0.001), float2(0.999, 0.999));
 float offLenSq = dot(dropOff, dropOff);
+float invPreExp = View.OneOverPreExposure;
 float3 c0 = (offLenSq > 1e-10)
-    ? SceneTextureLookup(ViewportUVToSceneTextureUV(rUV, 14), 14, true).rgb
-    : BaseCol.rgb;
+    ? max(SceneTextureLookup(ViewportUVToSceneTextureUV(rUV, 14), 14, true).rgb * invPreExp, 0.0)
+    : safeBase;
+c0 = isfinite(dot(c0, float3(1.0, 1.0, 1.0))) ? min(c0, float3(48.0, 48.0, 48.0)) : safeBase;
 
 if (m <= 1e-4)
 {
     float2 dOff = float2(0.0064, 0.0076) * b;
-    float3 cA = SceneTextureLookup(ViewportUVToSceneTextureUV(clamp(rUV + dOff, float2(0.001, 0.001), float2(0.999, 0.999)), 14), 14, true).rgb;
-    float3 cB = SceneTextureLookup(ViewportUVToSceneTextureUV(clamp(rUV - dOff, float2(0.001, 0.001), float2(0.999, 0.999)), 14), 14, true).rgb;
+    float3 cA = min(max(SceneTextureLookup(ViewportUVToSceneTextureUV(clamp(rUV + dOff, float2(0.001, 0.001), float2(0.999, 0.999)), 14), 14, true).rgb * invPreExp, 0.0), float3(48.0, 48.0, 48.0));
+    float3 cB = min(max(SceneTextureLookup(ViewportUVToSceneTextureUV(clamp(rUV - dOff, float2(0.001, 0.001), float2(0.999, 0.999)), 14), 14, true).rgb * invPreExp, 0.0), float3(48.0, 48.0, 48.0));
     float3 rimCol = c0 * 0.40 + (cA + cB) * 0.30;
     return max(lerp(c0, rimCol, saturate(b * 1.15)), 0.0);
 }
 
+const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
+float l0 = dot(c0, lumaW);
+float3 peakHdr = c0;
+float peakLuma = l0;
 float3 col = c0;
 if (b > 0.01)
 {
-    float2 uv1 = clamp(rUV + float2( 0.0072,  0.0080) * b, float2(0.001, 0.001), float2(0.999, 0.999));
-    float2 uv2 = clamp(rUV + float2(-0.0072,  0.0080) * b, float2(0.001, 0.001), float2(0.999, 0.999));
-    float2 uv3 = clamp(rUV + float2( 0.0048, -0.0112) * b, float2(0.001, 0.001), float2(0.999, 0.999));
-    float2 uv4 = clamp(rUV + float2(-0.0048, -0.0112) * b, float2(0.001, 0.001), float2(0.999, 0.999));
-    float3 c1 = SceneTextureLookup(ViewportUVToSceneTextureUV(uv1, 14), 14, true).rgb;
-    float3 c2 = SceneTextureLookup(ViewportUVToSceneTextureUV(uv2, 14), 14, true).rgb;
-    float3 c3 = SceneTextureLookup(ViewportUVToSceneTextureUV(uv3, 14), 14, true).rgb;
-    float3 c4 = SceneTextureLookup(ViewportUVToSceneTextureUV(uv4, 14), 14, true).rgb;
-    float3 bokehCol = c0 * 0.28 + (c1 + c2 + c3 + c4) * 0.18;
+    float2 uv1 = clamp(rUV + float2( 0.0074,  0.0082) * b, float2(0.001, 0.001), float2(0.999, 0.999));
+    float2 uv2 = clamp(rUV + float2(-0.0074,  0.0082) * b, float2(0.001, 0.001), float2(0.999, 0.999));
+    float2 uv3 = clamp(rUV + float2( 0.0050, -0.0114) * b, float2(0.001, 0.001), float2(0.999, 0.999));
+    float2 uv4 = clamp(rUV + float2(-0.0050, -0.0114) * b, float2(0.001, 0.001), float2(0.999, 0.999));
+    float3 c1 = min(max(SceneTextureLookup(ViewportUVToSceneTextureUV(uv1, 14), 14, true).rgb * invPreExp, 0.0), float3(48.0, 48.0, 48.0));
+    float3 c2 = min(max(SceneTextureLookup(ViewportUVToSceneTextureUV(uv2, 14), 14, true).rgb * invPreExp, 0.0), float3(48.0, 48.0, 48.0));
+    float3 c3 = min(max(SceneTextureLookup(ViewportUVToSceneTextureUV(uv3, 14), 14, true).rgb * invPreExp, 0.0), float3(48.0, 48.0, 48.0));
+    float3 c4 = min(max(SceneTextureLookup(ViewportUVToSceneTextureUV(uv4, 14), 14, true).rgb * invPreExp, 0.0), float3(48.0, 48.0, 48.0));
+
+    // HDR highlight-weighted optical bokeh: keeps emissive brake lights/headlamps luminous inside droplets
+    float l1 = dot(c1, lumaW); float l2 = dot(c2, lumaW); float l3 = dot(c3, lumaW); float l4 = dot(c4, lumaW);
+    float w0 = 0.28 * (1.0 + smoothstep(0.65, 3.5, l0) * min(l0, 16.0) * 0.55);
+    float w1 = 0.18 * (1.0 + smoothstep(0.65, 3.5, l1) * min(l1, 16.0) * 0.55);
+    float w2 = 0.18 * (1.0 + smoothstep(0.65, 3.5, l2) * min(l2, 16.0) * 0.55);
+    float w3 = 0.18 * (1.0 + smoothstep(0.65, 3.5, l3) * min(l3, 16.0) * 0.55);
+    float w4 = 0.18 * (1.0 + smoothstep(0.65, 3.5, l4) * min(l4, 16.0) * 0.55);
+    float3 bokehCol = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4) / max(w0 + w1 + w2 + w3 + w4, 1e-4);
     col = lerp(c0, bokehCol, saturate(b * 1.15));
+
+    if (l1 > peakLuma) { peakLuma = l1; peakHdr = c1; }
+    if (l2 > peakLuma) { peakLuma = l2; peakHdr = c2; }
+    if (l3 > peakLuma) { peakLuma = l3; peakHdr = c3; }
+    if (l4 > peakLuma) { peakLuma = l4; peakHdr = c4; }
 }
 
-// 4. Optical Fresnel catchlight & subtle bottom internal caustic directly from refraction vector.
+// 4. Pre-tonemap HDR specular bokeh crescents & exposure-calibrated meniscus Fresnel catchlights.
 float offLen = sqrt(offLenSq);
 float2 nDir = (offLen > 1e-5) ? (dropOff / offLen) : float2(0.0, 0.0);
-float rim = smoothstep(0.0012, 0.0075, offLen) * m;
-float topSpec = pow(saturate(dot(nDir, float2(-0.3222, -0.9467))), 3.2) * rim;
-float botCaustic = pow(saturate(dot(nDir, float2(0.2402, 0.9707))), 4.0) * rim;
-float3 skyGlint = float3(0.88, 0.93, 0.99);
-col *= (1.0 - rim * 0.18);
-col += skyGlint * (topSpec * 0.42 + botCaustic * 0.28);
-col = lerp(col, col * float3(0.97, 0.995, 1.03) + skyGlint * 0.022, m * 0.32);
-return max(col, 0.0);
+float softM = smoothstep(0.0, 0.35, m);
+float rim = smoothstep(0.0012, 0.0075, offLen) * softM;
+float topSpec = pow(saturate(dot(nDir, float2(-0.3222, -0.9467))), 4.5) * rim;
+float botCaustic = pow(saturate(dot(nDir, float2(0.2402, 0.9707))), 5.2) * rim;
+float baseLuma = dot(safeBase, lumaW);
+float hdrSignal = smoothstep(0.55, 3.20, peakLuma);
+float3 hdrCrescentTint = peakHdr / max(peakLuma, 0.18);
+float3 hdrCrescentEnergy = hdrCrescentTint * (min(peakLuma, 16.0) * hdrSignal * (topSpec * 0.72 + botCaustic * 0.52));
+// Strictly proportional to local linear luminance so dark Dusk shadows never turn flat grey.
+float3 skyGlint = float3(0.84, 0.91, 1.00) * min(baseLuma * 0.24, 0.32);
+
+col = lerp(safeBase, col, softM);
+col *= (1.0 - rim * 0.24);
+col += skyGlint * (topSpec * 0.55 + botCaustic * 0.35) + hdrCrescentEnergy;
+return isfinite(dot(col, float3(1.0, 1.0, 1.0))) ? clamp(col, float3(0.0, 0.0, 0.0), float3(48.0, 48.0, 48.0)) : safeBase;
 """,
         3,
         UV=(spos, ""),
@@ -1289,6 +1317,13 @@ def main() -> None:
     if os.environ.get("IES_ONLY") == "1":
         create_gt3_headlight_ies_profile()
         u.log("IES_ONLY BAKE COMPLETE")
+        return
+    if os.environ.get("RAIN_LENS_ONLY") == "1":
+        mpc = assets.load_asset(f"{ASSET_DIR}/MPC_TourWeather")
+        voronoi_lut = assets.load_asset(f"{ASSET_DIR}/T_RainLens_VoronoiLUT")
+        assert mpc and voronoi_lut, "Missing MPC_TourWeather or T_RainLens_VoronoiLUT"
+        create_rain_lens_pp_material(mpc, voronoi_lut)
+        u.log("RAIN_LENS_ONLY BAKE COMPLETE")
         return
     mpc = create_mpc_tour_weather()
     if os.environ.get("PERF13_WEATHER_ONLY") == "1":

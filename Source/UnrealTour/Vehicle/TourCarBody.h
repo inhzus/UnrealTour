@@ -6,7 +6,7 @@
 #include "GameFramework/Actor.h"
 #include "TourCarBody.generated.h"
 
-namespace TourVehicleRegistry { struct FVehicleEntry; struct FVehiclePaintDescriptor; }
+namespace TourVehicleRegistry { struct FVehicleEntry; struct FVehiclePaintDescriptor; struct FTourWiperSpec; }
 namespace TourExhaustBackfire { struct FTourExhaustBackfireTelemetry; }
 class UProceduralMeshComponent;
 class UStaticMeshComponent;
@@ -131,6 +131,27 @@ public:
 	// Smooth brake-light emissive intensity in [0, 1] (safe default 0).
 	void SetBrakeIntensity(float Intensity);
 	float GetBrakeIntensity() const { return FMath::Max(0.f, BrakeIntensity); }
+
+	// Visuals 3.2B: Animated GT3 windshield wiper blade & cleared-arc wetness mask
+	// (strictly rain-gated, 0 motion in Dry / Showroom / RenderStability; disabled on SU7 EV).
+	static void ComputeWiperSweepState(
+		float RainIntensity,
+		float GlobalWetness,
+		float WeatherTimeS,
+		float PhaseOffsetS,
+		bool bShowroomOrStability,
+		const TourVehicleRegistry::FTourWiperSpec& Spec,
+		float& OutAngleDeg,
+		float& OutActive01);
+	void UpdateWindshieldWiper(
+		float RainIntensity,
+		float GlobalWetness,
+		float WeatherTimeS,
+		int32 CarIndex,
+		bool bShowroomOrStability);
+	UProceduralMeshComponent* GetWindshieldWiperComponent() const { return WindshieldWiperMesh.Get(); }
+	float GetAppliedWiperAngleDeg() const { return AppliedWiperAngleDeg; }
+	float GetAppliedWiperActive01() const { return AppliedWiperActive01; }
 
 	// 1:1 audio-synced GT3 exhaust backfire VFX & diffuser bounce light (strictly no-op on EV).
 	void UpdateExhaustBackfire(const TourExhaustBackfire::FTourExhaustBackfireTelemetry& Telemetry,
@@ -334,6 +355,7 @@ private:
 	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1, bool bEnableWheelShadows = true);
 	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
 	void InitializeWheelBlurDiscs();
+	void InitializeWindshieldWiper();
 	void RefreshWheelBlurDiscVisibility(int32 Corner);
 	void SyncWheelBlurDiscMidParams(int32 Corner);
 	void FlushDeferredWheelVisualState();
@@ -365,6 +387,11 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> DistantGlassMaterial;
 	UPROPERTY() TObjectPtr<UTexture> DefaultBodyBaseColorTex;
 	UPROPERTY() TObjectPtr<UTexture> DefaultGlassBaseColorTex;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> WindshieldWiperMesh;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> WindshieldWiperMID;
+	bool bWiperGlassStaticParamsPushed = false;
+	float AppliedWiperAngleDeg = -999.f;
+	float AppliedWiperActive01 = -1.f;
 	UPROPERTY(Transient) TObjectPtr<UTourExhaustBackfireComponent> ExhaustBackfire;
 	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotL;
 	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotR;

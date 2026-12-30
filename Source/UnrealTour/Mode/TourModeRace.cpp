@@ -2028,6 +2028,7 @@ void ATourDriver::TickParticipantCar(float Dt)
         BackfireTel.TurboBoostNorm = TireState.Profile.bTurbocharged
             ? float(FMath::Clamp(FMath::IsFinite(Powertrain.TurboBoostNorm) ? Powertrain.TurboBoostNorm : 0., 0., 1.))
             : 0.0f;
+        BackfireTel.VehicleSpeedMps = FMath::Max(0.0f, float(Speed) * (1.0f / 3.6f));
         BackfireTel.bPhysicsGearbox = true;
         BackfireTel.bPhysicsLimiter = Powertrain.bLimiterActive;
         BackfireTel.bAllowOverrunPops = !bStartHold;

@@ -1691,6 +1691,7 @@ void ATourCarBody::BeginPlay()
 			SetActorTickEnabled(!bShowroomHeroLOD);
 			SetBrakeIntensity(0.f);
 			InitializeWheelBlurDiscs();
+			InitializeWindshieldWiper();
 			ResetStintWear();
 			SetWheelSpinSpeed(0.f);
 			const float ColdDiscs[4] = {0.f, 0.f, 0.f, 0.f};
@@ -1809,6 +1810,7 @@ void ATourCarBody::BeginPlay()
 			SetActorTickEnabled(!bShowroomHeroLOD);
 			SetBrakeIntensity(0.f);
 			InitializeWheelBlurDiscs();
+			InitializeWindshieldWiper();
 			ResetStintWear();
 			SetWheelSpinSpeed(0.f);
 			const float ColdDiscs[4] = {0.f, 0.f, 0.f, 0.f};
@@ -2931,6 +2933,14 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 	{
 		FlushDeferredWheelVisualState();
 	}
+	if (WindshieldWiperMesh)
+	{
+		const bool bWantWiperVis = !bShowroomHeroLOD && Vehicle().WiperSpec.bHasWiper && (DetailTier == ERivalDetailTier::HeroClose);
+		if (WindshieldWiperMesh->IsVisible() != bWantWiperVis)
+		{
+			WindshieldWiperMesh->SetVisibility(bWantWiperVis, false);
+		}
+	}
 }
 
 void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1, bool bEnableWheelShadows)
@@ -3460,6 +3470,219 @@ void ATourCarBody::RefreshWheelBlurDiscVisibility(int32 Corner)
 				UpdateWheelBlurDiscTransform(Corner, CachedWheelHubPos[Corner], CachedCaliperRot[Corner]);
 			}
 			SyncWheelBlurDiscMidParams(Corner);
+		}
+	}
+}
+
+void ATourCarBody::ComputeWiperSweepState(
+	float RainIntensity,
+	float GlobalWetness,
+	float WeatherTimeS,
+	float PhaseOffsetS,
+	bool bShowroomOrStability,
+	const TourVehicleRegistry::FTourWiperSpec& Spec,
+	float& OutAngleDeg,
+	float& OutActive01)
+{
+	OutAngleDeg = Spec.ParkAngleDeg;
+	OutActive01 = 0.0f;
+	if (!Spec.bHasWiper || bShowroomOrStability)
+	{
+		return;
+	}
+	const float SafeRain = FMath::IsFinite(RainIntensity) ? FMath::Clamp(RainIntensity, 0.0f, 1.0f) : 0.0f;
+	const float SafeWet = FMath::IsFinite(GlobalWetness) ? FMath::Clamp(GlobalWetness, 0.0f, 1.0f) : 0.0f;
+	const float RainDrive = FMath::Max(SafeRain, SafeWet * 0.55f);
+	if (SafeRain <= 0.02f && SafeWet <= 0.08f)
+	{
+		return;
+	}
+
+	OutActive01 = FMath::SmoothStep(0.02f, 0.22f, RainDrive);
+	const float SafeTime = FMath::IsFinite(WeatherTimeS) ? WeatherTimeS : 0.0f;
+	const float SafePhase = FMath::IsFinite(PhaseOffsetS) ? PhaseOffsetS : 0.0f;
+	// Authentic FIA GT3 wiper sweep cadence: ~0.75 Hz in LightRain -> ~1.35 Hz in HeavyRain.
+	const float CyclesPerSec = FMath::Lerp(0.75f, 1.35f, SafeRain);
+	const float SweepWave = 0.5f - 0.5f * FMath::Cos(2.0f * UE_PI * (SafeTime * CyclesPerSec + SafePhase));
+	const float SweptAngle = FMath::Lerp(Spec.SweepMinDeg, Spec.SweepMaxDeg, SweepWave);
+	OutAngleDeg = FMath::Lerp(Spec.ParkAngleDeg, SweptAngle, OutActive01);
+}
+
+void ATourCarBody::InitializeWindshieldWiper()
+{
+	const TourVehicleRegistry::FTourWiperSpec& Spec = Vehicle().WiperSpec;
+	if (!Spec.bHasWiper || bShowroomHeroLOD || !bUsingStaticMeshes || !StaticShell)
+	{
+		return;
+	}
+	if (WindshieldWiperMesh)
+	{
+		return;
+	}
+
+	WindshieldWiperMesh = NewObject<UProceduralMeshComponent>(this, TEXT("WindshieldWiper"));
+	WindshieldWiperMesh->SetupAttachment(StaticShell);
+	WindshieldWiperMesh->SetRelativeLocation(Spec.PivotLocalCm - StaticShellLiftOffsetCm);
+	WindshieldWiperMesh->SetMobility(EComponentMobility::Movable);
+	WindshieldWiperMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	WindshieldWiperMesh->SetGenerateOverlapEvents(false);
+	WindshieldWiperMesh->SetCastShadow(false);
+	WindshieldWiperMesh->bCastContactShadow = false;
+	WindshieldWiperMesh->bAffectDistanceFieldLighting = false;
+	WindshieldWiperMesh->bAffectDynamicIndirectLighting = false;
+	WindshieldWiperMesh->bVisibleInRayTracing = false;
+	WindshieldWiperMesh->bUseAsOccluder = false;
+	WindshieldWiperMesh->bUseAttachParentBound = true;
+	WindshieldWiperMesh->SetCullDistance(4500.0f);
+	WindshieldWiperMesh->SetReceivesDecals(false);
+
+	// Build a crisp 3D low-poly FIA GT3 mono-blade wiper (pivot cap + carbon arm + aero squeegee blade, 36 tris total).
+	// Local frame: +X = outward glass normal, +Y = sweep tangent, +Z = along blade length from pivot (0..BladeLengthCm).
+	TArray<FVector> Verts;
+	TArray<int32> Tris;
+	TArray<FVector> Norms;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	auto AddBox = [&](const FVector& MinP, const FVector& MaxP)
+	{
+		const FVector P[8] = {
+			{MinP.X, MinP.Y, MinP.Z}, {MaxP.X, MinP.Y, MinP.Z}, {MaxP.X, MaxP.Y, MinP.Z}, {MinP.X, MaxP.Y, MinP.Z},
+			{MinP.X, MinP.Y, MaxP.Z}, {MaxP.X, MinP.Y, MaxP.Z}, {MaxP.X, MaxP.Y, MaxP.Z}, {MinP.X, MaxP.Y, MaxP.Z}
+		};
+		const int32 Faces[6][4] = {
+			{1, 2, 6, 5}, // +X top/outward
+			{0, 4, 7, 3}, // -X glass-side
+			{2, 3, 7, 6}, // +Y
+			{0, 1, 5, 4}, // -Y
+			{4, 5, 6, 7}, // +Z tip
+			{0, 3, 2, 1}  // -Z base
+		};
+		const FVector FaceN[6] = {
+			{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}
+		};
+		for (int32 F = 0; F < 6; ++F)
+		{
+			const int32 Base = Verts.Num();
+			for (int32 K = 0; K < 4; ++K)
+			{
+				Verts.Add(P[Faces[F][K]]);
+				Norms.Add(FaceN[F]);
+				UVs.Add(FVector2D(K == 1 || K == 2 ? 1.f : 0.f, K >= 2 ? 1.f : 0.f));
+				Colors.Add(FLinearColor(0.025f, 0.025f, 0.028f, 1.0f));
+			}
+			Tris.Append({ Base + 0, Base + 1, Base + 2, Base + 0, Base + 2, Base + 3 });
+		}
+	};
+
+	const float Len = FMath::Max(36.0f, Spec.BladeLengthCm);
+	const float Start = FMath::Clamp(Spec.BladeStartCm, 4.0f, Len * 0.45f);
+	AddBox(FVector(-0.4, -1.6, -1.6), FVector(2.2, 1.6, 2.4));
+	AddBox(FVector(0.8, -0.75, 1.0), FVector(2.1, 0.75, Len * 0.62f));
+	AddBox(FVector(-0.6, -0.95, Start), FVector(1.5, 0.95, Len));
+
+	WindshieldWiperMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Norms, UVs, Colors, {}, false);
+	if (UMaterialInterface* DarkMat = ResolveOpaqueShadowOnlyMaterial())
+	{
+		WindshieldWiperMID = UMaterialInstanceDynamic::Create(DarkMat, this);
+		if (WindshieldWiperMID)
+		{
+			WindshieldWiperMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.018f, 0.019f, 0.022f, 1.0f));
+			WindshieldWiperMID->SetScalarParameterValue(TEXT("Roughness"), 0.58f);
+			WindshieldWiperMID->SetScalarParameterValue(TEXT("Metallic"), 0.12f);
+			WindshieldWiperMesh->SetMaterial(0, WindshieldWiperMID);
+		}
+		else
+		{
+			WindshieldWiperMesh->SetMaterial(0, DarkMat);
+		}
+	}
+
+	const FVector N = Spec.GlassNormalLocal.GetSafeNormal();
+	const FVector Up0 = (Spec.GlassUpLocal - N * FVector::DotProduct(Spec.GlassUpLocal, N)).GetSafeNormal();
+	const FVector Right0 = FVector::CrossProduct(Up0, N).GetSafeNormal();
+	const float ParkRad = FMath::DegreesToRadians(Spec.ParkAngleDeg);
+	const FVector BladeUp = (Up0 * FMath::Cos(ParkRad) + Right0 * FMath::Sin(ParkRad)).GetSafeNormal();
+	const FVector BladeRight = FVector::CrossProduct(BladeUp, N).GetSafeNormal();
+	const FMatrix Basis(N, BladeRight, BladeUp, FVector::ZeroVector);
+	WindshieldWiperMesh->SetRelativeRotation(Basis.ToQuat());
+	WindshieldWiperMesh->SetVisibility(DetailTier == ERivalDetailTier::HeroClose, false);
+	if (GetWorld())
+	{
+		WindshieldWiperMesh->RegisterComponent();
+	}
+	AppliedWiperAngleDeg = Spec.ParkAngleDeg;
+	AppliedWiperActive01 = 0.0f;
+	bWiperGlassStaticParamsPushed = false;
+}
+
+void ATourCarBody::UpdateWindshieldWiper(
+	float RainIntensity,
+	float GlobalWetness,
+	float WeatherTimeS,
+	int32 CarIndex,
+	bool bShowroomOrStability)
+{
+	const TourVehicleRegistry::FTourWiperSpec& Spec = Vehicle().WiperSpec;
+	if (!Spec.bHasWiper)
+	{
+		return;
+	}
+
+	const float PhaseOffsetS = static_cast<float>(FMath::Abs(CarIndex) % 8) * 0.17f;
+	float TargetAngleDeg = Spec.ParkAngleDeg;
+	float TargetActive01 = 0.0f;
+	ComputeWiperSweepState(
+		RainIntensity, GlobalWetness, WeatherTimeS, PhaseOffsetS,
+		bShowroomOrStability || bShowroomHeroLOD, Spec, TargetAngleDeg, TargetActive01);
+
+	const bool bAngleChanged = !FMath::IsNearlyEqual(AppliedWiperAngleDeg, TargetAngleDeg, 0.05f);
+	const bool bActiveChanged = !FMath::IsNearlyEqual(AppliedWiperActive01, TargetActive01, 0.005f);
+	if (!bAngleChanged && !bActiveChanged)
+	{
+		return;
+	}
+
+	AppliedWiperAngleDeg = TargetAngleDeg;
+	AppliedWiperActive01 = TargetActive01;
+
+	const FVector N = Spec.GlassNormalLocal.GetSafeNormal();
+	const FVector Up0 = (Spec.GlassUpLocal - N * FVector::DotProduct(Spec.GlassUpLocal, N)).GetSafeNormal();
+	const FVector Right0 = FVector::CrossProduct(Up0, N).GetSafeNormal();
+	const float Rad = FMath::DegreesToRadians(TargetAngleDeg);
+
+	if (WindshieldWiperMesh)
+	{
+		const FVector BladeUp = (Up0 * FMath::Cos(Rad) + Right0 * FMath::Sin(Rad)).GetSafeNormal();
+		const FVector BladeRight = FVector::CrossProduct(BladeUp, N).GetSafeNormal();
+		const FMatrix Basis(N, BladeRight, BladeUp, FVector::ZeroVector);
+		WindshieldWiperMesh->SetRelativeRotation(Basis.ToQuat());
+	}
+
+	if (TargetActive01 > 0.005f || CloseGlassMID)
+	{
+		if (Vehicle().bUsesSplitStaticPackage && StaticShell && GlassSlotIndex != INDEX_NONE && !CloseGlassMID && CloseGlassMaterial)
+		{
+			CloseGlassMID = UMaterialInstanceDynamic::Create(CloseGlassMaterial, this);
+			if (CloseGlassMID)
+			{
+				CloseGlassMaterial = CloseGlassMID;
+				RefreshGlassSlotMaterial();
+			}
+		}
+		if (CloseGlassMID)
+		{
+			if (!bWiperGlassStaticParamsPushed)
+			{
+				const FVector ShellPivot = Spec.PivotLocalCm - StaticShellLiftOffsetCm;
+				CloseGlassMID->SetVectorParameterValue(TEXT("WiperPivotAndRadius"),
+					FLinearColor(float(ShellPivot.X), float(ShellPivot.Y), float(ShellPivot.Z), Spec.ClearedArcOuterCm));
+				CloseGlassMID->SetVectorParameterValue(TEXT("WiperFrameAndArc"),
+					FLinearColor(float(N.X), float(N.Y), float(N.Z), Spec.ClearedArcInnerCm));
+				bWiperGlassStaticParamsPushed = true;
+			}
+			CloseGlassMID->SetVectorParameterValue(TEXT("WiperUpAndState"),
+				FLinearColor(float(Up0.X), float(Up0.Y), float(Up0.Z), Rad));
+			CloseGlassMID->SetScalarParameterValue(TEXT("WiperActive"), TargetActive01);
 		}
 	}
 }

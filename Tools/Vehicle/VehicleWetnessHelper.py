@@ -253,7 +253,7 @@ def load_weather_mpc():
     return mpc
 
 
-# Visuals 3.0 Wave 2 LUT-backed vehicle wetness evaluator.
+# Visuals 3.0 Wave 2 + Visuals 3.2B LUT-backed vehicle wetness evaluator.
 # Outputs float4(gradLS.x, gradLS.y, gradLS.z, beadMask):
 #   - xyz: exact 3D local-space surface normal perturbation vector (transformed to Tangent Space by native UE Transform node!)
 #   - w  : droplet/rivulet water streak coverage [0..1]
@@ -265,6 +265,45 @@ float rain = saturate(RainInt * Showroom);
 float3 nW = normalize(WN);
 float3 nL = normalize(LN);
 float3 anL = abs(nL);
+
+// Visuals 3.2B: Radial swept cleared-arc windshield wiper mask (GT3 glass only; 0 cost when dry or WiperActive==0)
+float wiperClearFactor = 0.0;
+float wiperRimAccum = 0.0;
+if (IsGlass > 0.5 && WiperAct > 1e-3 && nL.x > 0.22 && nL.z > 0.25)
+{
+    float3 wPivot = WiperPivotR.xyz;
+    float outerR = max(WiperPivotR.w, 10.0);
+    float3 wNorm = normalize(WiperNormInner.xyz);
+    float innerR = max(WiperNormInner.w, 2.0);
+    float3 wUp = normalize(WiperUpAngle.xyz);
+    float wAngle = WiperUpAngle.w;
+    float3 wRight = normalize(cross(wUp, wNorm));
+
+    float3 dP = LP - wPivot;
+    float planeDist = abs(dot(dP, wNorm));
+    if (planeDist < 22.0)
+    {
+        float uUp = dot(dP, wUp);
+        float uRight = dot(dP, wRight);
+        float r = sqrt(uUp * uUp + uRight * uRight);
+        float theta = atan2(uRight, max(uUp, -20.0));
+        float maxSweep = 1.0123; // ~58 deg half-sweep
+        float radialIn = smoothstep(innerR - 2.5, innerR + 1.5, r) * (1.0 - smoothstep(outerR - 2.2, outerR + 1.5, r));
+        float angularIn = 1.0 - smoothstep(maxSweep - 0.07, maxSweep + 0.03, abs(theta));
+        float planeFade = 1.0 - smoothstep(10.0, 22.0, planeDist);
+        float arcMask = radialIn * angularIn * planeFade;
+
+        // Freshness behind the moving blade: razor-clear right where the rubber just passed,
+        // softly re-misting ahead of the returning stroke for authentic HeavyRain windscreen look.
+        float angDiff = abs(theta - wAngle);
+        float freshness = lerp(0.90, 0.64, smoothstep(0.08, 1.55, angDiff));
+        wiperClearFactor = saturate(arcMask * freshness * WiperAct);
+
+        // Subtle accumulated water-bead ridge right outside the rubber tip arc
+        float rimBand = exp(-pow((r - (outerR + 1.8)) / 2.6, 2.0)) * angularIn * planeFade;
+        wiperRimAccum = saturate(rimBand * WiperAct);
+    }
+}
 
 // Smooth domain split: top-facing panels (N.z > 0.6) vs vertical/sloped side & glass surfaces
 float topMask = smoothstep(0.52, 0.72, nW.z);
@@ -403,6 +442,16 @@ if (sideMask > 0.01 && macroAA > 0.01)
 }
 
 // Project gradLS strictly perpendicular to local geometric normal so tangent transform never adds radial bias
+if (wiperClearFactor > 1e-4)
+{
+    gradLS *= (1.0 - wiperClearFactor * 0.88);
+    beadMask *= (1.0 - wiperClearFactor * 0.86);
+}
+if (wiperRimAccum > 1e-4)
+{
+    beadMask = saturate(beadMask + wiperRimAccum * 0.38);
+    gradLS *= (1.0 + wiperRimAccum * 0.25);
+}
 gradLS = (gradLS - nL * dot(gradLS, nL)) * wet;
 return float4(gradLS.x, gradLS.y, gradLS.z, saturate(beadMask * wet));
 """
@@ -428,10 +477,33 @@ def build_vehicle_wetness_node(mat, local_pos, local_normal, world_normal, is_gl
         parameter_name="VehicleDropletLUT", texture=drop_lut,
         sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
     )
+    def _vec4_rgba(param_node, px, py):
+        """Pack VectorParameter RGB (float3) + A (float1) into a true HLSL float4 via AppendVector."""
+        app = _expr(mat, "AppendVector", px, py)
+        _wire(param_node, app, "A", "")
+        _wire(param_node, app, "B", "A")
+        return app
+
+    if is_glass:
+        wiper_pivot_p = _expr(mat, "VectorParameter", x - 540, y + 560,
+                              parameter_name="WiperPivotAndRadius", default_value=u.LinearColor(163.8, 0.0, 24.8, 70.0))
+        wiper_norm_p = _expr(mat, "VectorParameter", x - 540, y + 660,
+                             parameter_name="WiperFrameAndArc", default_value=u.LinearColor(0.370, 0.0, 0.929, 14.0))
+        wiper_up_p = _expr(mat, "VectorParameter", x - 540, y + 760,
+                           parameter_name="WiperUpAndState", default_value=u.LinearColor(-0.929, 0.0, 0.370, -0.98))
+        wiper_pivot = _vec4_rgba(wiper_pivot_p, x - 300, y + 560)
+        wiper_norm = _vec4_rgba(wiper_norm_p, x - 300, y + 660)
+        wiper_up = _vec4_rgba(wiper_up_p, x - 300, y + 760)
+        wiper_act = _expr(mat, "ScalarParameter", x - 420, y + 860, parameter_name="WiperActive", default_value=0.0)
+    else:
+        wiper_pivot = _expr(mat, "Constant4Vector", x - 420, y + 560, constant=u.LinearColor(0.0, 0.0, 0.0, 10.0))
+        wiper_norm = _expr(mat, "Constant4Vector", x - 420, y + 660, constant=u.LinearColor(0.0, 0.0, 1.0, 2.0))
+        wiper_up = _expr(mat, "Constant4Vector", x - 420, y + 760, constant=u.LinearColor(-1.0, 0.0, 0.0, 0.0))
+        wiper_act = _expr(mat, "Constant", x - 420, y + 860, r=0.0)
 
     raw_ls = _custom(
         mat, x, y,
-        "Visuals 3.0 LUT Vehicle Wetness: local-space 3D droplet & rivulet gradient + bead mask",
+        "Visuals 3.0+3.2B LUT Vehicle Wetness: local-space 3D droplet & rivulet gradient + cleared wiper arc",
         VEHICLE_WETNESS_LUT_HLSL,
         4,
         LP=local_pos,
@@ -445,6 +517,10 @@ def build_vehicle_wetness_node(mat, local_pos, local_normal, world_normal, is_gl
         CarSpeed=car_speed,
         IsGlass=glass_flag,
         DropLut=lut_obj,
+        WiperPivotR=(wiper_pivot, ""),
+        WiperNormInner=(wiper_norm, ""),
+        WiperUpAngle=(wiper_up, ""),
+        WiperAct=wiper_act,
     )
 
     # Extract 3D local-space gradient vector and transform cleanly Local -> Tangent via UE native node

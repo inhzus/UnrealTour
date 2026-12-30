@@ -24,6 +24,9 @@ namespace TourCameraOptics
 	inline constexpr float ChaseCloseShutterSpeedSec       = 1.0f / 120.0f; // s, 180 deg crisp gameplay shutter (0.50 @ 60 Hz)
 	inline constexpr float ChaseFarShutterSpeedSec         = 1.0f / 135.0f; // s, slightly tighter wide-chase shutter
 	inline constexpr float HoodShutterSpeedSec             = 1.0f / 200.0f; // s, restrained hood shutter (apex/markers razor sharp)
+	inline constexpr float RoofShutterSpeedSec             = 1.0f / 175.0f; // s, FIA roof-pod T-Cam crisp shutter
+	inline constexpr float OnboardShutterSpeedSec          = 1.0f / 180.0f; // s, roll-cage onboard crisp shutter
+	inline constexpr float BumperShutterSpeedSec           = 1.0f / 160.0f; // s, low bumper speed-sensation shutter
 	inline constexpr float TvApexPanShutterSpeedSec        = 1.0f / 65.0f;  // s, broadcast ~1/60 s panning sensation
 	inline constexpr float TvLowKerbShutterSpeedSec        = 1.0f / 60.0f;  // s, kerbside high-speed panning streak
 	inline constexpr float TvFrontApproachShutterSpeedSec  = 1.0f / 100.0f; // s, telephoto approach shutter
@@ -33,6 +36,9 @@ namespace TourCameraOptics
 	inline constexpr float ChaseCloseMaxBlurPct            = 2.4f;          // % viewport width cap (keeps car locked, blurs tarmac)
 	inline constexpr float ChaseFarMaxBlurPct              = 2.1f;          // % viewport width cap
 	inline constexpr float HoodMaxBlurPct                  = 1.5f;          // % viewport width cap
+	inline constexpr float RoofMaxBlurPct                  = 1.6f;          // % viewport width cap
+	inline constexpr float OnboardMaxBlurPct               = 1.5f;          // % viewport width cap
+	inline constexpr float BumperMaxBlurPct                = 2.0f;          // % viewport width cap
 	inline constexpr float TvApexPanMaxBlurPct             = 3.8f;          // % viewport width cap (panning background streaks)
 	inline constexpr float TvLowKerbMaxBlurPct             = 4.2f;          // % viewport width cap
 	inline constexpr float TvFrontApproachMaxBlurPct       = 2.8f;          // % viewport width cap
@@ -155,7 +161,10 @@ namespace TourCameraOptics
 		TvApexPan       = 7,
 		TvRearReceding  = 8,
 		TvElevatedSweep = 9,
-		TvLowKerb       = 10
+		TvLowKerb       = 10,
+		Roof            = 11,
+		Onboard         = 12,
+		Bumper          = 13
 	};
 
 	struct FCameraOpticalProfile
@@ -305,6 +314,18 @@ namespace TourCameraOptics
 		case ECameraOpticalMode::Hood:
 			BaseShutterSec = HoodShutterSpeedSec;
 			BaseMaxPct = HoodMaxBlurPct;
+			break;
+		case ECameraOpticalMode::Roof:
+			BaseShutterSec = RoofShutterSpeedSec;
+			BaseMaxPct = RoofMaxBlurPct;
+			break;
+		case ECameraOpticalMode::Onboard:
+			BaseShutterSec = OnboardShutterSpeedSec;
+			BaseMaxPct = OnboardMaxBlurPct;
+			break;
+		case ECameraOpticalMode::Bumper:
+			BaseShutterSec = BumperShutterSpeedSec;
+			BaseMaxPct = BumperMaxBlurPct;
 			break;
 		case ECameraOpticalMode::TvFrontApproach:
 			BaseShutterSec = TvFrontApproachShutterSpeedSec;

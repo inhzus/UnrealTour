@@ -22,6 +22,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/Scene.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Actor.h"
@@ -1533,6 +1534,88 @@ TourAtmosphere::FTourResolvedAtmosphere FTourLookDev::GetActiveAtmosphere()
 	return GActiveAtmosphere;
 }
 
+const TCHAR* FTourLookDev::ResolveFilmicLutPath(
+	TourTrackRegistry::ETourCircuitId CircuitId,
+	TourAtmosphere::ETourResolvedTimeOfDay TimeOfDay,
+	TourLookDev::EPostProcessContext Context)
+{
+	if (Context == TourLookDev::EPostProcessContext::Showroom)
+	{
+		return nullptr;
+	}
+	if (TimeOfDay == TourAtmosphere::ETourResolvedTimeOfDay::Dusk)
+	{
+		return TEXT("/Game/Rendering/LUTs/T_LUT_Dusk_Endurance.T_LUT_Dusk_Endurance");
+	}
+	if (TimeOfDay == TourAtmosphere::ETourResolvedTimeOfDay::Morning)
+	{
+		return TEXT("/Game/Rendering/LUTs/T_LUT_Morning_Crisp.T_LUT_Morning_Crisp");
+	}
+	switch (CircuitId)
+	{
+	case TourTrackRegistry::ETourCircuitId::SpaFrancorchamps:
+		return TEXT("/Game/Rendering/LUTs/T_LUT_Spa_Ardennes.T_LUT_Spa_Ardennes");
+	case TourTrackRegistry::ETourCircuitId::SuzukaGP:
+		return TEXT("/Game/Rendering/LUTs/T_LUT_Suzuka_Autumn.T_LUT_Suzuka_Autumn");
+	case TourTrackRegistry::ETourCircuitId::MonzaGP:
+		return TEXT("/Game/Rendering/LUTs/T_LUT_Monza_Parkland.T_LUT_Monza_Parkland");
+	case TourTrackRegistry::ETourCircuitId::SilverstoneGP:
+	default:
+		return TEXT("/Game/Rendering/LUTs/T_LUT_Silverstone_Day.T_LUT_Silverstone_Day");
+	}
+}
+
+float FTourLookDev::ResolveFilmicLutIntensity(TourLookDev::EPostProcessContext Context)
+{
+	switch (Context)
+	{
+	case TourLookDev::EPostProcessContext::OnTrack:         return 0.55f;
+	case TourLookDev::EPostProcessContext::CircuitShowcase: return 0.45f;
+	case TourLookDev::EPostProcessContext::Showroom:
+	default:                                                return 0.0f;
+	}
+}
+
+namespace TourLookDevLutInternal
+{
+	static void ApplyFilmicLutToPostProcess(
+		FPostProcessSettings& PP,
+		TourTrackRegistry::ETourCircuitId CircuitId,
+		TourAtmosphere::ETourResolvedTimeOfDay TimeOfDay,
+		TourLookDev::EPostProcessContext Context)
+	{
+		const TCHAR* LutPath = FTourLookDev::ResolveFilmicLutPath(CircuitId, TimeOfDay, Context);
+		const float Intensity = FTourLookDev::ResolveFilmicLutIntensity(Context);
+		if (!LutPath || Intensity <= 1.e-4f)
+		{
+			PP.bOverride_ColorGradingLUT = true;
+			PP.ColorGradingLUT = nullptr;
+			PP.bOverride_ColorGradingIntensity = true;
+			PP.ColorGradingIntensity = 0.0f;
+			return;
+		}
+		static TMap<FString, TWeakObjectPtr<UTexture2D>> CachedLuts;
+		const FString Key(LutPath);
+		UTexture2D* LutTex = nullptr;
+		if (TWeakObjectPtr<UTexture2D>* Found = CachedLuts.Find(Key))
+		{
+			LutTex = Found->Get();
+		}
+		if (!LutTex)
+		{
+			LutTex = LoadObject<UTexture2D>(nullptr, LutPath);
+			if (LutTex)
+			{
+				CachedLuts.Add(Key, LutTex);
+			}
+		}
+		PP.bOverride_ColorGradingLUT = true;
+		PP.ColorGradingLUT = LutTex;
+		PP.bOverride_ColorGradingIntensity = true;
+		PP.ColorGradingIntensity = LutTex ? Intensity : 0.0f;
+	}
+}
+
 void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 	FPostProcessSettings& PP,
 	TourLookDev::EPostProcessContext Context,
@@ -1569,7 +1652,8 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 		PP.AutoExposureMaxBrightness = CircuitPreset.OnTrackAutoExposureMaxBrightness;
 	}
 
-	// Preserve 100% bit-identical Noon + Clear grading baseline when unblended with volumetric clouds active.
+	// Preserve 100% bit-identical Noon + Clear grading baseline when unblended with volumetric clouds active,
+	// while still binding the compact per-circuit/ToD filmic LUT (or clearing it strictly in Showroom).
 	if (TimeOfDay == ETourResolvedTimeOfDay::Noon
 		&& WeatherState == ETourResolvedWeatherState::Clear
 		&& bCloudsVisible
@@ -1578,6 +1662,7 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 		&& FMath::IsNearlyEqual(Recipe.OnTrackBloomThreshold, 1.90f, 1.e-5f)
 		&& FMath::IsNearlyEqual(Recipe.LocalExposureShadowContrast, TourRadiometry::OnTrackLocalExposureShadowContrast, 1.e-4f))
 	{
+		TourLookDevLutInternal::ApplyFilmicLutToPostProcess(PP, CircuitId, TimeOfDay, Context);
 		return;
 	}
 
@@ -1596,6 +1681,7 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 			Recipe.HighlightGainTint.R, Recipe.HighlightGainTint.G, Recipe.HighlightGainTint.B, 1.0f);
 		PP.ColorGammaShadows = FVector4(
 			Recipe.ShadowGammaTint.R, Recipe.ShadowGammaTint.G, Recipe.ShadowGammaTint.B, 1.0f);
+		TourLookDevLutInternal::ApplyFilmicLutToPostProcess(PP, CircuitId, TimeOfDay, Context);
 		return;
 	}
 
@@ -1624,6 +1710,7 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 		{
 			PP.FilmToe = 0.45f;
 		}
+		TourLookDevLutInternal::ApplyFilmicLutToPostProcess(PP, CircuitId, TimeOfDay, Context);
 		return;
 	}
 
@@ -1649,6 +1736,7 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 	PP.LocalExposureBlurredLuminanceBlend = TourRadiometry::OnTrackLocalExposureBlurredLumaBlend;
 	PP.bOverride_LocalExposureDetailStrength = true;
 	PP.LocalExposureDetailStrength = TourRadiometry::OnTrackLocalExposureDetailStrength;
+	TourLookDevLutInternal::ApplyFilmicLutToPostProcess(PP, CircuitId, TimeOfDay, Context);
 }
 
 void FTourLookDev::ApplyAtmospherePostProcess(

@@ -89,7 +89,7 @@ namespace TourSettings
 
     enum class EPhysicsMode : uint8 { Overhaul = 0, Compat = 1 };
     enum class EAIDifficulty : uint8 { Low = 0, Medium = 1, High = 2 };
-    enum class ECameraView : uint8 { Close = 0, Far = 1, Hood = 2 };
+    enum class ECameraView : uint8 { Close = 0, Far = 1, Hood = 2, Roof = 3, Onboard = 4, Bumper = 5 };
     enum class ETourWindowMode : uint8 { Default = 0, Fullscreen = 1, Windowed = 2 };
     enum class EQualityPreset : uint8 { EngineDefault = 0, Low = 1, Medium = 2, High = 3, Epic = 4, Cinematic = 5 };
     enum class EPerfOverlayMode : uint8 { Off = 0, Compact = 1, Detailed = 2 };
@@ -446,6 +446,7 @@ namespace TourSettings
         TOptional<int32> AiSpeedCap;
         TOptional<bool> CornerAdvice;
         TOptional<bool> ManualCooldownLap;
+        TOptional<ECameraView> CameraView;
         TOptional<EPerfOverlayMode> PerfOverlay;
         TOptional<EUpscaler> Upscaler;
         TOptional<bool> RayReconstruction;

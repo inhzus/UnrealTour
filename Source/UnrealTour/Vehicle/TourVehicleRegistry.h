@@ -110,6 +110,23 @@ namespace TourVehicleRegistry
         float WetCoreOpacityBoost = 0.22f;     // Extra inner-cavity occlusion when GlobalWetness -> 1
     };
 
+    // Visuals 3.2B: Authoritative per-GT3 endurance windshield wiper pivot, glass plane & cleared-arc spec
+    // in 1:1 CG-local centimeters (verified against SM_*_Shell LOD0 GLASS vertices; strictly disabled on SU7 EV).
+    struct FTourWiperSpec
+    {
+        bool bHasWiper = false;
+        FVector PivotLocalCm = FVector::ZeroVector;        // Base cowl pivot on windscreen centerline (+1.4 cm normal lift)
+        FVector GlassNormalLocal = FVector(0.42, 0.0, 0.91); // Outward unit normal of front windscreen
+        FVector GlassUpLocal = FVector(-0.91, 0.0, 0.42);  // Unit vector pointing up along windscreen slope
+        float BladeStartCm = 10.0f;                        // Arm hub standoff before rubber blade begins (cm)
+        float BladeLengthCm = 66.0f;                       // Total arm + blade length (cm)
+        float ClearedArcInnerCm = 14.0f;                   // Inner cleared-arc radius (cm)
+        float ClearedArcOuterCm = 68.0f;                   // Outer cleared-arc radius (cm)
+        float ParkAngleDeg = -56.0f;                       // Parked lower-cowl angle in Dry/Showroom/Stability (deg)
+        float SweepMinDeg = -56.0f;                        // Left-side sweep limit (deg from windscreen centerline)
+        float SweepMaxDeg = 56.0f;                         // Right-side sweep limit (deg from windscreen centerline)
+    };
+
     // Data-driven visual, asset-mounting, wheel-layout, collision, and lighting geometry spec.
     // Shared cleanly by ATourCarBody, ATourMenuStage, TourCircuitSurvey, TourContactSim, and Mode.
     struct FTourVehicleGeometrySpec
@@ -143,6 +160,8 @@ namespace TourVehicleRegistry
         TourCollisionModel::FChamferedHullSpec ChamferedHullSpec;
         // Visuals 3.2A: Exact per-chassis grounding & wet-specular occlusion footprint (1:1 CG-local cm).
         FTourContactFootprintSpec ContactFootprint;
+        // Visuals 3.2B: Per-GT3 endurance windshield wiper geometry & cleared-arc spec (disabled on SU7 EV).
+        FTourWiperSpec WiperSpec;
         // Visual wheel alignment & arch envelope (deg / m; negative camber leans wheel top inboard).
         double StaticFrontCamberDeg = 0.;
         double StaticRearCamberDeg = 0.;

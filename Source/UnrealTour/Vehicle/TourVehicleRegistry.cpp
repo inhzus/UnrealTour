@@ -116,6 +116,7 @@ namespace TourVehicleRegistry
         Su7.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::Su7HullRearTailTaperCm;
         // Visuals 3.2A: SU7 Ultra physical contact footprint (1:1 CG-local cm; body [-255, +257], WB 3.00 m).
         Su7.ContactFootprint = { 17.0f, 203.0f, 84.0f, 28.0f, 155.0f, -145.0f, 85.0f, 32.0f, 15.0f, 10.0f, 1.0f, 0.22f };
+        Su7.WiperSpec.bHasWiper = false;
         return Su7;
     }
 
@@ -176,6 +177,8 @@ namespace TourVehicleRegistry
         Gt3.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::HuracanHullRearTailTaperCm;
         // Visuals 3.2A: Huracan GT3 EVO2 physical contact footprint (body [-199, +269], 42/58 mid-engine, 58 mm splitter).
         Gt3.ContactFootprint = { 45.0f, 193.0f, 88.0f, 24.0f, 153.7f, -111.3f, 79.92f, 31.0f, 16.5f, 10.0f, 1.0f, 0.22f };
+        // Visuals 3.2B: Verified SM_GT3_Shell windscreen plane (bot=163.3,23.5 top=80.9,56.7 slope=88.8 cm)
+        Gt3.WiperSpec = { true, FVector(163.8, 0.0, 24.8), FVector(0.370, 0.0, 0.929), FVector(-0.929, 0.0, 0.370), 10.0f, 68.0f, 14.0f, 70.0f, -56.0f, -56.0f, 56.0f };
         Gt3.StaticFrontCamberDeg = TourVehicle::Gt3Susp::StaticFrontCamberDeg;
         Gt3.StaticRearCamberDeg = TourVehicle::Gt3Susp::StaticRearCamberDeg;
         Gt3.VisualArchBumpMaxFrontM = TourVehicle::Gt3Susp::VisualArchBumpMaxFrontM;
@@ -290,6 +293,8 @@ namespace TourVehicleRegistry
         P992.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::Porsche992HullRearTailTaperCm;
         // Visuals 3.2A: Porsche 911 GT3 R (992) physical contact footprint (body [-205, +262], 39/61 rear-engine, 318/358 slicks).
         P992.ContactFootprint = { 43.5f, 188.5f, 88.0f, 24.0f, 153.66f, -98.24f, 81.50f, 31.5f, 17.5f, 10.0f, 1.0f, 0.22f };
+        // Visuals 3.2B: Verified SM_Porsche992GT3R_Shell windscreen plane (bot=123.8,28.9 top=50.1,65.5 slope=82.3 cm)
+        P992.WiperSpec = { true, FVector(124.4, 0.0, 30.2), FVector(0.449, 0.0, 0.893), FVector(-0.893, 0.0, 0.449), 9.0f, 64.0f, 13.0f, 66.0f, -56.0f, -56.0f, 56.0f };
         P992.StaticFrontCamberDeg = TourVehicle::Porsche992Susp::StaticFrontCamberDeg;
         P992.StaticRearCamberDeg = TourVehicle::Porsche992Susp::StaticRearCamberDeg;
         P992.VisualArchBumpMaxFrontM = 0.038;
@@ -468,6 +473,8 @@ namespace TourVehicleRegistry
         Amg.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::MercedesAmgHullRearTailTaperCm;
         // Visuals 3.2A: Mercedes-AMG GT3 Evo physical contact footprint (body [-237, +226], 51/49 front-mid V8).
         Amg.ContactFootprint = { 14.0f, 188.0f, 88.5f, 24.0f, 128.625f, -133.875f, 82.00f, 31.0f, 16.5f, 10.0f, 1.0f, 0.22f };
+        // Visuals 3.2B: Verified SM_MercedesAmgGT3Evo_Shell windscreen plane (bot=47.0,31.2 top=-9.6,66.3 slope=66.6 cm)
+        Amg.WiperSpec = { true, FVector(47.7, 0.0, 32.5), FVector(0.478, 0.0, 0.878), FVector(-0.878, 0.0, 0.478), 8.0f, 54.0f, 12.0f, 56.0f, -56.0f, -56.0f, 56.0f };
         Amg.StaticFrontCamberDeg = TourVehicle::MercedesAmgSusp::StaticFrontCamberDeg;
         Amg.StaticRearCamberDeg = TourVehicle::MercedesAmgSusp::StaticRearCamberDeg;
         Amg.VisualArchBumpMaxFrontM = AmgVisualArchBumpMaxFrontM;
@@ -621,6 +628,8 @@ namespace TourVehicleRegistry
         Bmw.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::BmwM4HullRearTailTaperCm;
         // Visuals 3.2A: BMW M4 GT3 physical contact footprint (body [-254, +237], 50/50 long 2.917 m wheelbase).
         Bmw.ContactFootprint = { 11.0f, 201.0f, 88.5f, 24.0f, 145.85f, -145.85f, 81.50f, 31.5f, 16.5f, 10.0f, 1.0f, 0.22f };
+        // Visuals 3.2B: Verified SM_BmwM4GT3_Shell windscreen plane (bot=95.9,39.3 top=16.5,79.7 slope=89.0 cm)
+        Bmw.WiperSpec = { true, FVector(96.5, 0.0, 40.6), FVector(0.443, 0.0, 0.897), FVector(-0.897, 0.0, 0.443), 10.0f, 68.0f, 14.0f, 70.0f, -56.0f, -56.0f, 56.0f };
         Bmw.StaticFrontCamberDeg = TourVehicle::BmwM4Susp::StaticFrontCamberDeg;
         Bmw.StaticRearCamberDeg = TourVehicle::BmwM4Susp::StaticRearCamberDeg;
         Bmw.VisualArchBumpMaxFrontM = BmwVisualArchBumpMaxFrontM;
@@ -785,6 +794,8 @@ namespace TourVehicleRegistry
         Mac.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::McLaren720SHullRearTailTaperCm;
         // Visuals 3.2A: McLaren 720S GT3 physical contact footprint (body [-190, +269], 42/58 wide 2.095 m track).
         Mac.ContactFootprint = { 49.0f, 191.0f, 90.0f, 24.0f, 154.86f, -112.14f, 82.50f, 31.0f, 16.5f, 10.0f, 1.0f, 0.22f };
+        // Visuals 3.2B: Verified SM_McLaren720SGT3_Shell windscreen plane (bot=157.9,21.8 top=71.8,59.5 slope=94.1 cm)
+        Mac.WiperSpec = { true, FVector(158.5, 0.0, 23.1), FVector(0.404, 0.0, 0.915), FVector(-0.915, 0.0, 0.404), 10.0f, 70.0f, 14.0f, 72.0f, -56.0f, -56.0f, 56.0f };
         Mac.StaticFrontCamberDeg = TourVehicle::McLaren720SSusp::StaticFrontCamberDeg;
         Mac.StaticRearCamberDeg = TourVehicle::McLaren720SSusp::StaticRearCamberDeg;
         Mac.VisualArchBumpMaxFrontM = MacVisualArchBumpMaxFrontM;

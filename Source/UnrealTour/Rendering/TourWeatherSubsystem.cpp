@@ -2406,6 +2406,12 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 			/*bInUseExternalBatchedHalos=*/bBatchThisRivalHalo,
 			VisualState.GlobalWetness,
 			bAllowRivalSpot);
+		CarBody->UpdateWindshieldWiper(
+			VisualState.RainIntensity,
+			VisualState.GlobalWetness,
+			VisualState.WeatherTimeS,
+			I,
+			VisualState.bShowroomIsolated || bRenderStabilityActive);
 	}
 
 	if (!BatchedHalos.IsEmpty())
@@ -2601,15 +2607,47 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 	VisualState.WindVelocityMps = EvaluateWindGust(VisualState.WeatherTimeS, VisualState.RainIntensity, Seed, GustAlpha);
 	VisualState.WindGustAlpha = GustAlpha;
 
+	// Visuals 3.2B: Opt-in continuous daylight-to-dusk race solar-arc drift (default 0.0 = OFF).
+	if (!bSolarDriftCliChecked)
+	{
+		bSolarDriftCliChecked = true;
+		const TourAtmosphere::FTourAtmosphereCliOverrides DriftCli = TourAtmosphere::ParseAtmosphereCliOverrides();
+		SolarDriftDegPerMin = DriftCli.bHasSolarDrift ? DriftCli.SolarDriftDegPerMin : 0.0f;
+		SolarDriftElapsedS = 0.0f;
+		LastAppliedSolarDriftElevDeg = -999.0f;
+	}
+	const bool bSolarDriftActive = (SolarDriftDegPerMin > 1.e-4f)
+		&& !bInShowroom && !bInCircuitShowcase && !bRenderStabilityActive;
+	if (bSolarDriftActive && bAdvanceClock)
+	{
+		SolarDriftElapsedS += SafeDt;
+	}
+	float EffectiveSolarElevDeg = ActiveAtmos.SolarElevationDeg;
+	float EffectiveSolarAzDeg = ActiveAtmos.SolarAzimuthDeg;
+	bool bUseSolarArcOverride = ActiveAtmos.bUseCustomSolarArc;
+	if (bSolarDriftActive)
+	{
+		const TourLookDev::FTourAtmosphereRecipe BaseAnchor = ActiveAtmos.bUseCustomSolarArc
+			? FTourLookDev::BuildAtmosphereRecipeForSolarArc(
+				CircuitId, ActiveAtmos.SolarElevationDeg, ActiveAtmos.SolarAzimuthDeg, Phase.FromState, bCloudsVisible)
+			: FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, ActiveAtmos.TimeOfDay, Phase.FromState, bCloudsVisible);
+		const float StartElev = ActiveAtmos.bUseCustomSolarArc ? ActiveAtmos.SolarElevationDeg : FMath::Abs(BaseAnchor.SunPitchDeg);
+		const float StartAz = ActiveAtmos.bUseCustomSolarArc ? ActiveAtmos.SolarAzimuthDeg : BaseAnchor.SunYawDeg;
+		TourAtmosphere::EvaluateSolarArcDrift(
+			StartElev, StartAz, SolarDriftElapsedS, SolarDriftDegPerMin,
+			EffectiveSolarElevDeg, EffectiveSolarAzDeg);
+		bUseSolarArcOverride = true;
+	}
+
 	// Interpolate atmosphere recipe continuously during dynamic weather transitions
-	// (respecting custom solar arc overrides if active).
-	const TourLookDev::FTourAtmosphereRecipe RecipeA = ActiveAtmos.bUseCustomSolarArc
+	// (respecting custom solar arc overrides or opt-in race solar-arc drift if active).
+	const TourLookDev::FTourAtmosphereRecipe RecipeA = bUseSolarArcOverride
 		? FTourLookDev::BuildAtmosphereRecipeForSolarArc(
-			CircuitId, ActiveAtmos.SolarElevationDeg, ActiveAtmos.SolarAzimuthDeg, Phase.FromState, bCloudsVisible)
+			CircuitId, EffectiveSolarElevDeg, EffectiveSolarAzDeg, Phase.FromState, bCloudsVisible)
 		: FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, ActiveAtmos.TimeOfDay, Phase.FromState, bCloudsVisible);
-	const TourLookDev::FTourAtmosphereRecipe RecipeB = ActiveAtmos.bUseCustomSolarArc
+	const TourLookDev::FTourAtmosphereRecipe RecipeB = bUseSolarArcOverride
 		? FTourLookDev::BuildAtmosphereRecipeForSolarArc(
-			CircuitId, ActiveAtmos.SolarElevationDeg, ActiveAtmos.SolarAzimuthDeg, Phase.ToState, bCloudsVisible)
+			CircuitId, EffectiveSolarElevDeg, EffectiveSolarAzDeg, Phase.ToState, bCloudsVisible)
 		: FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, ActiveAtmos.TimeOfDay, Phase.ToState, bCloudsVisible);
 	const TourLookDev::FTourAtmosphereRecipe LiveRecipe =
 		FTourLookDev::LerpAtmosphereRecipe(RecipeA, RecipeB, Phase.BlendAlpha);
@@ -2674,10 +2712,16 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		}
 	}
 
-	// Visuals 3.0 Wave 1: Smooth dynamic atmosphere lerping with hitch-free UE 5.9 time-sliced SkyLight
-	// capture (replaces 5 s single-frame RecaptureSky spikes; frozen cleanly during RenderStability).
-	if (VisualState.bDynamicActive && !bInShowroom && !bInCircuitShowcase && SafeDt > 0.0f)
+	// Visuals 3.0 Wave 1 + Visuals 3.2B: Smooth dynamic atmosphere lerping & opt-in solar-arc drift
+	// with hitch-free UE 5.9 time-sliced SkyLight capture (frozen cleanly during RenderStability).
+	const bool bNeedSolarDriftApply = bSolarDriftActive && SafeDt > 0.0f
+		&& (LastAppliedSolarDriftElevDeg < -100.0f || FMath::Abs(EffectiveSolarElevDeg - LastAppliedSolarDriftElevDeg) >= 0.15f);
+	if ((VisualState.bDynamicActive || bNeedSolarDriftApply) && !bInShowroom && !bInCircuitShowcase && SafeDt > 0.0f)
 	{
+		if (bNeedSolarDriftApply)
+		{
+			LastAppliedSolarDriftElevDeg = EffectiveSolarElevDeg;
+		}
 		const bool bUseTimeSliced = !bRenderStabilityActive;
 		const bool bDoRecapture = !bUseTimeSliced && ShouldRecaptureSkyThrottled(
 			VisualState.CloudCoverage, LastCapturedCloudCoverage, ElapsedSinceSkyRecaptureS);
@@ -3104,6 +3148,7 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 			bVisualProofForceIdle = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofIdle"));
 			bVisualProofWheelShot = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofWheelShot"));
 			bVisualProofTailShot = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofTailShot"));
+			bVisualProofWiperShot = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofWiperShot"));
 			VisualProofBrakeDiscC = -1.0f;
 			FParse::Value(FCommandLine::Get(), TEXT("TourRainProofBrakeDiscC="), VisualProofBrakeDiscC);
 			VisualProofCaptureFrameOverride = 0;
@@ -3153,7 +3198,7 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 		}
 	}
 
-	if ((bVisualProofWheelShot || bVisualProofTailShot) && VisualProofFrames >= 20)
+	if ((bVisualProofWheelShot || bVisualProofTailShot || bVisualProofWiperShot) && VisualProofFrames >= 20)
 	{
 		const ATourDriver* FocusCar = PrimaryDriver ? PrimaryDriver->GetFocusedCar() : nullptr;
 		ATourCarBody* FocusBody = nullptr;
@@ -3168,15 +3213,14 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 		if (IsValid(FocusBody))
 		{
 			const FTransform BodyXf = FocusBody->GetActorTransform();
-			// Frame either a low corner-entry/TV telephoto front-3/4 view of the left front brake disc
-			// or a close rear-3/4 taillight optical gradient inspection view.
+			// Frame front-3/4 brake disc, rear-3/4 taillight/exhaust heat shimmer, or front-3/4 windscreen wiper sweep.
 			const FVector LocalCamPos = bVisualProofWheelShot
 				? FVector(215.0, -235.0, 22.0)
-				: FVector(-345.0, -95.0, 42.0);
+				: (bVisualProofWiperShot ? FVector(310.0, 145.0, 88.0) : FVector(-330.0, -75.0, 26.0));
 			const FVector LocalTarget = bVisualProofWheelShot
 				? FVector(95.0, -78.0, -14.0)
-				: FVector(-195.0, 0.0, 24.0);
-			const float TargetFovDeg = bVisualProofWheelShot ? 38.0f : 44.0f;
+				: (bVisualProofWiperShot ? FVector(122.0, 0.0, 38.0) : FVector(-185.0, 0.0, 10.0));
+			const float TargetFovDeg = bVisualProofWheelShot ? 38.0f : (bVisualProofWiperShot ? 36.0f : 42.0f);
 			const FVector CamWorld = BodyXf.TransformPosition(LocalCamPos);
 			const FVector LookWorld = BodyXf.TransformPosition(LocalTarget);
 			const FRotator CamRot = (LookWorld - CamWorld).Rotation();
@@ -3195,6 +3239,10 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 						{
 							CamComp->PostProcessBlendWeight = PawnCam->PostProcessBlendWeight;
 							CamComp->PostProcessSettings = PawnCam->PostProcessSettings;
+							if (bVisualProofWiperShot)
+							{
+								CamComp->PostProcessSettings.WeightedBlendables.Array.Reset();
+							}
 						}
 					}
 					if (APlayerController* PC = World->GetFirstPlayerController())

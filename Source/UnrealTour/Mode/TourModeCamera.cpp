@@ -64,10 +64,13 @@ namespace TourModeCameraInternal
     {
         switch (View)
         {
-        case FTourChaseCamera::EView::Far:  return TourCameraOptics::ECameraOpticalMode::ChaseFar;
-        case FTourChaseCamera::EView::Hood: return TourCameraOptics::ECameraOpticalMode::Hood;
+        case FTourChaseCamera::EView::Far:     return TourCameraOptics::ECameraOpticalMode::ChaseFar;
+        case FTourChaseCamera::EView::Hood:    return TourCameraOptics::ECameraOpticalMode::Hood;
+        case FTourChaseCamera::EView::Roof:    return TourCameraOptics::ECameraOpticalMode::Roof;
+        case FTourChaseCamera::EView::Onboard: return TourCameraOptics::ECameraOpticalMode::Onboard;
+        case FTourChaseCamera::EView::Bumper:  return TourCameraOptics::ECameraOpticalMode::Bumper;
         case FTourChaseCamera::EView::Close:
-        default:                            return TourCameraOptics::ECameraOpticalMode::ChaseClose;
+        default:                               return TourCameraOptics::ECameraOpticalMode::ChaseClose;
         }
     }
 }
@@ -308,10 +311,13 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         FTourLookDev::ApplyCameraOpticalProfile(Camera->PostProcessSettings, ChaseProfile, ChaseBaseBloom);
         if (ChaseWxSub)
         {
+            const bool bMountedLensView = (Chase.View == FTourChaseCamera::EView::Hood
+                || Chase.View == FTourChaseCamera::EView::Roof
+                || Chase.View == FTourChaseCamera::EView::Bumper);
             ChaseWxSub->NotifyCameraFrame(
                 CamWorldPos, ChaseFov, Chase.bGlanceCut,
                 /*bInShowroom=*/false, /*bInCircuitShowcase=*/false, /*bTopDownShowcase=*/false,
-                /*bIsHoodView=*/(Chase.View == FTourChaseCamera::EView::Hood),
+                /*bIsHoodView=*/bMountedLensView,
                 /*bIsTvBroadcast=*/false, /*bTvNearLowRig=*/false);
         }
     }
@@ -379,27 +385,21 @@ void ATourDriver::CycleSpectateCameraView()
         Chase.CycleView();
         return;
     }
-    // Spectate view cycle: TV Broadcast -> Close -> Far -> Hood -> TV Broadcast.
+    // Spectate view cycle: TV Broadcast -> Close -> Far -> Hood -> Roof -> Onboard -> Bumper -> TV Broadcast.
     if (bTvBroadcastCamera)
     {
         Chase.View = FTourChaseCamera::EView::Close;
         Chase.Reset();
         SetTvBroadcastCameraActive(false);
     }
-    else if (Chase.View == FTourChaseCamera::EView::Close)
-    {
-        Chase.View = FTourChaseCamera::EView::Far;
-        Chase.ResetCollisionShock();
-    }
-    else if (Chase.View == FTourChaseCamera::EView::Far)
-    {
-        Chase.View = FTourChaseCamera::EView::Hood;
-        Chase.ResetCollisionShock();
-    }
-    else
+    else if (Chase.View == FTourChaseCamera::EView::Bumper)
     {
         Chase.View = FTourChaseCamera::EView::Close;
         SetTvBroadcastCameraActive(true);
+    }
+    else
+    {
+        Chase.CycleView();
     }
 }
 

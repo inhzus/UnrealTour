@@ -7,6 +7,8 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 namespace TourExhaustBackfire
 {
@@ -306,6 +308,28 @@ namespace TourExhaustBackfire
 	const FTourExhaustBackfireSpec& GetVehicleSpec(ETourVehicleId VehicleId)
 	{
 		return SpecTable()[VehicleIdIndex(VehicleId)];
+	}
+
+	float ComputeHeatHazeStrength(
+		float RpmRatio,
+		float VehicleSpeedMps,
+		float ExhaustHeat01,
+		bool bHasCombustionExhaust,
+		bool bShowroomOrStability)
+	{
+		if (!bHasCombustionExhaust || bShowroomOrStability)
+		{
+			return 0.0f;
+		}
+		const float SafeRpm = FMath::IsFinite(RpmRatio) ? FMath::Clamp(RpmRatio, 0.0f, 1.15f) : 0.0f;
+		const float SafeSpeed = FMath::IsFinite(VehicleSpeedMps) ? FMath::Max(0.0f, VehicleSpeedMps) : 0.0f;
+		const float SafeHeat = FMath::IsFinite(ExhaustHeat01) ? FMath::Clamp(ExhaustHeat01, 0.0f, 1.0f) : 0.0f;
+		// Engine must be running (idle >= ~15% redline) or exhaust still hot after braking/coasting.
+		const float ThermalDrive = FMath::Clamp(0.45f + 0.55f * FMath::Max(SafeHeat, SafeRpm * 0.85f), 0.0f, 1.0f);
+		const float RpmGate = FMath::SmoothStep(0.08f, 0.25f, FMath::Max(SafeRpm, SafeHeat * 0.5f));
+		// Strongest convective shimmer at grid idle & corner exits (0..22 m/s); slipstream thins at >55 m/s.
+		const float SlipstreamAtten = FMath::Lerp(1.0f, 0.32f, FMath::SmoothStep(14.0f, 65.0f, SafeSpeed));
+		return FMath::Clamp(ThermalDrive * RpmGate * SlipstreamAtten * (0.72f + 0.28f * SafeRpm), 0.0f, 1.0f);
 	}
 
 	bool HasCombustionExhaust(ETourVehicleId VehicleId)
@@ -956,8 +980,154 @@ void UTourExhaustBackfireComponent::InitializeForVehicle(ETourVehicleId VehicleI
 	}
 
 	LastAppliedLightSideSign = 1.0f;
+	const TCHAR* CmdLine = FCommandLine::Get();
+	bHeatHazeDisabledByStability = (CmdLine != nullptr)
+		&& (FParse::Param(CmdLine, TEXT("TourStability")) || FParse::Param(CmdLine, TEXT("TourSequence"))
+			|| FParse::Param(CmdLine, TEXT("TourRenderStability")));
+	if (!bHeatHazeDisabledByStability)
+	{
+		if (!HeatHazeMesh)
+		{
+			HeatHazeMesh = NewObject<UTourVfxQuadMeshComponent>(Owner, TEXT("ExhaustHeatHazeMesh"));
+			HeatHazeMesh->SetupAttachment(this);
+			HeatHazeMesh->SetMobility(EComponentMobility::Movable);
+			HeatHazeMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			HeatHazeMesh->SetGenerateOverlapEvents(false);
+			HeatHazeMesh->SetCastShadow(false);
+			HeatHazeMesh->bCastDynamicShadow = false;
+			HeatHazeMesh->bCastStaticShadow = false;
+			HeatHazeMesh->bAffectDistanceFieldLighting = false;
+			HeatHazeMesh->bAffectDynamicIndirectLighting = false;
+			HeatHazeMesh->bVisibleInRayTracing = false;
+			HeatHazeMesh->bVisibleInRealTimeSkyCaptures = false;
+			HeatHazeMesh->bRenderInDepthPass = false;
+			HeatHazeMesh->SetReceivesDecals(false);
+			HeatHazeMesh->SetCullDistance(TourExhaustBackfire::Constants::HeatHazeCullDistCm);
+			HeatHazeMesh->TranslucencySortPriority = 1;
+			HeatHazeMesh->SetVisibility(false, false);
+			HeatHazeMesh->RegisterComponent();
+		}
+		BuildPooledHeatHazeMesh(Spec);
+		if (UMaterialInterface* HazeMat = LoadObject<UMaterialInterface>(nullptr, TourExhaustBackfire::Constants::HeatHazeMaterialPath))
+		{
+			HeatHazeMID = UMaterialInstanceDynamic::Create(HazeMat, this);
+			if (HeatHazeMID)
+			{
+				HeatHazeMID->SetScalarParameterValue(TEXT("HazeStrength"), 0.0f);
+				HeatHazeMID->SetScalarParameterValue(TEXT("HazePhase"), 0.0f);
+				HeatHazeMesh->SetMaterial(0, HeatHazeMID);
+			}
+		}
+	}
+	bHeatHazeVisible = false;
+	HeatHazePhase = 0.0f;
+	AppliedHeatHazeStrength = -1.0f;
 	bInitialized = true;
 	SetIdleHidden();
+}
+
+void UTourExhaustBackfireComponent::BuildPooledHeatHazeMesh(const TourExhaustBackfire::FTourExhaustBackfireSpec& Spec)
+{
+	if (!HeatHazeMesh || !Spec.bHasCombustionExhaust || Spec.TipCount <= 0)
+	{
+		return;
+	}
+	// Tiny world-space crossed refraction cards (2 quads per tip = 2..4 quads total, 1 DC).
+	const int32 TipCount = FMath::Clamp(Spec.TipCount, 0, TourExhaustBackfire::Constants::MaxPipeTips);
+	TArray<FVector> Verts;
+	TArray<int32> Indices;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UV0;
+	TArray<FVector2D> EmptyUV1;
+	TArray<FLinearColor> Colors;
+	Verts.Reserve(TipCount * 2 * 4);
+	Indices.Reserve(TipCount * 2 * 6);
+	Normals.Reserve(TipCount * 2 * 4);
+	UV0.Reserve(TipCount * 2 * 4);
+	Colors.Reserve(TipCount * 2 * 4);
+
+	for (int32 T = 0; T < TipCount; ++T)
+	{
+		const TourExhaustBackfire::FTourExhaustPipeTip& Tip = Spec.Tips[T];
+		const FVector Axis = Tip.ExitDirection.GetSafeNormal(1e-4, FVector(-1., 0., 0.));
+		const FVector RefUp = (FMath::Abs(Axis.Z) < 0.90) ? FVector::UpVector : FVector::RightVector;
+		const FVector BasisU = FVector::CrossProduct(RefUp, Axis).GetSafeNormal();
+		const FVector BasisV = FVector::CrossProduct(Axis, BasisU).GetSafeNormal();
+
+		const FVector Root = Tip.LocalOffsetCm + Axis * 2.5 + FVector(0.0, 0.0, 2.0);
+		const double HazeLen = 46.0;
+		const double HazeHalfW = FMath::Max(12.0, double(Tip.BoreRadiusCm) * 3.1);
+		const FLinearColor HazeColor(0.0f, Tip.PhaseSeed, 0.0f, 1.0f);
+
+		for (int32 Q = 0; Q < 2; ++Q)
+		{
+			const double Ang = (Q == 0) ? 0.0 : (UE_DOUBLE_PI * 0.5);
+			const FVector WDir = BasisU * FMath::Cos(Ang) + BasisV * FMath::Sin(Ang);
+			const FVector QNorm = FVector::CrossProduct(Axis, WDir).GetSafeNormal();
+			const int32 Base = Verts.Num();
+			Verts.Add(Root - WDir * HazeHalfW);
+			Verts.Add(Root + WDir * HazeHalfW);
+			Verts.Add(Root + Axis * HazeLen + WDir * (HazeHalfW * 1.45) + FVector(0.0, 0.0, 9.0));
+			Verts.Add(Root + Axis * HazeLen - WDir * (HazeHalfW * 1.45) + FVector(0.0, 0.0, 9.0));
+			Normals.Append({ QNorm, QNorm, QNorm, QNorm });
+			UV0.Append({ FVector2D(0.0, 0.0), FVector2D(0.0, 1.0), FVector2D(1.0, 1.0), FVector2D(1.0, 0.0) });
+			Colors.Append({ HazeColor, HazeColor, HazeColor, HazeColor });
+			Indices.Append({ Base + 0, Base + 1, Base + 2, Base + 0, Base + 2, Base + 3 });
+		}
+	}
+
+	HeatHazeMesh->ClearAllMeshSections();
+	HeatHazeMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, EmptyUV1, Colors, false);
+	HeatHazeMesh->SetMeshSectionVisible(0, true);
+}
+
+void UTourExhaustBackfireComponent::UpdateHeatHaze(
+	const TourExhaustBackfire::FTourExhaustBackfireTelemetry& Telemetry,
+	float DeltaSeconds,
+	float DistanceToCameraCm)
+{
+	const TourExhaustBackfire::FTourExhaustBackfireSpec& Spec = Controller.GetSpec();
+	if (!HeatHazeMesh || !Spec.bHasCombustionExhaust || bHeatHazeDisabledByStability)
+	{
+		return;
+	}
+	const bool bCvarOn = (TourExhaustBackfire::CVarTourExhaustBackfire.GetValueOnAnyThread() != 0);
+	const bool bWithinRange = (DistanceToCameraCm <= TourExhaustBackfire::Constants::HeatHazeCullDistCm);
+	const float Redline = FMath::Max(Telemetry.RedlineRpm, 1000.0f);
+	const float RpmRatio = FMath::Clamp(Telemetry.Rpm / Redline, 0.0f, 1.15f);
+	const float TargetStrength = (bCvarOn && bWithinRange)
+		? TourExhaustBackfire::ComputeHeatHazeStrength(
+			RpmRatio, Telemetry.VehicleSpeedMps, Controller.GetExhaustHeat(),
+			Spec.bHasCombustionExhaust, bHeatHazeDisabledByStability)
+		: 0.0f;
+
+	const bool bWantVis = (TargetStrength > 0.02f);
+	if (bHeatHazeVisible != bWantVis)
+	{
+		HeatHazeMesh->SetVisibility(bWantVis, false);
+		bHeatHazeVisible = bWantVis;
+	}
+	if (!bWantVis)
+	{
+		if (HeatHazeMID && AppliedHeatHazeStrength > 0.0f)
+		{
+			HeatHazeMID->SetScalarParameterValue(TEXT("HazeStrength"), 0.0f);
+			AppliedHeatHazeStrength = 0.0f;
+		}
+		return;
+	}
+
+	const float SafeDt = FMath::IsFinite(DeltaSeconds) ? FMath::Clamp(DeltaSeconds, 0.0f, 0.1f) : 0.0f;
+	HeatHazePhase = FMath::Fmod(HeatHazePhase + SafeDt * (0.95f + 0.85f * RpmRatio), 1000.0f);
+	if (HeatHazeMID)
+	{
+		if (!FMath::IsNearlyEqual(AppliedHeatHazeStrength, TargetStrength, TourExhaustBackfire::Constants::HeatHazeDirtyEps))
+		{
+			HeatHazeMID->SetScalarParameterValue(TEXT("HazeStrength"), TargetStrength);
+			AppliedHeatHazeStrength = TargetStrength;
+		}
+		HeatHazeMID->SetScalarParameterValue(TEXT("HazePhase"), HeatHazePhase);
+	}
 }
 
 void UTourExhaustBackfireComponent::BuildPooledFlameMesh(const TourExhaustBackfire::FTourExhaustBackfireSpec& Spec)
@@ -1170,6 +1340,7 @@ void UTourExhaustBackfireComponent::UpdateTelemetry(
 	}
 	const TourExhaustBackfire::FTourExhaustBackfireEval Eval = Controller.Step(Telemetry, DeltaSeconds);
 	ApplyEvalToComponents(Eval, DistanceToCameraCm, CameraLocalPosCm);
+	UpdateHeatHaze(Telemetry, DeltaSeconds, DistanceToCameraCm);
 }
 
 bool UTourExhaustBackfireComponent::TriggerBackfire(TourExhaustBackfire::ETriggerKind Kind, float IntensityScale)
@@ -1212,4 +1383,14 @@ void UTourExhaustBackfireComponent::ResetBackfire()
 	Controller.Reset();
 	LastEval = Controller.EvaluateCurrent();
 	SetIdleHidden();
+	if (HeatHazeMesh && bHeatHazeVisible)
+	{
+		HeatHazeMesh->SetVisibility(false, false);
+		bHeatHazeVisible = false;
+	}
+	if (HeatHazeMID)
+	{
+		HeatHazeMID->SetScalarParameterValue(TEXT("HazeStrength"), 0.0f);
+		AppliedHeatHazeStrength = 0.0f;
+	}
 }

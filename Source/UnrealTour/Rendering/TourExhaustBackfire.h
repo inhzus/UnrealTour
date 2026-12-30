@@ -92,7 +92,20 @@ namespace TourExhaustBackfire
 		inline const FLinearColor BounceTailColor    = FLinearColor(1.00f, 0.30f, 0.04f, 1.0f); // deep warm amber diffuser glow
 
 		inline constexpr const TCHAR* BackfireMaterialPath = TEXT("/Game/Surface/M_ExhaustBackfire.M_ExhaustBackfire");
+		// Visuals 3.2B: Combustion GT3 exhaust heat-haze distortion card material & culling constants (0 MB RT pool).
+		inline constexpr const TCHAR* HeatHazeMaterialPath = TEXT("/Game/Surface/M_ExhaustHeatHaze.M_ExhaustHeatHaze");
+		inline constexpr float HeatHazeCullDistCm          = 3500.0f; // cm (35 m), hides sub-pixel distortion on distant rivals
+		inline constexpr float HeatHazeDirtyEps            = 0.015f;  // dimensionless, skips redundant MID writes
 	}
+
+	// Visuals 3.2B: Pure RPM/speed/thermal gated combustion exhaust heat-haze intensity solver
+	// (strictly 0.0 on SU7 EV, Showroom, and -TourStability / -TourSequence).
+	UNREALTOUR_API float ComputeHeatHazeStrength(
+		float RpmRatio,
+		float VehicleSpeedMps,
+		float ExhaustHeat01,
+		bool bHasCombustionExhaust,
+		bool bShowroomOrStability);
 
 	enum class ETriggerKind : uint8
 	{
@@ -169,6 +182,7 @@ namespace TourExhaustBackfire
 		float PhysicsShiftCut   = 0.0f;  // [0..1], matches Sound.PhysicsShiftCut = 1 - Powertrain.ShiftCut
 		float PhysicsBlip       = 0.0f;  // [0..1], matches Sound.PhysicsBlip = Powertrain.ShiftBlip
 		float TurboBoostNorm    = 0.0f;  // [0..1], live turbo boost pressure (0 on NA/EV)
+		float VehicleSpeedMps   = 0.0f;  // m/s, live road speed (shears exhaust heat haze at high speed)
 		bool bPhysicsGearbox    = false; // true on GT3 sequential ICE, false on EV
 		bool bPhysicsLimiter    = false; // true when hard ECU rev-limiter is cutting
 		bool bAllowOverrunPops  = true;  // true on track, false on standing-start grid hold
@@ -328,16 +342,24 @@ public:
 	const TourExhaustBackfire::FTourExhaustBackfireEval& GetLastEval() const { return LastEval; }
 	UTourVfxQuadMeshComponent* GetFlameMeshComponent() const { return FlameMesh.Get(); }
 	UMaterialInstanceDynamic* GetFlameMID() const { return FlameMID.Get(); }
+	UTourVfxQuadMeshComponent* GetHeatHazeMeshComponent() const { return HeatHazeMesh.Get(); }
+	UMaterialInstanceDynamic* GetHeatHazeMID() const { return HeatHazeMID.Get(); }
+	bool IsHeatHazeVisible() const { return bHeatHazeVisible; }
+	float GetAppliedHeatHazeStrength() const { return AppliedHeatHazeStrength; }
 	UPointLightComponent* GetBounceLightComponent() const { return BounceLight.Get(); }
 
 private:
 	void BuildPooledFlameMesh(const TourExhaustBackfire::FTourExhaustBackfireSpec& Spec);
+	void BuildPooledHeatHazeMesh(const TourExhaustBackfire::FTourExhaustBackfireSpec& Spec);
+	void UpdateHeatHaze(const TourExhaustBackfire::FTourExhaustBackfireTelemetry& Telemetry, float DeltaSeconds, float DistanceToCameraCm);
 	void ApplyEvalToComponents(const TourExhaustBackfire::FTourExhaustBackfireEval& Eval,
 		float DistanceToCameraCm, const FVector* CameraLocalPosCm);
 	void SetIdleHidden();
 
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> FlameMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> FlameMID;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> HeatHazeMesh;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> HeatHazeMID;
 	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> BounceLight;
 
 	TourExhaustBackfire::FTourExhaustBackfireController Controller;
@@ -345,5 +367,9 @@ private:
 	bool bInitialized = false;
 	bool bCurrentlyVisible = false;
 	bool bLightCurrentlyVisible = false;
+	bool bHeatHazeVisible = false;
+	bool bHeatHazeDisabledByStability = false;
+	float HeatHazePhase = 0.0f;
+	float AppliedHeatHazeStrength = -1.0f;
 	float LastAppliedLightSideSign = 1.0f;
 };

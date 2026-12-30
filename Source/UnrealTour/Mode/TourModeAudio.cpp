@@ -1274,7 +1274,7 @@ void ATourDriver::ComputeAudioListener(FVector& OutPos, FRotator& OutRot, FVecto
     if (!bPhoto && !bInspect)
     {
         FVector Mount = Chase.Offset;
-        if (Focus->Body && Chase.View == FTourChaseCamera::EView::Hood)
+        if (Focus->Body && FTourChaseCamera::IsMountedView(Chase.View) && Chase.View != FTourChaseCamera::EView::Roof)
             Mount.Z += Focus->Body->RearSightlineLift() * FMath::SmoothStep(95., 155., FMath::Abs(Chase.Aim.Yaw));
         Mount *= Focus->Vehicle().CameraScale;
         Mount.Z += float(Settings.HeightOffsetCm);
@@ -1449,7 +1449,7 @@ void ATourDriver::PublishFocusedAudio()
             Sound.BackfireIntensity = FocusBackfire->GetLastBackfireIntensity();
         }
     }
-    Sound.Hood = !bInspect && !bTvAudioMode && Chase.View == FTourChaseCamera::EView::Hood;
+    Sound.Hood = !bInspect && !bTvAudioMode && FTourChaseCamera::IsMountedView(Chase.View);
     Sound.Far = bInspect || bTvAudioMode || Chase.View == FTourChaseCamera::EView::Far;
     Sound.bTvBroadcast = bTvAudioMode ? 1u : 0u;
     Sound.NumRivals = 0;

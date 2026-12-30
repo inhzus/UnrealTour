@@ -302,6 +302,17 @@ public:
 		bool bUseTimeSlicedDynamicSky = false);
 
 	/**
+	 * Visuals 3.2B: Resolves the compact per-circuit / ToD filmic color-grading LUT asset path
+	 * (256x16 unwrapped LUT composited into UE 5.9's native 32^3 hardware tonemapping LUT at
+	 * +0.00 ms GPU & +0.00 MB RT pool; returns nullptr in Showroom to preserve <= 0.05% clip).
+	 */
+	static const TCHAR* ResolveFilmicLutPath(
+		TourTrackRegistry::ETourCircuitId CircuitId,
+		TourAtmosphere::ETourResolvedTimeOfDay TimeOfDay,
+		TourLookDev::EPostProcessContext Context);
+	static float ResolveFilmicLutIntensity(TourLookDev::EPostProcessContext Context);
+
+	/**
 	 * Configures post-processing for a live interpolated atmosphere recipe & context
 	 * (enforcing Showroom rain exposure clamping <= +0.14 EV and rain anti-mud FilmToe=0.44).
 	 */

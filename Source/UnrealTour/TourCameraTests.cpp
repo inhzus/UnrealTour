@@ -337,7 +337,7 @@ bool FTourCameraGamepadCycleViewChecks::RunTest(const FString&)
     TestFalse(TEXT("No cycle occurs when neither key is pressed"),
         FTourChaseCamera::ShouldCycleViewOnInput(false, false, true, false, false));
 
-    // 4. Full cycle loop via Gamepad_Special_Left: Close -> Far -> Hood -> Close.
+    // 4. Full cycle loop via Gamepad_Special_Left: Close -> Far -> Hood -> Roof -> Onboard -> Bumper -> Close.
     FTourChaseCamera Cam;
     Cam.SetVehicle(ETourVehicleId::Su7Ultra);
     Cam.Reset();
@@ -347,7 +347,13 @@ bool FTourCameraGamepadCycleViewChecks::RunTest(const FString&)
     if (FTourChaseCamera::ShouldCycleViewOnInput(false, false, true, false, true)) Cam.CycleView();
     TestEqual(TEXT("2nd View/Back press switches to Hood Cam"), static_cast<uint8>(Cam.View), static_cast<uint8>(FTourChaseCamera::EView::Hood));
     if (FTourChaseCamera::ShouldCycleViewOnInput(false, false, true, false, true)) Cam.CycleView();
-    TestEqual(TEXT("3rd View/Back press wraps back to Close Chase"), static_cast<uint8>(Cam.View), static_cast<uint8>(FTourChaseCamera::EView::Close));
+    TestEqual(TEXT("3rd View/Back press switches to Roof Pod"), static_cast<uint8>(Cam.View), static_cast<uint8>(FTourChaseCamera::EView::Roof));
+    if (FTourChaseCamera::ShouldCycleViewOnInput(false, false, true, false, true)) Cam.CycleView();
+    TestEqual(TEXT("4th View/Back press switches to Roll-Cage Onboard"), static_cast<uint8>(Cam.View), static_cast<uint8>(FTourChaseCamera::EView::Onboard));
+    if (FTourChaseCamera::ShouldCycleViewOnInput(false, false, true, false, true)) Cam.CycleView();
+    TestEqual(TEXT("5th View/Back press switches to Bumper Cam"), static_cast<uint8>(Cam.View), static_cast<uint8>(FTourChaseCamera::EView::Bumper));
+    if (FTourChaseCamera::ShouldCycleViewOnInput(false, false, true, false, true)) Cam.CycleView();
+    TestEqual(TEXT("6th View/Back press wraps back to Close Chase"), static_cast<uint8>(Cam.View), static_cast<uint8>(FTourChaseCamera::EView::Close));
 
     // 5. Settings Driving Camera description reflects both V and gamepad View in EN & zh-CN.
     const ETourLanguage PrevLang = TourLoc::GetLanguage();

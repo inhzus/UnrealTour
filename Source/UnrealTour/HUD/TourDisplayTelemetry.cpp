@@ -3141,10 +3141,13 @@ const TCHAR* FormatSpectateChaseCameraTag(FTourChaseCamera::EView View)
 {
     switch (View)
     {
-        case FTourChaseCamera::EView::Far:  return TEXT("FAR");
-        case FTourChaseCamera::EView::Hood: return TEXT("HOOD");
+        case FTourChaseCamera::EView::Far:     return TEXT("FAR");
+        case FTourChaseCamera::EView::Hood:    return TEXT("HOOD");
+        case FTourChaseCamera::EView::Roof:    return TEXT("ROOF");
+        case FTourChaseCamera::EView::Onboard: return TEXT("ONBOARD");
+        case FTourChaseCamera::EView::Bumper:  return TEXT("BUMPER");
         case FTourChaseCamera::EView::Close:
-        default:                            return TEXT("CLOSE");
+        default:                               return TEXT("CLOSE");
     }
 }
 

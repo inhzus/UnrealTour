@@ -2114,6 +2114,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             BackfireTel.PhysicsShiftCut = Sound.PhysicsShiftCut;
             BackfireTel.PhysicsBlip = Sound.PhysicsBlip;
             BackfireTel.TurboBoostNorm = FMath::Max(Sound.TurboBoost, 0.0f);
+            BackfireTel.VehicleSpeedMps = FMath::Max(0.0f, float(Speed) * (1.0f / 3.6f));
             BackfireTel.bPhysicsGearbox = Sound.bPhysicsGearbox;
             BackfireTel.bPhysicsLimiter = Sound.bPhysicsLimiter;
             BackfireTel.bAllowOverrunPops = !IsStartHoldActive();

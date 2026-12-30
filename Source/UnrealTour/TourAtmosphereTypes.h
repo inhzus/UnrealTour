@@ -157,6 +157,7 @@ namespace TourAtmosphere
         bool bHasMockLocalHour = false;
         bool bHasSolarElevation = false;
         bool bHasSolarAzimuth   = false;
+        bool bHasSolarDrift     = false;
 
         ETourTimeOfDaySetting    TimeOfDay     = ETourTimeOfDaySetting::Auto;
         ETourWeather             Weather       = ETourWeather::Clear;
@@ -166,7 +167,40 @@ namespace TourAtmosphere
         int32                    MockLocalHour = -1;
         float                    SolarElevationDeg = 48.0f;
         float                    SolarAzimuthDeg   = -46.0f;
+        float                    SolarDriftDegPerMin = 0.0f; // Visuals 3.2B: opt-in continuous daylight-to-dusk race drift (0 = OFF)
     };
+
+    // Visuals 3.2B: Optional continuous daylight-to-dusk race solar-arc drift constants & pure solver.
+    // Default OFF (0 deg/min) so all deterministic tests, benchmarks, and RenderStability are untouched.
+    inline constexpr float DefaultOptInSolarDriftDegPerMin = 1.8f; // deg/min (~10.8 deg over 6-min 3-lap race)
+    inline constexpr float MaxSolarDriftDegPerMin          = 24.0f; // deg/min upper clamp
+    inline constexpr float MinSolarDriftElevationDeg       = 4.0f;  // deg warm golden-dusk floor (never pitch-black night)
+
+    inline void EvaluateSolarArcDrift(
+        float BaseElevationDeg,
+        float BaseAzimuthDeg,
+        float ElapsedRaceSeconds,
+        float DriftDegPerMin,
+        float& OutElevationDeg,
+        float& OutAzimuthDeg)
+    {
+        const float SafeBaseElev = FMath::IsFinite(BaseElevationDeg) ? FMath::Clamp(BaseElevationDeg, -4.0f, 85.0f) : 48.0f;
+        const float SafeBaseAz   = FMath::IsFinite(BaseAzimuthDeg) ? FMath::UnwindDegrees(BaseAzimuthDeg) : -46.0f;
+        if (!FMath::IsFinite(DriftDegPerMin) || DriftDegPerMin <= 1.e-4f
+            || !FMath::IsFinite(ElapsedRaceSeconds) || ElapsedRaceSeconds <= 0.0f)
+        {
+            OutElevationDeg = SafeBaseElev;
+            OutAzimuthDeg   = SafeBaseAz;
+            return;
+        }
+        const float ClampedRate = FMath::Clamp(DriftDegPerMin, 0.0f, MaxSolarDriftDegPerMin);
+        const float RawDropDeg  = (ElapsedRaceSeconds / 60.0f) * ClampedRate;
+        const float FloorElev   = FMath::Min(SafeBaseElev, MinSolarDriftElevationDeg);
+        OutElevationDeg         = FMath::Max(FloorElev, SafeBaseElev - RawDropDeg);
+        const float ActualDrop  = FMath::Max(0.0f, SafeBaseElev - OutElevationDeg);
+        // Sweep azimuth gently westward as the sun descends toward golden dusk.
+        OutAzimuthDeg           = FMath::UnwindDegrees(SafeBaseAz - ActualDrop * 1.55f);
+    }
 
     // --- Pure deterministic 24-hour local clock -> 3-period mapping ---
     // [05:00 .. 10:59] -> Morning (6h)
@@ -485,6 +519,17 @@ namespace TourAtmosphere
         {
             Out.bHasSolarAzimuth = true;
             Out.SolarAzimuthDeg = FMath::UnwindDegrees(ParsedAz);
+        }
+        float ParsedDrift = 0.0f;
+        if (FParse::Value(Args, TEXT("TourSolarDrift="), ParsedDrift) && FMath::IsFinite(ParsedDrift))
+        {
+            Out.bHasSolarDrift = true;
+            Out.SolarDriftDegPerMin = FMath::Clamp(ParsedDrift, 0.0f, MaxSolarDriftDegPerMin);
+        }
+        else if (FParse::Param(Args, TEXT("TourSolarDrift")))
+        {
+            Out.bHasSolarDrift = true;
+            Out.SolarDriftDegPerMin = DefaultOptInSolarDriftDegPerMin;
         }
         return Out;
     }

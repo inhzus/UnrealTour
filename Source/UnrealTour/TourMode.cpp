@@ -874,19 +874,35 @@ void ATourDriver::InitDrive()
         FString CameraViewArg;
         if (FParse::Value(CmdLine, TEXT("TourCameraView="), CameraViewArg, false))
         {
-            if (CameraViewArg.Equals(TEXT("Hood"), ESearchCase::IgnoreCase))
+            const FString LowerCam = CameraViewArg.TrimStartAndEnd().ToLower();
+            if (LowerCam == TEXT("hood"))
             {
                 Chase.View = FTourChaseCamera::EView::Hood;
                 bTvBroadcastCamera = false;
             }
-            else if (CameraViewArg.Equals(TEXT("Far"), ESearchCase::IgnoreCase))
+            else if (LowerCam == TEXT("far"))
             {
                 Chase.View = FTourChaseCamera::EView::Far;
                 bTvBroadcastCamera = false;
             }
-            else if (CameraViewArg.Equals(TEXT("Close"), ESearchCase::IgnoreCase))
+            else if (LowerCam == TEXT("close"))
             {
                 Chase.View = FTourChaseCamera::EView::Close;
+                bTvBroadcastCamera = false;
+            }
+            else if (LowerCam == TEXT("roof") || LowerCam == TEXT("tcam") || LowerCam == TEXT("t-cam") || LowerCam == TEXT("roofpod"))
+            {
+                Chase.View = FTourChaseCamera::EView::Roof;
+                bTvBroadcastCamera = false;
+            }
+            else if (LowerCam == TEXT("onboard") || LowerCam == TEXT("rollcage") || LowerCam == TEXT("roll-cage") || LowerCam == TEXT("cockpit"))
+            {
+                Chase.View = FTourChaseCamera::EView::Onboard;
+                bTvBroadcastCamera = false;
+            }
+            else if (LowerCam == TEXT("bumper") || LowerCam == TEXT("nose"))
+            {
+                Chase.View = FTourChaseCamera::EView::Bumper;
                 bTvBroadcastCamera = false;
             }
         }

@@ -659,6 +659,11 @@ private:
 	uint64 LastSteppedWetnessGen = 0;
 	bool bRenderStabilityActive = false;
 	bool bRenderStabilityChecked = false;
+	// Visuals 3.2B: Opt-in continuous daylight-to-dusk race solar-arc drift (default 0.0 = OFF).
+	bool bSolarDriftCliChecked = false;
+	float SolarDriftDegPerMin = 0.0f;
+	float SolarDriftElapsedS = 0.0f;
+	float LastAppliedSolarDriftElevDeg = -999.0f;
 
 	// Persistent per-car previous wheel positions for swept-segment tire dry-line passes (0 heap alloc).
 	struct FCarPrevWheelState
@@ -679,6 +684,7 @@ private:
 	bool bVisualProofForceIdle = false;
 	bool bVisualProofWheelShot = false;
 	bool bVisualProofTailShot = false;
+	bool bVisualProofWiperShot = false;
 	float VisualProofBrakeDiscC = -1.0f;
 	int32 VisualProofCaptureFrameOverride = 0;
 	double VisualProofStationM = -1.0;

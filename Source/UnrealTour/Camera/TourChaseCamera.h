@@ -18,7 +18,14 @@ struct FTourLookInput
 // Actor origin sits 50.0 cm above the road plane (Z_road = -50.0 cm, Z_gnd = Z_actor + 50.0 cm).
 struct FTourChaseCamera
 {
-    enum class EView : uint8 { Close, Far, Hood };
+    enum class EView : uint8 { Close, Far, Hood, Roof, Onboard, Bumper };
+
+    static constexpr bool IsMountedView(EView InView)
+    {
+        return InView == EView::Hood || InView == EView::Roof
+            || InView == EView::Onboard || InView == EView::Bumper;
+    }
+    bool IsMountedView() const { return IsMountedView(View); }
 
     // Per-vehicle geometry and GT7/ACC chase & cowl camera rig (actor-local cm).
     struct FVehicleRig
@@ -38,6 +45,14 @@ struct FTourChaseCamera
         double HoodXCm=86.0;                     // cm ahead of CG
         double HoodZCm=79.0;                     // cm (Z_gnd = 1.29 m on SU7)
         double HoodRearSightlineLiftCm=95.0;     // cm lift on aft glance so sightline clears roof/lidar
+        // Visuals 3.2B: GT3 Broadcast/Onboard camera rigs (actor-local cm, calibrated to exact SM_*_Shell bounds).
+        double RoofXCm=-14.0;                    // cm, FIA GT3 Roof-Pod / T-Cam mount above roofline
+        double RoofZCm=110.0;                    // cm (Z_gnd = RoofZCm + 50)
+        double OnboardXCm=32.0;                  // cm, Roll-Cage Onboard mount behind windscreen header
+        double OnboardYCm=14.0;                  // cm, passenger-side FIA roll-cage broadcast shoulder offset
+        double OnboardZCm=76.0;                  // cm, clear windscreen sightline over cowl & wiper arc
+        double BumperXCm=250.0;                  // cm, ahead of front splitter/nose (zero bodywork occlusion)
+        double BumperZCm=-16.0;                  // cm (~34 cm above asphalt road plane)
         // Authoritative framing anchor points (actor-local cm): lowest visible rear diffuser/bumper
         // bottom (keeps car cleanly above the 768x126 bottom HUD) and highest roof/wing silhouettes.
         double RearBumperXCm=-250.0;             // cm
@@ -76,6 +91,13 @@ struct FTourChaseCamera
             R.HoodXCm=86.0;
             R.HoodZCm=79.0;                      // Z_gnd = 1.29 m
             R.HoodRearSightlineLiftCm=95.0;
+            R.RoofXCm=-14.0;
+            R.RoofZCm=110.0;                     // Z_gnd = 1.60 m (+13 cm above roof)
+            R.OnboardXCm=32.0;
+            R.OnboardYCm=14.0;
+            R.OnboardZCm=76.0;
+            R.BumperXCm=250.0;                   // 6 cm ahead of front nose
+            R.BumperZCm=-16.0;                   // Z_gnd = 0.34 m
             R.RearBumperXCm=-250.0;              // SM_Sable_Shell Min.X
             R.RearBumperZCm=-39.1;               // SM_Sable_Shell Min.Z
             R.RoofTopXCm=-20.0;
@@ -100,6 +122,13 @@ struct FTourChaseCamera
             R.HoodXCm=92.0;
             R.HoodZCm=60.0;                      // Z_gnd = 1.10 m
             R.HoodRearSightlineLiftCm=22.0;
+            R.RoofXCm=12.0;
+            R.RoofZCm=82.0;                      // Z_gnd = 1.32 m (+14 cm FIA T-Cam pod over roof)
+            R.OnboardXCm=72.0;
+            R.OnboardYCm=14.0;
+            R.OnboardZCm=43.0;                   // behind windscreen header (80.9, 56.7), clear view over wiper arc
+            R.BumperXCm=275.0;                   // 6 cm ahead of SM_GT3_Shell Max.X (+269.2 cm)
+            R.BumperZCm=-18.0;                   // Z_gnd = 0.32 m
             R.RearBumperXCm=-198.8;              // SM_GT3_Shell Min.X
             R.RearBumperZCm=-44.2;               // SM_GT3_Shell Min.Z + 1.11 cm static shell lift
             R.RoofTopXCm=10.0;
@@ -124,6 +153,13 @@ struct FTourChaseCamera
             R.HoodXCm=88.0;
             R.HoodZCm=62.0;                      // Z_gnd = 1.12 m
             R.HoodRearSightlineLiftCm=26.0;
+            R.RoofXCm=18.0;
+            R.RoofZCm=86.0;                      // Z_gnd = 1.36 m (+14 cm FIA T-Cam pod over roof)
+            R.OnboardXCm=42.0;
+            R.OnboardYCm=14.0;
+            R.OnboardZCm=51.0;                   // behind windscreen header (50.1, 65.5), clear view over wiper arc
+            R.BumperXCm=268.0;                   // 6 cm ahead of SM_Porsche992GT3R_Shell Max.X (+261.8 cm)
+            R.BumperZCm=-18.0;                   // Z_gnd = 0.32 m
             R.RearBumperXCm=-205.1;              // SM_Porsche992GT3R_Shell body diffuser rear
             R.RearBumperZCm=-45.0;               // SM_Porsche992GT3R_Shell Min.Z (4.97 cm gnd)
             R.RoofTopXCm=20.0;
@@ -151,6 +187,13 @@ struct FTourChaseCamera
             R.HoodXCm=78.0;
             R.HoodZCm=60.0;                      // Z_gnd = 1.10 m (GT3 cowl parity)
             R.HoodRearSightlineLiftCm=28.0;
+            R.RoofXCm=-12.0;
+            R.RoofZCm=86.0;                      // Z_gnd = 1.36 m (+14 cm FIA T-Cam pod over roof)
+            R.OnboardXCm=-16.0;
+            R.OnboardYCm=14.0;
+            R.OnboardZCm=52.0;                   // behind windscreen header (-9.6, 66.3), clear view over wiper arc
+            R.BumperXCm=232.0;                   // 6 cm ahead of SM_MercedesAmgGT3Evo_Shell Max.X (+225.7 cm)
+            R.BumperZCm=-18.0;                   // Z_gnd = 0.32 m
             R.RearBumperXCm=-237.4;              // SM_MercedesAmgGT3Evo_Shell Min.X
             R.RearBumperZCm=-42.4;               // SM_MercedesAmgGT3Evo_Shell Min.Z (7.60 cm gnd)
             R.RoofTopXCm=-20.0;
@@ -178,6 +221,13 @@ struct FTourChaseCamera
             R.HoodXCm=82.0;
             R.HoodZCm=60.0;                      // Z_gnd = 1.10 m (GT3 cowl parity)
             R.HoodRearSightlineLiftCm=40.0;
+            R.RoofXCm=-18.0;
+            R.RoofZCm=98.0;                      // Z_gnd = 1.48 m (+14 cm FIA T-Cam pod over roof)
+            R.OnboardXCm=8.0;
+            R.OnboardYCm=14.0;
+            R.OnboardZCm=64.0;                   // behind windscreen header (16.5, 79.7), clear view over wiper arc
+            R.BumperXCm=243.0;                   // 6 cm ahead of SM_BmwM4GT3_Shell Max.X (+237.0 cm)
+            R.BumperZCm=-18.0;                   // Z_gnd = 0.32 m
             R.RearBumperXCm=-266.9;              // SM_BmwM4GT3_Shell Min.X
             R.RearBumperZCm=-42.4;               // SM_BmwM4GT3_Shell Min.Z (7.57 cm gnd)
             R.RoofTopXCm=-30.0;
@@ -205,6 +255,13 @@ struct FTourChaseCamera
             R.HoodXCm=90.0;
             R.HoodZCm=60.0;                      // Z_gnd = 1.10 m (GT3 cowl parity)
             R.HoodRearSightlineLiftCm=22.0;
+            R.RoofXCm=16.0;
+            R.RoofZCm=76.0;                      // Z_gnd = 1.26 m (+14 cm FIA T-Cam pod over roof)
+            R.OnboardXCm=64.0;
+            R.OnboardYCm=14.0;
+            R.OnboardZCm=45.0;                   // behind windscreen header (71.8, 59.5), clear view over wiper arc
+            R.BumperXCm=275.0;                   // 6 cm ahead of SM_McLaren720SGT3_Shell Max.X (+269.2 cm)
+            R.BumperZCm=-18.0;                   // Z_gnd = 0.32 m
             R.RearBumperXCm=-202.1;              // SM_McLaren720SGT3_Shell Min.X
             R.RearBumperZCm=-42.8;               // SM_McLaren720SGT3_Shell Min.Z (7.23 cm gnd)
             R.RoofTopXCm=20.0;
@@ -264,14 +321,26 @@ struct FTourChaseCamera
         // [Rationale] Yaw-rate heading lag gain (s = deg / (deg/s)) and clamp (deg).
         double YawLagGainSec=0.065;              // s (deg per deg/s)
         double YawLagMaxDeg=2.5;                 // deg
-        // [Rationale] Lateral-G boom orbit swing (deg/g) and counter-aim lead (deg/g).
+        // [Rationale] Lateral-G boom orbit swing (deg/g), counter-aim lead (deg/g), and
+        // Visuals 3.2B subtle physics-grounded look-to-apex yaw anticipation (matched 22 rad/s
+        // critically damped spring -> zero overshoot, zero phase drift, 0.0 when stationary).
         double OrbitLateralDegPerG=0.85;         // deg/g
-        double AimLateralLeadDegPerG=0.65;       // deg/g
+        double AimLateralLeadDegPerG=0.48;       // deg/g
+        double LookToApexGainSec=0.015;          // s (deg per deg/s yaw rate into corner apex, chase views)
+        double LookToApexMaxDeg=0.30;            // deg (keeps total chase CarShiftDeg < 0.98 deg, 0 phase drift)
+        double MountedLookToApexGainSec=0.032;   // s (subtle apex anticipation for Hood/Roof/Onboard/Bumper)
+        double MountedLookToApexMaxDeg=1.60;     // deg
         // [Rationale] Subtle chase-camera horizon bank into the corner (deg/g).
         double AimRollDegPerG=0.35;              // deg/g
-        // [Rationale] Hood-camera yaw lag share (dimensionless) and roll bank (deg/g).
+        // [Rationale] Hood/mounted-camera yaw lag share (dimensionless), roll bank (deg/g),
+        // and Visuals 3.2B decoupled high-frequency Hood micro-vibration (0 when stationary).
         double HoodYawLagScale=0.10;             // dimensionless
         double HoodAimRollDegPerG=0.30;          // deg/g
+        double HoodMicroVibFreq1Hz=19.0;         // Hz, primary chassis/cowl road-texture micro-tremor
+        double HoodMicroVibFreq2Hz=31.0;         // Hz, incommensurate secondary micro-tremor harmonic
+        double HoodMicroVibMaxZCm=0.42;          // cm, decoupled vertical Hood micro-vibration ceiling
+        double HoodMicroVibMaxPitchDeg=0.14;     // deg, subtle road-surface micro-pitch texture
+        double HoodMicroVibMaxRollDeg=0.10;      // deg, subtle road-surface micro-roll texture
         // [Rationale] Longitudinal boom stretch/lift (cm/g) and pitch cue (deg/g),
         // scaled proportionally for the tight ~5.1-5.5 m GT7/ACC chase arm so hard
         // -1.4 g braking stays crisp with zero bumper/wing clipping or HUD overlap.
@@ -297,6 +366,15 @@ struct FTourChaseCamera
         double HoodFovBaseDeg=66.0;              // deg HFOV @ 0 km/h
         double HoodFovSpeedAddDeg=8.0;           // deg HFOV @ SpeedRefKph -> 74 deg
         double HoodPitchDeg=-2.5;                // deg static cowl pitch
+        double RoofFovBaseDeg=70.0;              // deg HFOV @ 0 km/h (FIA GT3 T-Cam broadcast framing)
+        double RoofFovSpeedAddDeg=6.0;           // deg HFOV @ SpeedRefKph -> 76 deg
+        double RoofPitchDeg=-4.5;                // deg static roof-pod downward pitch over hood
+        double OnboardFovBaseDeg=64.0;           // deg HFOV @ 0 km/h (Roll-Cage Onboard framing through windscreen)
+        double OnboardFovSpeedAddDeg=6.0;        // deg HFOV @ SpeedRefKph -> 70 deg
+        double OnboardPitchDeg=-1.8;             // deg static roll-cage pitch over dash/wiper
+        double BumperFovBaseDeg=72.0;            // deg HFOV @ 0 km/h (low visceral nose/splitter speed view)
+        double BumperFovSpeedAddDeg=8.0;         // deg HFOV @ SpeedRefKph -> 80 deg
+        double BumperPitchDeg=-0.8;              // deg static bumper level pitch
         // [Rationale] Reference aspect ratio used by UE AspectRatio_MaintainYFOV
         // (UCameraComponent default 16:9) to derive exact VFOV from HFOV.
         double ReferenceAspectRatio=16.0/9.0;    // dimensionless
@@ -323,6 +401,10 @@ struct FTourChaseCamera
             T.YawLagMaxDeg=7.0;
             T.OrbitLateralDegPerG=2.6;
             T.AimLateralLeadDegPerG=2.4;
+            T.LookToApexGainSec=0.0;
+            T.LookToApexMaxDeg=0.0;
+            T.MountedLookToApexGainSec=0.0;
+            T.MountedLookToApexMaxDeg=0.0;
             T.AimRollDegPerG=0.95;
             T.HoodYawLagScale=0.12;
             T.HoodAimRollDegPerG=0.45;
@@ -340,6 +422,8 @@ struct FTourChaseCamera
     double BodyHeave=0.;
     double LongitudinalG=0., LateralG=0.;
     double SlopePitchDeg=0.;
+    double LookToApexYawDeg=0.;
+    double HoodMicroVibrationZCm=0.;
     double AppliedHeightOffsetCm=0.;
     double AppliedFovOffsetDeg=0.;
     EView AppliedView=EView::Close;
@@ -362,7 +446,7 @@ struct FTourChaseCamera
     }
     bool IsOrbiting() const
     {
-        return View!=EView::Hood && (LastGlance!=FTourLookInput::EGlance::None ||
+        return !IsMountedView(View) && (LastGlance!=FTourLookInput::EGlance::None ||
                                     LookYaw.Value!=0. || LookPitch.Value!=0.);
     }
     bool IsFinishSweepActive() const { return LastFinishSweepAlpha > 1.e-4; }
@@ -519,7 +603,7 @@ private:
         void Advance(double OmegaN, double Zeta, double Dt);
         double PredictPeakAbs(double OmegaN, double Zeta) const;
     };
-    FSpring Speed, Surge, Sway, YawLag, Rumble, SlopePitch;
+    FSpring Speed, Surge, Sway, YawLag, LookToApex, LookToApexMounted, Rumble, SlopePitch;
     FSpring LookYaw, LookPitch;
     FTourLookInput::EGlance LastGlance=FTourLookInput::EGlance::None;
     // Unclamped collision shock state (strictly separate from G-load springs).
@@ -536,6 +620,8 @@ private:
     void ApplyLook(double Dt, const FTourLookInput& Input);
     FVector PreviousVelocity=FVector::ZeroVector;
     double PreviousDt=0., Phase=0.;
-    double LastLag=0., LastVibration=0.;
+    double HoodMicroPhase1=0., HoodMicroPhase2=0.;
+    double LastLag=0., LastVibration=0., LastLookToApexChase=0., LastLookToApexMounted=0.;
+    double LastHoodMicroPitchDeg=0., LastHoodMicroRollDeg=0.;
     double LastFinishSweepAlpha=0.;
 };

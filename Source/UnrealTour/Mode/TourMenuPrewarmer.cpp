@@ -234,6 +234,7 @@ void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId Circu
         if (Veh.bUsesSplitStaticPackage)
         {
             Enqueue(Veh.AssetPath(TEXT("SM"), TEXT("Shell")));
+            Enqueue(Veh.AssetPath(TEXT("SM"), TEXT("ShadowProxy")));
             for (int32 C = 0; C < 4; ++C)
             {
                 Enqueue(Veh.AssetPath(TEXT("SM"), TEXT("Wheel"), C));
@@ -284,6 +285,19 @@ void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId Circu
     Enqueue(TEXT("/Game/Track/ArchKit/Materials/M_TimingTowerLED_Dynamic.M_TimingTowerLED_Dynamic"));
     Enqueue(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TimingTower.SM_ArchKit_FIA_TimingTower"));
     Enqueue(TEXT("/Game/Rendering/T_WetRoad_PuddleCapillaryLUT.T_WetRoad_PuddleCapillaryLUT"));
+    // Perf 2.3 Wave 2.3A (Pillar 2.3-A2): Prewarm Track 3.0 & Visuals 3.0 W1-W4 shaders, atlases & shared blur mesh.
+    Enqueue(TEXT("/Game/Vehicle/M_WheelRadialBlur.M_WheelRadialBlur"));
+    Enqueue(TEXT("/Game/Vehicle/SM_WheelRadialBlurDisc.SM_WheelRadialBlurDisc"));
+    Enqueue(TEXT("/Game/Vehicle/Shared/T_MicroFlakeNormal_256.T_MicroFlakeNormal_256"));
+    Enqueue(TEXT("/Game/Vehicle/Shared/T_VehicleRainDroplets_Packed.T_VehicleRainDroplets_Packed"));
+    Enqueue(TEXT("/Game/Rendering/Clouds/M_TourVolumetricClouds.M_TourVolumetricClouds"));
+    Enqueue(TEXT("/Game/Rendering/Clouds/T_CloudWeatherMap_512.T_CloudWeatherMap_512"));
+    Enqueue(TEXT("/Game/Rendering/Clouds/T_CloudDetail_256.T_CloudDetail_256"));
+    Enqueue(TEXT("/Game/Track/M_TrackGridPaint.M_TrackGridPaint"));
+    Enqueue(TEXT("/Game/Track/ArchKit/Materials/M_TrackArchTrimSheet.M_TrackArchTrimSheet"));
+    Enqueue(TEXT("/Game/Track/PBR/T_PBR_TrackWeatheringAtlas_Base.T_PBR_TrackWeatheringAtlas_Base"));
+    Enqueue(TEXT("/Game/Track/PBR/T_PBR_TrackWeatheringAtlas_Normal.T_PBR_TrackWeatheringAtlas_Normal"));
+    Enqueue(TEXT("/Game/Track/PBR/T_PBR_TrackWeatheringAtlas_ORM.T_PBR_TrackWeatheringAtlas_ORM"));
     if (CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
     {
         Enqueue(TEXT("/Game/Track/MI_GrassTuft_Silverstone.MI_GrassTuft_Silverstone"));

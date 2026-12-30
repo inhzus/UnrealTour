@@ -106,8 +106,8 @@ WET_PUDDLE_DEPTH_LO = 0.205              # Puddle roughness depth ramp start
 WET_PUDDLE_DEPTH_HI = 0.44               # Puddle roughness depth ramp end
 WET_PUDDLE_FLATTEN_MAX = 0.72            # Q1 Ultra: strict normal flattening ceiling (<= 0.72, retains micro-relief)
 WET_PUDDLE_DIST_RAMP_START_CM = 5500.0   # P1.2-A2: 55 m -> preserve 0-55 m near/midfield puddles & reflections 100% unchanged
-WET_PUDDLE_DIST_RAMP_END_CM = 10500.0    # P1.2-A2: 105 m -> smooth horizon ramp to 0.28 (> Epic MaxRoughnessToTraceClamp 0.25)
-WET_PUDDLE_FAR_MIN_ROUGH = 0.28          # Far roughness floor (locks RenderStability <= 1.40 & ends far sub-pixel HWRT rays)
+WET_PUDDLE_DIST_RAMP_END_CM = 10500.0    # P1.2-A2 + Perf 2.3A: 105 m -> smooth horizon ramp to 0.38 (> Epic MaxRoughnessToTraceClamp 0.36)
+WET_PUDDLE_FAR_MIN_ROUGH = 0.38          # Far roughness floor (> 0.36 Epic clamp: ends far sub-pixel HWRT rays, preserves 0-55 m wet reflections 100%)
 WET_SPEC_AA_VAR_SCALE = 0.55             # Tokuyoshi-Kaplanyan normal variance weight
 WET_SPEC_AA_MAX_R2 = 0.16                # Tokuyoshi-Kaplanyan roughness^2 clamp
 WET_ASTRO_MIN_ROUGH = 0.50               # Matte astroturf wet roughness floor

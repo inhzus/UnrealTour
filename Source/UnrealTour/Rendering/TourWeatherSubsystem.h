@@ -146,12 +146,14 @@ namespace TourWeather
 	// Pure CVar query for distant storm lightning & thunder (default ON = true).
 	UNREALTOUR_API bool IsStormLightningCVarEnabled();
 
-	// Performance 1.3 (P1.3-A1): Pure hysteresis resolver for runtime r.AnisotropicMaterials gating
-	// (enable when !Showroom && GlobalWetness > 0.015; disable when Showroom || GlobalWetness <= 0.005).
+	// Performance 1.3 (P1.3-A1) + Perf 2.3 Wave 2.3A (Pillar 2.3-A3):
+	// Pure hysteresis resolver for runtime r.AnisotropicMaterials gating
+	// (enable when bVramTierAllowsAniso && !Showroom && GlobalWetness > 0.015; disable on <=8GB / Showroom / dry).
 	UNREALTOUR_API bool ResolveAnisotropicMaterialsGate(
 		float GlobalWetness,
 		bool bInShowroom,
-		bool bCurrentlyEnabled);
+		bool bCurrentlyEnabled,
+		bool bVramTierAllowsAniso = true);
 
 	// Pure deterministic dynamic storm wind-gust vector evaluator (drives rain slant, squalls, ripples & spray).
 	UNREALTOUR_API FVector3f EvaluateWindGust(

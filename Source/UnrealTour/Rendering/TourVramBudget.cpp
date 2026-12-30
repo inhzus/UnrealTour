@@ -44,6 +44,8 @@ namespace
 	int32 GLastSgAA = -1;
 	int32 GLastSgGI = -1;
 	int32 GLastSgTex = -1;
+	int32 GLastSgRefl = -1;
+	int32 GLastSgPP = -1;
 	int32 GLastOverrideMB = 0;
 	FString GLastOverrideTier;
 
@@ -75,6 +77,17 @@ namespace
 		return Out;
 	}
 
+	float ReadScalabilityFloat(const TCHAR* Group, int32 Level, const TCHAR* Key, float Fallback)
+	{
+		float Out = Fallback;
+		if (GConfig)
+		{
+			const FString Section = MakeScalabilitySection(Group, Level);
+			GConfig->GetFloat(*Section, Key, Out, GScalabilityIni);
+		}
+		return Out;
+	}
+
 	void OnScalabilityOrBudgetSink()
 	{
 		if (GApplyingCaps || !GProfileInitialized || GIsAutomationTesting)
@@ -86,16 +99,21 @@ namespace
 		static const IConsoleVariable* SgAA = Console.FindConsoleVariable(TEXT("sg.AntiAliasingQuality"));
 		static const IConsoleVariable* SgGI = Console.FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
 		static const IConsoleVariable* SgTex = Console.FindConsoleVariable(TEXT("sg.TextureQuality"));
+		static const IConsoleVariable* SgRefl = Console.FindConsoleVariable(TEXT("sg.ReflectionQuality"));
+		static const IConsoleVariable* SgPP = Console.FindConsoleVariable(TEXT("sg.PostProcessQuality"));
 
 		const int32 CurShadow = SgShadow ? FMath::Clamp(SgShadow->GetInt(), 0, 4) : 3;
 		const int32 CurAA = SgAA ? FMath::Clamp(SgAA->GetInt(), 0, 4) : 3;
 		const int32 CurGI = SgGI ? FMath::Clamp(SgGI->GetInt(), 0, 4) : 3;
 		const int32 CurTex = SgTex ? FMath::Clamp(SgTex->GetInt(), 0, 4) : 3;
+		const int32 CurRefl = SgRefl ? FMath::Clamp(SgRefl->GetInt(), 0, 4) : 3;
+		const int32 CurPP = SgPP ? FMath::Clamp(SgPP->GetInt(), 0, 4) : 3;
 		const int32 CurOvMB = CVarTourVramOverrideMB.GetValueOnGameThread();
 		const FString CurOvTier = CVarTourVramTier.GetValueOnGameThread();
 
 		const bool bOverrideChanged = (CurOvMB != GLastOverrideMB) || !CurOvTier.Equals(GLastOverrideTier, ESearchCase::IgnoreCase);
-		const bool bSgChanged = (CurShadow != GLastSgShadow) || (CurAA != GLastSgAA) || (CurGI != GLastSgGI) || (CurTex != GLastSgTex);
+		const bool bSgChanged = (CurShadow != GLastSgShadow) || (CurAA != GLastSgAA) || (CurGI != GLastSgGI)
+			|| (CurTex != GLastSgTex) || (CurRefl != GLastSgRefl) || (CurPP != GLastSgPP);
 
 		bool bCapDrifted = false;
 		if (!bOverrideChanged && !bSgChanged)
@@ -112,6 +130,9 @@ namespace
 			static const IConsoleVariable* LumenAtlasVar = Console.FindConsoleVariable(TEXT("r.LumenScene.SurfaceCache.AtlasSize"));
 			static const IConsoleVariable* StreamPoolVar = Console.FindConsoleVariable(TEXT("r.Streaming.PoolSize"));
 			static const IConsoleVariable* NanitePoolVar = Console.FindConsoleVariable(TEXT("r.Nanite.Streaming.StreamingPoolSize"));
+			static const IConsoleVariable* LumenRoughVar = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"));
+			static const IConsoleVariable* DofQualVar = Console.FindConsoleVariable(TEXT("r.DepthOfFieldQuality"));
+			static const IConsoleVariable* LightShaftVar = Console.FindConsoleVariable(TEXT("r.LightShaftQuality"));
 
 			if (VsmPagesVar)
 				bCapDrifted |= (CanModifyScalabilityCvar(VsmPagesVar) && VsmPagesVar->GetInt() > MaxVsm);
@@ -123,6 +144,12 @@ namespace
 				bCapDrifted |= (CanModifyCodeCvar(StreamPoolVar) && StreamPoolVar->GetInt() > B.MaxStreamingPoolSizeMB);
 			if (NanitePoolVar)
 				bCapDrifted |= (CanModifyCodeCvar(NanitePoolVar) && NanitePoolVar->GetInt() > B.MaxNaniteStreamingPoolSizeMB);
+			if (LumenRoughVar && !GCurrentInShowroom)
+				bCapDrifted |= (CanModifyScalabilityCvar(LumenRoughVar) && LumenRoughVar->GetFloat() > B.MaxLumenReflectionsRoughnessClamp + 1.e-4f);
+			if (DofQualVar)
+				bCapDrifted |= (CanModifyScalabilityCvar(DofQualVar) && DofQualVar->GetInt() > B.MaxDepthOfFieldQuality);
+			if (LightShaftVar)
+				bCapDrifted |= (CanModifyScalabilityCvar(LightShaftVar) && LightShaftVar->GetInt() > B.MaxLightShaftQuality);
 		}
 
 		if (bOverrideChanged)
@@ -204,14 +231,20 @@ FTourVramTierBudget GetBudgetForTier(ETourVramTier Tier)
 	case ETourVramTier::Constrained8GB:
 		Out.MaxTsrHistoryScreenPercentage = 100;
 		Out.MaxVsmPhysicalPages = 2048;
-		Out.MaxLumenSurfaceCacheAtlasSize = 3072;
+		// Perf 2.3 Wave 2.3A (A3): 2048^2 Lumen SurfaceCache saves ~112 MB RT Pool vs 3072^2,
+		// keeping both Chase & TV HeavyRain cleanly <= 1450 MB RT Pool peak on 8 GB GPUs.
+		Out.MaxLumenSurfaceCacheAtlasSize = 2048;
 		Out.MaxStreamingPoolSizeMB = 1024;
 		Out.MaxStreamingTempMemoryMB = 12;
 		Out.RenderTargetPoolMinMB = 512;
-		Out.TargetRenderTargetPoolPeakMB = 1550;
+		Out.TargetRenderTargetPoolPeakMB = 1450;
 		Out.MaxNaniteStreamingPoolSizeMB = 256;
 		Out.MaxNanitePendingPages = 64;
 		Out.GroundMaskMaxResolution = 1024;
+		Out.MaxLumenReflectionsRoughnessClamp = 0.30f;
+		Out.MaxDepthOfFieldQuality = 0;
+		Out.MaxLightShaftQuality = 0;
+		Out.bAllowAnisotropicMaterials = false;
 		break;
 	case ETourVramTier::Standard12GB:
 		Out.MaxTsrHistoryScreenPercentage = 125;
@@ -224,6 +257,10 @@ FTourVramTierBudget GetBudgetForTier(ETourVramTier Tier)
 		Out.MaxNaniteStreamingPoolSizeMB = 384;
 		Out.MaxNanitePendingPages = 96;
 		Out.GroundMaskMaxResolution = 2048;
+		Out.MaxLumenReflectionsRoughnessClamp = 0.36f;
+		Out.MaxDepthOfFieldQuality = 2;
+		Out.MaxLightShaftQuality = 1;
+		Out.bAllowAnisotropicMaterials = true;
 		break;
 	case ETourVramTier::High16GBPlus:
 	default:
@@ -237,6 +274,10 @@ FTourVramTierBudget GetBudgetForTier(ETourVramTier Tier)
 		Out.MaxNaniteStreamingPoolSizeMB = 512;
 		Out.MaxNanitePendingPages = 128;
 		Out.GroundMaskMaxResolution = 2048;
+		Out.MaxLumenReflectionsRoughnessClamp = 0.45f;
+		Out.MaxDepthOfFieldQuality = 4;
+		Out.MaxLightShaftQuality = 1;
+		Out.bAllowAnisotropicMaterials = true;
 		break;
 	}
 	return Out;
@@ -369,6 +410,47 @@ int32 ResolveGroundMaskMaxResolution(ETourVramTier Tier)
 	return GetBudgetForTier(Tier).GroundMaskMaxResolution;
 }
 
+float ResolveEffectiveLumenReflectionMaxRoughness(
+	float ScalabilityClamp, ETourVramTier Tier, bool bInShowroom)
+{
+	const FTourVramTierBudget Budget = GetBudgetForTier(Tier);
+	const float Clamped = FMath::Min(FMath::Clamp(ScalabilityClamp, 0.0f, 1.0f), Budget.MaxLumenReflectionsRoughnessClamp);
+	if (bInShowroom)
+	{
+		// Preserve Showroom hero clearcoat/glass/honed floor reflection threshold (0.28f).
+		constexpr float ShowroomFloor = 0.28f;
+		return FMath::Max(Clamped, ShowroomFloor);
+	}
+	return Clamped;
+}
+
+int32 ResolveEffectiveDepthOfFieldQuality(int32 ScalabilityQuality, ETourVramTier Tier)
+{
+	const FTourVramTierBudget Budget = GetBudgetForTier(Tier);
+	return FMath::Min(FMath::Clamp(ScalabilityQuality, 0, 4), Budget.MaxDepthOfFieldQuality);
+}
+
+int32 ResolveEffectiveLightShaftQuality(int32 ScalabilityQuality, ETourVramTier Tier)
+{
+	const FTourVramTierBudget Budget = GetBudgetForTier(Tier);
+	return FMath::Min(FMath::Clamp(ScalabilityQuality, 0, 1), Budget.MaxLightShaftQuality);
+}
+
+bool DoesTierAllowAnisotropicMaterials(ETourVramTier Tier)
+{
+	return GetBudgetForTier(Tier).bAllowAnisotropicMaterials;
+}
+
+bool DoesActiveTierAllowAnisotropicMaterials()
+{
+	return DoesTierAllowAnisotropicMaterials(GetActiveProfile().ResolvedTier);
+}
+
+bool DoesActiveTierAllowTelephotoDof()
+{
+	return GetBudgetForTier(GetActiveProfile().ResolvedTier).MaxDepthOfFieldQuality > 0;
+}
+
 bool QueryHardwareDedicatedVram(int32& OutDedicatedVramMB, int32& OutLocalBudgetMB, FString& OutAdapterName)
 {
 	OutDedicatedVramMB = 0;
@@ -468,31 +550,46 @@ void ReapplyCurrentScalabilityCaps(bool bInShowroom, bool bDlssActive)
 	const IConsoleVariable* SgAA = Console.FindConsoleVariable(TEXT("sg.AntiAliasingQuality"));
 	const IConsoleVariable* SgGI = Console.FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
 	const IConsoleVariable* SgTex = Console.FindConsoleVariable(TEXT("sg.TextureQuality"));
+	const IConsoleVariable* SgRefl = Console.FindConsoleVariable(TEXT("sg.ReflectionQuality"));
+	const IConsoleVariable* SgPP = Console.FindConsoleVariable(TEXT("sg.PostProcessQuality"));
 
 	const int32 ShadowLevel = SgShadow ? FMath::Clamp(SgShadow->GetInt(), 0, 4) : 3;
 	const int32 AALevel = SgAA ? FMath::Clamp(SgAA->GetInt(), 0, 4) : 3;
 	const int32 GILevel = SgGI ? FMath::Clamp(SgGI->GetInt(), 0, 4) : 3;
 	const int32 TexLevel = SgTex ? FMath::Clamp(SgTex->GetInt(), 0, 4) : 3;
+	const int32 ReflLevel = SgRefl ? FMath::Clamp(SgRefl->GetInt(), 0, 4) : 3;
+	const int32 PPLevel = SgPP ? FMath::Clamp(SgPP->GetInt(), 0, 4) : 3;
 
 	GLastSgShadow = ShadowLevel;
 	GLastSgAA = AALevel;
 	GLastSgGI = GILevel;
 	GLastSgTex = TexLevel;
+	GLastSgRefl = ReflLevel;
+	GLastSgPP = PPLevel;
 
 	const int32 DefaultVsmPages = (ShadowLevel >= 3) ? 4096 : (ShadowLevel == 2 ? 2048 : (ShadowLevel == 1 ? 1024 : 512));
 	const int32 DefaultTsrHist = (AALevel >= 3) ? 150 : 100;
 	const int32 DefaultAtlas = (GILevel >= 3) ? 4096 : (GILevel == 2 ? 3584 : 2048);
 	const int32 DefaultStreamPool = (TexLevel >= 4) ? 3072 : (TexLevel == 3 ? 2048 : (TexLevel == 2 ? 1536 : 1024));
+	const float DefaultMaxRough = (ReflLevel >= 4) ? 0.45f : (ReflLevel == 3 ? 0.36f : 0.20f);
+	const int32 DefaultDofQual = (PPLevel >= 4) ? 4 : (PPLevel >= 2 ? 2 : 0);
+	const int32 DefaultLightShaft = (PPLevel >= 3) ? 1 : 0;
 
 	const int32 TierVsmPages = ReadScalabilityInt(TEXT("ShadowQuality"), ShadowLevel, TEXT("r.Shadow.Virtual.MaxPhysicalPages"), DefaultVsmPages);
 	const int32 TierTsrHist = ReadScalabilityInt(TEXT("AntiAliasingQuality"), AALevel, TEXT("r.TSR.History.ScreenPercentage"), DefaultTsrHist);
 	const int32 TierAtlas = ReadScalabilityInt(TEXT("GlobalIlluminationQuality"), GILevel, TEXT("r.LumenScene.SurfaceCache.AtlasSize"), DefaultAtlas);
 	const int32 TierStreamPool = ReadScalabilityInt(TEXT("TextureQuality"), TexLevel, TEXT("r.Streaming.PoolSize"), DefaultStreamPool);
+	const float TierMaxRough = ReadScalabilityFloat(TEXT("ReflectionQuality"), ReflLevel, TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), DefaultMaxRough);
+	const int32 TierDofQual = ReadScalabilityInt(TEXT("PostProcessQuality"), PPLevel, TEXT("r.DepthOfFieldQuality"), DefaultDofQual);
+	const int32 TierLightShaft = ReadScalabilityInt(TEXT("PostProcessQuality"), PPLevel, TEXT("r.LightShaftQuality"), DefaultLightShaft);
 
 	const int32 EffVsmPages = ResolveEffectiveVsmPhysicalPages(TierVsmPages, ActiveTier, bInShowroom);
 	const int32 EffTsrHist = ResolveEffectiveTsrHistoryScreenPercentage(TierTsrHist, ActiveTier, bInShowroom, bDlssActive);
 	const int32 EffAtlas = ResolveEffectiveLumenSurfaceCacheAtlasSize(TierAtlas, ActiveTier);
 	const int32 EffStreamPool = ResolveEffectiveStreamingPoolSizeMB(TierStreamPool, ActiveTier);
+	const float EffMaxRough = ResolveEffectiveLumenReflectionMaxRoughness(TierMaxRough, ActiveTier, bInShowroom);
+	const int32 EffDofQual = ResolveEffectiveDepthOfFieldQuality(TierDofQual, ActiveTier);
+	const int32 EffLightShaft = ResolveEffectiveLightShaftQuality(TierLightShaft, ActiveTier);
 
 	if (IConsoleVariable* Var = Console.FindConsoleVariable(TEXT("r.Shadow.Virtual.MaxPhysicalPages")))
 	{
@@ -561,8 +658,41 @@ void ReapplyCurrentScalabilityCaps(bool bInShowroom, bool bDlssActive)
 			Var->Set(WantLimit, ECVF_SetByCode);
 		}
 	}
-	// Visuals 3.0 Wave 3: On <=8 GB GPUs, cap MotionBlurQuality to 2 & HalfResGather=1 so
-	// enabled shutter motion blur keeps 4K RT pool peak safely <= 1550 MB.
+	// Visuals 3.0 Wave 3 + Perf 2.3 Wave 2.3A (Pillars A1 & A3):
+	// Cap Lumen reflections roughness clamp (0.30 on <=8 GB), TV CircleDOF (0 on <=8 GB),
+	// LightShaftQuality (0 on <=8 GB), MotionBlur (Quality<=2, HalfResGather=1), and
+	// r.AnisotropicMaterials (0 on <=8 GB) so Chase & TV HeavyRain stay <= 1450 MB RT Pool.
+	if (IConsoleVariable* RoughVar = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp")))
+	{
+		if (CanModifyScalabilityCvar(RoughVar) && !FMath::IsNearlyEqual(RoughVar->GetFloat(), EffMaxRough, 1.e-4f))
+		{
+			RoughVar->Set(EffMaxRough, ECVF_SetByScalability);
+		}
+	}
+	if (IConsoleVariable* DofVar = Console.FindConsoleVariable(TEXT("r.DepthOfFieldQuality")))
+	{
+		if (CanModifyScalabilityCvar(DofVar) && DofVar->GetInt() != EffDofQual)
+		{
+			DofVar->Set(EffDofQual, ECVF_SetByScalability);
+		}
+	}
+	if (IConsoleVariable* ShaftVar = Console.FindConsoleVariable(TEXT("r.LightShaftQuality")))
+	{
+		if (CanModifyScalabilityCvar(ShaftVar) && ShaftVar->GetInt() != EffLightShaft)
+		{
+			ShaftVar->Set(EffLightShaft, ECVF_SetByScalability);
+		}
+	}
+	if (!Budget.bAllowAnisotropicMaterials)
+	{
+		if (IConsoleVariable* AnisoVar = Console.FindConsoleVariable(TEXT("r.AnisotropicMaterials")))
+		{
+			if (CanModifyCodeCvar(AnisoVar) && AnisoVar->GetInt() != 0)
+			{
+				AnisoVar->Set(0, ECVF_SetByCode);
+			}
+		}
+	}
 	if (ActiveTier == ETourVramTier::Constrained8GB)
 	{
 		if (IConsoleVariable* MbQual = Console.FindConsoleVariable(TEXT("r.MotionBlurQuality")))
@@ -648,6 +778,21 @@ FTourVramProbeResult RefreshAndApplyActiveBudget(bool bInShowroom, bool bDlssAct
 
 FTourVramProbeResult GetActiveProfile()
 {
+	// Perf 2.3 Wave 2.3A (Pillar 2.3-A3): Lazily resolve profile on first query (e.g. when
+	// ATourTrack spawns GroundMaskTexture before ATourDriver::BeginPlay calls RefreshAndApplyActiveBudget)
+	// so Constrained8GB reliably downscales GroundMaskTexture 2048 -> 1024 (-12 MB NonStreaming VRAM).
+	if (!GProfileInitialized && !GTestOverrideEnabled)
+	{
+		int32 HwVramMB = 0;
+		int32 HwBudgetMB = 0;
+		FString AdapterName;
+		QueryHardwareDedicatedVram(HwVramMB, HwBudgetMB, AdapterName);
+		const int32 OvMB = CVarTourVramOverrideMB.GetValueOnAnyThread();
+		const FString OvTier = CVarTourVramTier.GetValueOnAnyThread();
+		GActiveProfile = ResolveVramProfile(
+			FCommandLine::Get(), HwVramMB, HwBudgetMB, AdapterName, OvMB, OvTier);
+		GProfileInitialized = true;
+	}
 	return GActiveProfile;
 }
 

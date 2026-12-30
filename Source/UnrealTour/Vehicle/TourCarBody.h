@@ -85,6 +85,14 @@ public:
 	static constexpr float StaticCamberOverrideThresholdDeg = 90.0f;  // Threshold selecting static vehicle camber
 	static constexpr const TCHAR* OpaqueShadowOnlyMaterialPath =
 		TEXT("/Game/Surface/M_GalleryMetal.M_GalleryMetal");          // Opaque single-sided 0-tex depth-only shadow mat
+	// Perf 2.3 Wave 2.3A (Pillar 2.3-A2): Shared lightweight 72-tri wheel radial-blur disc mesh & layout ratios.
+	static constexpr const TCHAR* WheelRadialBlurDiscMeshPath =
+		TEXT("/Game/Vehicle/SM_WheelRadialBlurDisc.SM_WheelRadialBlurDisc");
+	static constexpr float WheelBlurDiscBaseRadiusCm = 100.0f;        // cm, canonical SM_WheelRadialBlurDisc outer radius
+	static constexpr float WheelBlurDiscOuterRadiusRatio = 0.67f;     // covers forged spokes inside tire bead
+	static constexpr float WheelBlurDiscMinOuterRadiusCm = 12.5f;     // cm, minimum visual spoke outer radius
+	static constexpr float WheelBlurDiscOutboardWidthRatio = 0.36f;   // lateral hub-to-spoke-face fraction of tire width
+	static constexpr float WheelBlurDiscMinVisibleAlpha = 0.01f;      // BlurAlpha threshold enabling wheel blur disc
 
 	// Shared opaque single-sided non-WPO material for Depth-Only shadow proxies (falls back to UE default surface).
 	static UMaterialInterface* ResolveOpaqueShadowOnlyMaterial();
@@ -246,9 +254,9 @@ public:
 	void SetBrakeDiscTempsC(const float (&TempC)[4]);
 	float GetBrakeDiscTempNorm(int32 Corner) const;
 
-	// Visuals 3.0 Wave 3: Rotating wheel-blur disc inspection & Wave 4 progressive race-stint grime/brake dust
-	// (strictly 0.0 in Showroom & RenderStability).
-	UProceduralMeshComponent* GetWheelBlurDiscComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? WheelBlurDiscs[Index].Get() : nullptr; }
+	// Visuals 3.0 Wave 3 + Perf 2.3 Wave 2.3A (Pillar 2.3-A2): Shared static-mesh rotating wheel-blur disc
+	// inspection & Wave 4 progressive race-stint grime/brake dust (strictly 0.0 in Showroom & RenderStability).
+	UStaticMeshComponent* GetWheelBlurDiscComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? WheelBlurDiscs[Index].Get() : nullptr; }
 	float GetWheelBlurAlpha(int32 Corner) const;
 	void SetStintGrime01(float Grime);
 	float GetStintGrime01() const { return StintGrime01; }
@@ -293,6 +301,8 @@ public:
 	static bool ComputeRivalWheelLod1Active(double CameraDistanceCm, bool bCurrentLod1Active, bool bForceHero);
 	// Wave 2.2B (B2): Hysteresis gate for non-focus rival wheel VSM shadows (>30 m off, <26 m on; focus/showroom always on).
 	static bool ComputeWheelShadowEnabled(double CameraDistanceCm, bool bCurrentEnabled, bool bForceHero);
+	// Perf 2.3 Wave 2.3A (Pillar 2.3-A2): Cull wheel blur discs beyond HeroClose (DistantMid 35 m enter / 30 m exit hysteresis).
+	static bool ComputeWheelBlurDiscVisible(float BlurAlpha, ERivalDetailTier Tier, bool bShowroomHero);
 	static int32 ResolveTrackWheelForcedLod(ERivalDetailTier Tier, bool bRivalLod1Active, int32 NumWheelLODs);
 	// Attenuates moving M_ContactAO grounding decal on fast rivals beyond 15 m where VSM + Contact Shadows
 	// already ground the car, eliminating trailing dark smudges on static-velocity asphalt.
@@ -313,12 +323,16 @@ private:
 	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1, bool bEnableWheelShadows = true);
 	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
 	void InitializeWheelBlurDiscs();
+	void RefreshWheelBlurDiscVisibility(int32 Corner);
+	void UpdateWheelBlurDiscTransform(int32 Corner, const FVector& HubPos, const FQuat& CaliperRot);
 	void UpdateStintWear(float DeltaSeconds);
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheels[4];
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Calipers[4];
-	UPROPERTY() TObjectPtr<UProceduralMeshComponent> WheelBlurDiscs[4];
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> WheelBlurDiscs[4];
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> WheelBlurDiscMIDs[4];
+	float WheelBlurDiscOutboardYCm[4] = { 0.f, 0.f, 0.f, 0.f };
+	FVector StaticShellLiftOffsetCm = FVector::ZeroVector;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticShell;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticShellShadowProxy;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticWheels[4];

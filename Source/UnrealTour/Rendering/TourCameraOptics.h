@@ -260,7 +260,8 @@ namespace TourCameraOptics
 		float FocusSpeedMps,
 		bool bFrozenOrStability,
 		TourSettings::EQualityPreset Quality = TourSettings::EQualityPreset::Epic,
-		int32 FrameGenMultiplier = 0)
+		int32 FrameGenMultiplier = 0,
+		bool bAllowTelephotoDof = true)
 	{
 		FCameraOpticalProfile Out;
 		Out.Mode = Mode;
@@ -353,7 +354,8 @@ namespace TourCameraOptics
 
 		// Focal-length-coupled conservative TV telephoto Depth of Field:
 		// keeps focus car and wheel-to-wheel rivals crisp while softly compressing distant backgrounds.
-		const bool bQualityAllowsDof = (Quality != TourSettings::EQualityPreset::Low && Quality != TourSettings::EQualityPreset::Medium);
+		const bool bQualityAllowsDof = bAllowTelephotoDof
+			&& (Quality != TourSettings::EQualityPreset::Low && Quality != TourSettings::EQualityPreset::Medium);
 		const float SafeDistCm = FMath::IsFinite(FocusDistanceCm) ? FocusDistanceCm : 0.0f;
 		if (bTvTelephotoCandidate && bQualityAllowsDof
 			&& HorizontalFovDeg <= TelephotoDofMaxHfovDeg

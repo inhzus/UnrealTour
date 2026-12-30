@@ -1,6 +1,7 @@
 #include "TourWeatherSubsystem.h"
 #include "TourCameraOptics.h"
 #include "TourVfxQuadMeshComponent.h"
+#include "TourVramBudget.h"
 #include "../TourMode.h"
 #include "../Track/TourTrack.h"
 #include "../Track/TourTrackWetness.h"
@@ -46,9 +47,10 @@ namespace TourWeather
 	bool ResolveAnisotropicMaterialsGate(
 		float GlobalWetness,
 		bool bInShowroom,
-		bool bCurrentlyEnabled)
+		bool bCurrentlyEnabled,
+		bool bVramTierAllowsAniso)
 	{
-		if (bInShowroom || !FMath::IsFinite(GlobalWetness))
+		if (!bVramTierAllowsAniso || bInShowroom || !FMath::IsFinite(GlobalWetness))
 		{
 			return false;
 		}
@@ -1431,7 +1433,8 @@ void UTourWeatherSubsystem::Deinitialize()
 void UTourWeatherSubsystem::UpdateAnisotropicMaterialsGate(float GlobalWetness, bool bInShowroom)
 {
 	const bool bCurrent = bAnisoGateInitialized ? bAppliedAnisoEnabled : false;
-	const bool bDesired = TourWeather::ResolveAnisotropicMaterialsGate(GlobalWetness, bInShowroom, bCurrent);
+	const bool bDesired = TourWeather::ResolveAnisotropicMaterialsGate(
+		GlobalWetness, bInShowroom, bCurrent, TourVramBudget::DoesActiveTierAllowAnisotropicMaterials());
 	if (bAnisoGateInitialized && bDesired == bAppliedAnisoEnabled)
 	{
 		return;

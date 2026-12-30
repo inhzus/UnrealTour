@@ -27,18 +27,18 @@ namespace TourPerf12Guardrails
 	// P1.2-A1: Calibrated zero-degradation Epic reflection/GI/local-VSM CVar expectations.
 	inline constexpr int32 ExpectedEpicSsrNumSamples            = 2;
 	inline constexpr int32 ExpectedEpicBilateralNumSamples      = 2;
-	inline constexpr int32 ExpectedEpicHitLightingForceOpaque   = 0;
+	inline constexpr int32 ExpectedEpicHitLightingForceOpaque   = 1;     // Perf 2.3 Wave 2.3A: on-track Epic ForceOpaque=1 (Showroom & Cine keep 0)
 	inline constexpr int32 ExpectedEpicShadowTranslucencyMode   = 0;
 	inline constexpr int32 ExpectedEpicHiZMaxIterations         = 50;
 	inline constexpr int32 ExpectedEpicHiZMinOccupancy          = 0;
 	inline constexpr float ExpectedEpicRtCullRadiusCm           = 26000.0f;
 	inline constexpr float ExpectedEpicRtCullAngleDeg           = 1.0f;
 	inline constexpr int32 ExpectedEpicRadianceCacheEnable      = 1;
-	inline constexpr float ExpectedEpicRadianceCacheMinRough    = 0.24f; // Visuals 3.0 Wave 2: overlaps MaxRoughnessToTraceClamp=0.36
+	inline constexpr float ExpectedEpicRadianceCacheMinRough    = 0.18f; // Perf 2.3 Wave 2.3A: overlaps MaxRoughnessToTraceClamp=0.36 (>= 0.16 anti-darkening floor)
 	inline constexpr float MinSafeRadianceCacheMinRoughness     = 0.16f; // strictly forbids aggressive 0.10 darkening
 	inline constexpr float ExpectedEpicRadianceCacheMaxRough    = 0.38f;
-	inline constexpr float ExpectedEpicRadianceCacheMinDistCm   = 400.0f;
-	inline constexpr float ExpectedEpicRadianceCacheMaxDistCm   = 1600.0f;
+	inline constexpr float ExpectedEpicRadianceCacheMinDistCm   = 200.0f;
+	inline constexpr float ExpectedEpicRadianceCacheMaxDistCm   = 800.0f;
 	inline constexpr float ExpectedEpicVsmLocalLodBias          = 2.0f;
 	inline constexpr float ExpectedEpicVsmLocalMovingLodBias    = 2.0f;
 	inline constexpr float ExpectedCineVsmLocalLodBias          = 0.0f;
@@ -119,7 +119,7 @@ bool FTourPerf12GuardrailTest::RunTest(const FString&)
 		TestTrue(TEXT("P1.2-A1: ReflectionQuality@3 BilateralFilter.NumSamples == 2"),
 			ScalabilityIni.GetInt(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.BilateralFilter.NumSamples"), EpicBilatSamples)
 			&& EpicBilatSamples == ExpectedEpicBilateralNumSamples);
-		TestTrue(TEXT("P1.2-A1: ReflectionQuality@3 HitLighting.ForceOpaque == 0 (preserves masked showroom grilles)"),
+		TestTrue(TEXT("P1.2-A1/P2.3A: ReflectionQuality@3 HitLighting.ForceOpaque == 1 (on-track opaque GT3 shells; Showroom & Cine keep 0)"),
 			ScalabilityIni.GetInt(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.HardwareRayTracing.HitLighting.ForceOpaque"), EpicForceOpaque)
 			&& EpicForceOpaque == ExpectedEpicHitLightingForceOpaque);
 		TestTrue(TEXT("P1.2-A1: ReflectionQuality@3 HitLighting.ShadowTranslucencyMode == 0"),
@@ -146,17 +146,17 @@ bool FTourPerf12GuardrailTest::RunTest(const FString&)
 		TestTrue(TEXT("P1.2-A1: ReflectionQuality@3 RadianceCache == 1"),
 			ScalabilityIni.GetInt(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache"), EpicRadCache)
 			&& EpicRadCache == ExpectedEpicRadianceCacheEnable);
-		TestTrue(TEXT("P1.2-A1/V30-W2: ReflectionQuality@3 RadianceCache.MinRoughness == 0.24 (>= 0.16 anti-darkening guard)"),
+		TestTrue(TEXT("P1.2-A1/P2.3A: ReflectionQuality@3 RadianceCache.MinRoughness == 0.18 (>= 0.16 anti-darkening guard)"),
 			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache.MinRoughness"), EpicMinRough)
 			&& EpicMinRough >= MinSafeRadianceCacheMinRoughness
 			&& FMath::IsNearlyEqual(EpicMinRough, ExpectedEpicRadianceCacheMinRough, 1.e-4f));
 		TestTrue(TEXT("P1.2-A1/V30-W2: ReflectionQuality@3 RadianceCache.MaxRoughness == 0.38"),
 			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache.MaxRoughness"), EpicMaxRough)
 			&& FMath::IsNearlyEqual(EpicMaxRough, ExpectedEpicRadianceCacheMaxRough, 1.e-4f));
-		TestTrue(TEXT("P1.2-A1: ReflectionQuality@3 RadianceCache.MinTraceDistance == 400"),
+		TestTrue(TEXT("P1.2-A1/P2.3A: ReflectionQuality@3 RadianceCache.MinTraceDistance == 200"),
 			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache.MinTraceDistance"), EpicMinDist)
 			&& FMath::IsNearlyEqual(EpicMinDist, ExpectedEpicRadianceCacheMinDistCm, 1.e-3f));
-		TestTrue(TEXT("P1.2-A1: ReflectionQuality@3 RadianceCache.MaxTraceDistance == 1600"),
+		TestTrue(TEXT("P1.2-A1/P2.3A: ReflectionQuality@3 RadianceCache.MaxTraceDistance == 800"),
 			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache.MaxTraceDistance"), EpicMaxDist)
 			&& FMath::IsNearlyEqual(EpicMaxDist, ExpectedEpicRadianceCacheMaxDistCm, 1.e-3f));
 

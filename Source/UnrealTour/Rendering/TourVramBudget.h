@@ -25,6 +25,11 @@ namespace TourVramBudget
 		int32 MaxNaniteStreamingPoolSizeMB = 512;
 		int32 MaxNanitePendingPages = 128;
 		int32 GroundMaskMaxResolution = 2048;
+		// Perf 2.3 Wave 2.3A (Pillars A1 & A3): 8 GB RT Pool & HeavyRain Lumen/PostProcess caps.
+		float MaxLumenReflectionsRoughnessClamp = 0.45f;
+		int32 MaxDepthOfFieldQuality = 4;
+		int32 MaxLightShaftQuality = 1;
+		bool bAllowAnisotropicMaterials = true;
 	};
 
 	struct FTourVramProbeResult
@@ -79,6 +84,15 @@ namespace TourVramBudget
 	UNREALTOUR_API int32 ResolveEffectiveNaniteStreamingPoolSizeMB(
 		int32 BasePoolMB, ETourVramTier Tier);
 	UNREALTOUR_API int32 ResolveGroundMaskMaxResolution(ETourVramTier Tier);
+	UNREALTOUR_API float ResolveEffectiveLumenReflectionMaxRoughness(
+		float ScalabilityClamp, ETourVramTier Tier, bool bInShowroom);
+	UNREALTOUR_API int32 ResolveEffectiveDepthOfFieldQuality(
+		int32 ScalabilityQuality, ETourVramTier Tier);
+	UNREALTOUR_API int32 ResolveEffectiveLightShaftQuality(
+		int32 ScalabilityQuality, ETourVramTier Tier);
+	UNREALTOUR_API bool DoesTierAllowAnisotropicMaterials(ETourVramTier Tier);
+	UNREALTOUR_API bool DoesActiveTierAllowAnisotropicMaterials();
+	UNREALTOUR_API bool DoesActiveTierAllowTelephotoDof();
 
 	// Queries DXGI hardware dedicated VRAM on Win64 (safe no-op in NullRHI / non-Windows).
 	UNREALTOUR_API bool QueryHardwareDedicatedVram(

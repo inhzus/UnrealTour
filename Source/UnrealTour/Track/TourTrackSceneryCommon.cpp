@@ -761,10 +761,15 @@ void PublishWave3TrackDetails(
         Details.UnderstorySlopeSkirt, false, 7500, 12500, UnderMat);
 
     // 4. Track 1.1 Wave 1: Shared Modular 2-Story Paddock Hospitality & Logistics Units (Static VSM, zero RT/DF)
+    // Perf 2.3 Wave 2.3A (Pillar 2.3-A2): Conservative far-sector cull bounds prevent cross-circuit VSM traversal.
+    constexpr int32 TrackPaddockUnitStartCullCm = 120000; // 1200 m
+    constexpr int32 TrackPaddockUnitEndCullCm   = 145000; // 1450 m
+    constexpr int32 TrackHeroLandmarkStartCullCm = 135000; // 1350 m
+    constexpr int32 TrackHeroLandmarkEndCullCm   = 160000; // 1600 m
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Paddock_HospitalityA.SM_ArchKit_Paddock_HospitalityA"),
-        Details.PaddockHospitalityA, true, 0, 0);
+        Details.PaddockHospitalityA, true, TrackPaddockUnitStartCullCm, TrackPaddockUnitEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Paddock_HospitalityB.SM_ArchKit_Paddock_HospitalityB"),
-        Details.PaddockHospitalityB, true, 0, 0);
+        Details.PaddockHospitalityB, true, TrackPaddockUnitStartCullCm, TrackPaddockUnitEndCullCm);
 
     // 5. Track 1.1 Wave 1 / Track 1.2: Low-Poly Opaque Skyline Silhouettes (strictly bCastShadow=false, zero RT/DF!)
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_FarTreeWall.SM_ArchKit_Skyline_FarTreeWall"),
@@ -779,25 +784,25 @@ void PublishWave3TrackDetails(
 
     // 6. Track 3.0 Wave 2: FIA Dusk Floodlights (0 dynamic lights!), Pedestrian Bridges & Hero Landmarks
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_FloodlightMast.SM_ArchKit_FIA_FloodlightMast"),
-        Details.FloodlightMasts, true, 0, 0);
+        Details.FloodlightMasts, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PedestrianBridge.SM_ArchKit_FIA_PedestrianBridge"),
-        Details.PedestrianBridges, true, 0, 0);
+        Details.PedestrianBridges, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_BRDCClubhouse.SM_ArchKit_Silverstone_BRDCClubhouse"),
-        Details.SilverstoneBRDCClubhouse, true, 0, 0);
+        Details.SilverstoneBRDCClubhouse, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_MaggottsStand.SM_ArchKit_Silverstone_MaggottsStand"),
-        Details.SilverstoneMaggottsStands, true, 0, 0);
+        Details.SilverstoneMaggottsStands, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_EauRougeChalet.SM_ArchKit_Spa_EauRougeChalet"),
-        Details.SpaEauRougeChalets, true, 0, 0);
+        Details.SpaEauRougeChalets, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_PaddockTower.SM_ArchKit_Spa_PaddockTower"),
-        Details.SpaPaddockTowers, true, 0, 0);
+        Details.SpaPaddockTowers, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_DunlopArch.SM_ArchKit_Suzuka_DunlopArch"),
-        Details.SuzukaDunlopArches, true, 0, 0);
+        Details.SuzukaDunlopArches, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_MotopiaCoaster.SM_ArchKit_Suzuka_MotopiaCoaster"),
         Details.SuzukaMotopiaCoasters, false, 0, 0);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_BambooCluster.SM_ArchKit_Suzuka_BambooCluster"),
         Details.SuzukaBambooGroves, false, 75000, 115000);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_Podium.SM_ArchKit_Monza_Podium"),
-        Details.MonzaPodiums, true, 0, 0);
+        Details.MonzaPodiums, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_ParkWall.SM_ArchKit_Monza_ParkWall"),
         Details.MonzaParkWalls, false, 95000, 135000);
 

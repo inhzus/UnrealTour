@@ -142,7 +142,7 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 
 		TestEqual(TEXT("<=8GB MaxTsrHistoryScreenPercentage == 100"), B8.MaxTsrHistoryScreenPercentage, 100);
 		TestEqual(TEXT("<=8GB MaxVsmPhysicalPages == 2048"), B8.MaxVsmPhysicalPages, 2048);
-		TestEqual(TEXT("<=8GB MaxLumenSurfaceCacheAtlasSize == 3072"), B8.MaxLumenSurfaceCacheAtlasSize, 3072);
+		TestEqual(TEXT("<=8GB MaxLumenSurfaceCacheAtlasSize == 2048"), B8.MaxLumenSurfaceCacheAtlasSize, 2048);
 		TestEqual(TEXT("<=8GB MaxStreamingPoolSizeMB == 1024"), B8.MaxStreamingPoolSizeMB, 1024);
 		TestEqual(TEXT("<=8GB RenderTargetPoolMinMB == 512"), B8.RenderTargetPoolMinMB, 512);
 		TestTrue(TEXT("<=8GB TargetRenderTargetPoolPeakMB <= 1550"), B8.TargetRenderTargetPoolPeakMB <= 1550);
@@ -209,8 +209,8 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 
 		TestEqual(TEXT("Medium Lumen Atlas 2048 stays 2048 on Constrained8GB (never upgraded)"),
 			ResolveEffectiveLumenSurfaceCacheAtlasSize(2048, ETourVramTier::Constrained8GB), 2048);
-		TestEqual(TEXT("Epic Lumen Atlas 4096 caps to 3072 on Constrained8GB"),
-			ResolveEffectiveLumenSurfaceCacheAtlasSize(4096, ETourVramTier::Constrained8GB), 3072);
+		TestEqual(TEXT("Epic Lumen Atlas 4096 caps to 2048 on Constrained8GB"),
+			ResolveEffectiveLumenSurfaceCacheAtlasSize(4096, ETourVramTier::Constrained8GB), 2048);
 		TestEqual(TEXT("Epic Lumen Atlas 4096 stays 4096 on High16GBPlus"),
 			ResolveEffectiveLumenSurfaceCacheAtlasSize(4096, ETourVramTier::High16GBPlus), 4096);
 
@@ -284,7 +284,7 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 			RefreshAndApplyActiveBudget(/*bInShowroom=*/false, /*bDlssActive=*/false, false);
 			TestEqual(TEXT("<=8GB applies VSM MaxPhysicalPages == 2048"), VsmPages.Var->GetInt(), 2048);
 			TestEqual(TEXT("<=8GB applies TSR History == 100"), TsrHist.Var->GetInt(), 100);
-			TestEqual(TEXT("<=8GB applies Lumen SurfaceCache == 3072"), AtlasSize.Var->GetInt(), 3072);
+			TestEqual(TEXT("<=8GB applies Lumen SurfaceCache == 2048"), AtlasSize.Var->GetInt(), 2048);
 			TestEqual(TEXT("<=8GB applies Streaming Pool == 1024"), StreamPool.Var->GetInt(), 1024);
 			TestEqual(TEXT("<=8GB applies RenderTargetPoolMin == 512"), RtPoolMin.Var->GetInt(), 512);
 			if (StreamTemp.Var)
@@ -536,6 +536,105 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 		TestFalse(TEXT("Wave 2.2C (C1): Cadence gate throttles unchanged data at +50 ms"), Gate.ShouldRefresh(0.05, 100u));
 		TestTrue(TEXT("Wave 2.2C (C1): Cadence gate refreshes immediately on data hash change"), Gate.ShouldRefresh(0.06, 101u));
 		TestTrue(TEXT("Wave 2.2C (C1): Cadence gate refreshes after 200 ms interval"), Gate.ShouldRefresh(0.27, 101u));
+	}
+
+	// =========================================================================
+	// 6. Performance 2.3 Wave 2.3A Guardrails (Item 600):
+	//    - A1: Showroom preserves HitLighting.ForceOpaque=0 while on-track Epic uses 1;
+	//          Constrained8GB caps MaxRoughnessToTraceClamp <= 0.30 (12/16 GB keep 0.36/0.45)
+	//    - A2: Epic PostProcess MotionBlurQuality=3 + HalfResGather=1 + DoFQuality=2 + DOF.TAA=0
+	//          (Ultra @Cine preserves 4/0/4/1); shared SM_WheelRadialBlurDisc static mesh (72 tris,
+	//          0 HWRT) + HeroClose-only (35 m DistantMid) visibility cull
+	//    - A3: Constrained8GB caps RT Pool target <= 1450 MB, DoFQuality=0, LightShaftQuality=0,
+	//          and disables r.AnisotropicMaterials via ResolveAnisotropicMaterialsGate
+	// =========================================================================
+	{
+		using namespace TourVramBudget;
+
+		// A1 & A3: VRAM tier reflection, DoF, LightShaft, and Anisotropy caps
+		TestTrue(TEXT("Wave 2.3A (A1): <=8GB caps Lumen reflection roughness to 0.30 on track"),
+			FMath::IsNearlyEqual(ResolveEffectiveLumenReflectionMaxRoughness(0.36f, ETourVramTier::Constrained8GB, false), 0.30f, 1.e-4f));
+		TestTrue(TEXT("Wave 2.3A (A1): 16GB+ preserves Epic Lumen reflection roughness 0.36 on track"),
+			FMath::IsNearlyEqual(ResolveEffectiveLumenReflectionMaxRoughness(0.36f, ETourVramTier::High16GBPlus, false), 0.36f, 1.e-4f));
+		TestTrue(TEXT("Wave 2.3A (A1): Showroom preserves >= 0.28 reflection roughness floor even on 8 GB"),
+			ResolveEffectiveLumenReflectionMaxRoughness(0.20f, ETourVramTier::Constrained8GB, true) >= 0.28f - 1.e-4f);
+		TestEqual(TEXT("Wave 2.3A (A3): <=8GB caps DepthOfFieldQuality to 0"),
+			ResolveEffectiveDepthOfFieldQuality(2, ETourVramTier::Constrained8GB), 0);
+		TestEqual(TEXT("Wave 2.3A (A3): 16GB+ preserves Epic DepthOfFieldQuality 2"),
+			ResolveEffectiveDepthOfFieldQuality(2, ETourVramTier::High16GBPlus), 2);
+		TestEqual(TEXT("Wave 2.3A (A3): <=8GB caps LightShaftQuality to 0"),
+			ResolveEffectiveLightShaftQuality(1, ETourVramTier::Constrained8GB), 0);
+		TestEqual(TEXT("Wave 2.3A (A3): 16GB+ preserves LightShaftQuality 1"),
+			ResolveEffectiveLightShaftQuality(1, ETourVramTier::High16GBPlus), 1);
+		TestFalse(TEXT("Wave 2.3A (A3): <=8GB disables AnisotropicMaterials"),
+			DoesTierAllowAnisotropicMaterials(ETourVramTier::Constrained8GB));
+		TestTrue(TEXT("Wave 2.3A (A3): 12GB/16GB+ keep AnisotropicMaterials enabled"),
+			DoesTierAllowAnisotropicMaterials(ETourVramTier::Standard12GB) &&
+			DoesTierAllowAnisotropicMaterials(ETourVramTier::High16GBPlus));
+		TestFalse(TEXT("Wave 2.3A (A3): ResolveAnisotropicMaterialsGate blocks rain anisotropy when VRAM tier disallows"),
+			TourWeather::ResolveAnisotropicMaterialsGate(0.95f, false, true, false));
+		TestTrue(TEXT("Wave 2.3A (A3): ResolveAnisotropicMaterialsGate keeps rain anisotropy on 12/16 GB"),
+			TourWeather::ResolveAnisotropicMaterialsGate(0.95f, false, false, true));
+		TestTrue(TEXT("Wave 2.3A (A3): <=8GB TargetRenderTargetPoolPeakMB <= 1450"),
+			GetBudgetForTier(ETourVramTier::Constrained8GB).TargetRenderTargetPoolPeakMB <= 1450);
+
+		// A2: Epic vs Ultra PostProcessQuality scalability checks
+		FConfigFile ScalabilityIni;
+		ScalabilityIni.Read(FPaths::ProjectConfigDir() / TEXT("DefaultScalability.ini"));
+		int32 EpicMbQ = -1, EpicMbHalf = -1, EpicDofQ = -1, EpicDofTaa = -1, EpicDofRing = -1, EpicDofAcc = -1;
+		int32 CineMbQ = -1, CineMbHalf = -1, CineDofQ = -1, CineDofTaa = -1, CineDofRing = -1;
+		TestTrue(TEXT("Wave 2.3A (A2): Epic PostProcess MotionBlurQuality == 3"),
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@3"), TEXT("r.MotionBlurQuality"), EpicMbQ) && EpicMbQ == 3);
+		TestTrue(TEXT("Wave 2.3A (A2): Epic PostProcess MotionBlur.HalfResGather == 1"),
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@3"), TEXT("r.MotionBlur.HalfResGather"), EpicMbHalf) && EpicMbHalf == 1);
+		TestTrue(TEXT("Wave 2.3A (A2): Epic PostProcess DepthOfFieldQuality == 2"),
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@3"), TEXT("r.DepthOfFieldQuality"), EpicDofQ) && EpicDofQ == 2);
+		TestTrue(TEXT("Wave 2.3A (A2): Epic PostProcess DOF.TemporalAAQuality == 0, RingCount == 3, AccumulatorQuality == 0"),
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@3"), TEXT("r.DOF.TemporalAAQuality"), EpicDofTaa) && EpicDofTaa == 0 &&
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@3"), TEXT("r.DOF.Gather.RingCount"), EpicDofRing) && EpicDofRing == 3 &&
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@3"), TEXT("r.DOF.Gather.AccumulatorQuality"), EpicDofAcc) && EpicDofAcc == 0);
+		TestTrue(TEXT("Wave 2.3A (A2): Ultra (@Cine) preserves MotionBlurQuality == 4 & HalfResGather == 0"),
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@Cine"), TEXT("r.MotionBlurQuality"), CineMbQ) && CineMbQ == 4 &&
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@Cine"), TEXT("r.MotionBlur.HalfResGather"), CineMbHalf) && CineMbHalf == 0);
+		TestTrue(TEXT("Wave 2.3A (A2): Ultra (@Cine) preserves DepthOfFieldQuality == 4, DOF.TemporalAAQuality == 1, RingCount == 5"),
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@Cine"), TEXT("r.DepthOfFieldQuality"), CineDofQ) && CineDofQ == 4 &&
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@Cine"), TEXT("r.DOF.TemporalAAQuality"), CineDofTaa) && CineDofTaa == 1 &&
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@Cine"), TEXT("r.DOF.Gather.RingCount"), CineDofRing) && CineDofRing == 5);
+
+		// A2: Shared SM_WheelRadialBlurDisc static mesh asset & HeroClose-only visibility policy
+		UStaticMesh* BlurMesh = LoadObject<UStaticMesh>(nullptr, ATourCarBody::WheelRadialBlurDiscMeshPath);
+		if (TestNotNull(TEXT("Wave 2.3A (A2): Load shared /Game/Vehicle/SM_WheelRadialBlurDisc"), BlurMesh))
+		{
+			TestFalse(TEXT("Wave 2.3A (A2): SM_WheelRadialBlurDisc disables HWRT BLAS"), BlurMesh->bSupportRayTracing);
+			TestEqual(TEXT("Wave 2.3A (A2): SM_WheelRadialBlurDisc has 1 material slot"), BlurMesh->GetStaticMaterials().Num(), 1);
+			if (BlurMesh->GetRenderData() && BlurMesh->GetRenderData()->LODResources.Num() > 0)
+			{
+				TestEqual(TEXT("Wave 2.3A (A2): SM_WheelRadialBlurDisc has 72 tris"),
+					BlurMesh->GetRenderData()->LODResources[0].GetNumTriangles(), 72);
+			}
+		}
+		TestTrue(TEXT("Wave 2.3A (A2): WheelBlurDisc visible in HeroClose when spinning"),
+			ATourCarBody::ComputeWheelBlurDiscVisible(0.5f, ATourCarBody::ERivalDetailTier::HeroClose, false));
+		TestFalse(TEXT("Wave 2.3A (A2): WheelBlurDisc culled in DistantMid (>35 m)"),
+			ATourCarBody::ComputeWheelBlurDiscVisible(0.9f, ATourCarBody::ERivalDetailTier::DistantMid, false));
+		TestFalse(TEXT("Wave 2.3A (A2): WheelBlurDisc culled in DistantFar (>65 m)"),
+			ATourCarBody::ComputeWheelBlurDiscVisible(0.9f, ATourCarBody::ERivalDetailTier::DistantFar, false));
+		TestFalse(TEXT("Wave 2.3A (A2): WheelBlurDisc disabled in Showroom"),
+			ATourCarBody::ComputeWheelBlurDiscVisible(0.9f, ATourCarBody::ERivalDetailTier::HeroClose, true));
+
+		// A1: Showroom toggles HitLighting.ForceOpaque=0 and restores on-track Epic 1
+		{
+			FScopedCvarInt ForceOpaqueCvar(TEXT("r.Lumen.HardwareRayTracing.HitLighting.ForceOpaque"), 1);
+			if (ForceOpaqueCvar.Var)
+			{
+				FTourLookDev::SetShowroomHeroRendering(true);
+				TestEqual(TEXT("Wave 2.3A (A1): Showroom sets HitLighting.ForceOpaque == 0"),
+					ForceOpaqueCvar.Var->GetInt(), 0);
+				FTourLookDev::SetShowroomHeroRendering(false);
+				TestEqual(TEXT("Wave 2.3A (A1): Leaving Showroom restores on-track Epic HitLighting.ForceOpaque == 1"),
+					ForceOpaqueCvar.Var->GetInt(), 1);
+			}
+		}
 	}
 
 	return !HasAnyErrors();

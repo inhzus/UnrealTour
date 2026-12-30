@@ -1362,8 +1362,12 @@ ATourCarBody::ATourCarBody()
 		StaticCalipers[I]->SetupAttachment(Shell);
 		StaticCalipers[I]->SetRelativeLocation(Layout().Hub(I));
 		StaticCalipers[I]->SetCastShadow(false);
-		WheelBlurDiscs[I] = MakePart(*FString::Printf(TEXT("WheelBlurDisc%d"), I));
-		WheelBlurDiscs[I]->SetupAttachment(Shell);
+		StaticCalipers[I]->bUseAsOccluder = false;
+		StaticCalipers[I]->bTreatAsBackgroundForOcclusion = true;
+		// Perf 2.3 Wave 2.3A (Pillar 2.3-A2): Shared static-mesh wheel blur disc attached to StaticShell
+		// with bUseAttachParentBound=true + occlusion bypass (eliminates 32 ProcMesh VBs & 32 occlusion queries).
+		WheelBlurDiscs[I] = MakeStaticPart(*FString::Printf(TEXT("WheelBlurDisc%d"), I));
+		WheelBlurDiscs[I]->SetupAttachment(StaticShell);
 		WheelBlurDiscs[I]->SetRelativeLocation(Layout().Hub(I));
 		WheelBlurDiscs[I]->SetCastShadow(false);
 		WheelBlurDiscs[I]->bCastContactShadow = false;
@@ -1373,6 +1377,9 @@ ATourCarBody::ATourCarBody()
 		WheelBlurDiscs[I]->bAffectIndirectLightingWhileHidden = false;
 		WheelBlurDiscs[I]->SetReceivesDecals(false);
 		WheelBlurDiscs[I]->bRenderInDepthPass = false;
+		WheelBlurDiscs[I]->bUseAttachParentBound = true;
+		WheelBlurDiscs[I]->bUseAsOccluder = false;
+		WheelBlurDiscs[I]->bTreatAsBackgroundForOcclusion = true;
 		WheelBlurDiscs[I]->SetVisibility(false, false);
 	}
 }
@@ -1575,7 +1582,8 @@ void ATourCarBody::BeginPlay()
 			StripeMaterial = nullptr;
 			CaliperMaterial = nullptr;
 			// Apply per-vehicle static shell vertical lift (e.g. +11.1 mm on Huracan GT3, 0.0 mm on baked Porsche 992 GT3 R).
-			StaticShell->SetRelativeLocation(FVector(0., 0., CarEntry.StaticShellLiftM * MetersToCentimeters));
+			StaticShellLiftOffsetCm = FVector(0., 0., CarEntry.StaticShellLiftM * MetersToCentimeters);
+			StaticShell->SetRelativeLocation(StaticShellLiftOffsetCm);
 			if (auto* BrakeBase = LoadObject<UMaterialInterface>(nullptr, *CarEntry.AssetPath(TEXT("MI"), CarEntry.BrakeLightMaterialPart)))
 			{
 				auto* BrakeMID = UMaterialInstanceDynamic::Create(BrakeBase, this);
@@ -2370,9 +2378,16 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 	{
 		return;
 	}
-	// P1.2-B2: Zero-RT UTourVfxQuadMeshComponent eliminates UProceduralMeshComponent FRayTracingGeometry allocation.
+	// P1.2-B2 + Perf 2.3 Wave 2.3A (Pillar 2.3-A2): Zero-RT UTourVfxQuadMeshComponent attached to
+	// StaticShell (when static meshes active) with bUseAttachParentBound=true + occlusion query skip.
 	HeadlightHaloMesh = NewObject<UTourVfxQuadMeshComponent>(this, TEXT("RivalHeadlightHalos"));
-	HeadlightHaloMesh->SetupAttachment(GetRootComponent());
+	USceneComponent* HaloParent = (bUsingStaticMeshes && StaticShell) ? static_cast<USceneComponent*>(StaticShell.Get()) : GetRootComponent();
+	HeadlightHaloMesh->SetupAttachment(HaloParent);
+	if (bUsingStaticMeshes && StaticShell)
+	{
+		HeadlightHaloMesh->SetRelativeLocation(-StaticShellLiftOffsetCm);
+		HeadlightHaloMesh->bUseAttachParentBound = true;
+	}
 	HeadlightHaloMesh->SetMobility(EComponentMobility::Movable);
 	HeadlightHaloMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	HeadlightHaloMesh->SetGenerateOverlapEvents(false);
@@ -2382,6 +2397,8 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 	HeadlightHaloMesh->bAffectDynamicIndirectLighting = false;
 	HeadlightHaloMesh->bVisibleInRayTracing = false;
 	HeadlightHaloMesh->bRenderInDepthPass = false;
+	HeadlightHaloMesh->bUseAsOccluder = false;
+	HeadlightHaloMesh->bTreatAsBackgroundForOcclusion = true;
 	HeadlightHaloMesh->SetReceivesDecals(false);
 	HeadlightHaloMesh->TranslucencySortPriority = 1;
 	HeadlightHaloMesh->SetUnlitCompactVertexUpdate(false);
@@ -2891,6 +2908,7 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 				}
 			}
 		}
+		RefreshWheelBlurDiscVisibility(I);
 	}
 }
 
@@ -3240,7 +3258,7 @@ void ATourCarBody::SetWheelPose(int32 Index, float SteerDegrees, float SpinDegre
 		}
 		if (WheelBlurDiscs[Index] && WheelBlurDiscs[Index]->IsVisible())
 		{
-			WheelBlurDiscs[Index]->SetRelativeLocationAndRotation(Pos, CaliperRot);
+			UpdateWheelBlurDiscTransform(Index, Pos, CaliperRot);
 		}
 	}
 	else
@@ -3316,88 +3334,75 @@ void ATourCarBody::SetBrakeIntensity(float Intensity)
 	}
 }
 
+bool ATourCarBody::ComputeWheelBlurDiscVisible(float BlurAlpha, ERivalDetailTier Tier, bool bShowroomHero)
+{
+	return !bShowroomHero
+		&& FMath::IsFinite(BlurAlpha)
+		&& (BlurAlpha > WheelBlurDiscMinVisibleAlpha)
+		&& (Tier == ERivalDetailTier::HeroClose);
+}
+
+void ATourCarBody::UpdateWheelBlurDiscTransform(int32 Corner, const FVector& HubPos, const FQuat& CaliperRot)
+{
+	if (Corner < 0 || Corner >= 4) return;
+	UStaticMeshComponent* Disc = WheelBlurDiscs[Corner].Get();
+	if (!Disc) return;
+	const bool bLeftWheel = ((Corner % 2) == 0);
+	const FVector OutboardOffset = CaliperRot.RotateVector(FVector(0.0, double(WheelBlurDiscOutboardYCm[Corner]), 0.0));
+	const FVector LocalPos = HubPos - StaticShellLiftOffsetCm + OutboardOffset;
+	// Canonical SM_WheelRadialBlurDisc faces +Y (Right side); rotate +180 deg Z on Left wheels
+	// so scale remains strictly positive while flipping outward normal to -Y and dish inward toward hub.
+	static const FQuat LeftSideFlipQ = FQuat(FVector::UpVector, UE_PI);
+	const FQuat LocalRot = bLeftWheel ? (CaliperRot * LeftSideFlipQ) : CaliperRot;
+	Disc->SetRelativeLocationAndRotation(LocalPos, LocalRot);
+}
+
+void ATourCarBody::RefreshWheelBlurDiscVisibility(int32 Corner)
+{
+	if (Corner < 0 || Corner >= 4) return;
+	UStaticMeshComponent* Disc = WheelBlurDiscs[Corner].Get();
+	if (!Disc) return;
+	const bool bShowDisc = ComputeWheelBlurDiscVisible(WheelBlurAlpha[Corner], DetailTier, bShowroomHeroLOD)
+		&& (Disc->GetStaticMesh() != nullptr);
+	if (Disc->IsVisible() != bShowDisc)
+	{
+		Disc->SetVisibility(bShowDisc, false);
+		if (bShowDisc && bHasCachedWheelPose[Corner])
+		{
+			UpdateWheelBlurDiscTransform(Corner, CachedWheelHubPos[Corner], CachedCaliperRot[Corner]);
+		}
+	}
+}
+
 void ATourCarBody::InitializeWheelBlurDiscs()
 {
-	// Visuals 3.0 Wave 3: Non-spinning hub-mounted annular radial-blur rim discs
-	// matched to each car's exact FTourWheelLayout radius & track offset.
+	// Visuals 3.0 Wave 3 + Perf 2.3 Wave 2.3A (Pillar 2.3-A2):
+	// Bind all 4 corners to one shared 72-tri UStaticMesh (SM_WheelRadialBlurDisc) scaled to each
+	// car's exact FTourWheelLayout radius & track offset (0 per-car dynamic ProcMesh buffers).
+	UStaticMesh* SharedBlurMesh = LoadObject<UStaticMesh>(nullptr, WheelRadialBlurDiscMeshPath);
 	UMaterialInterface* BlurMat = LoadObject<UMaterialInterface>(nullptr, TourCameraOptics::WheelRadialBlurMatPath);
 	const FTourWheelLayout& WheelLayout = Layout();
-	constexpr int32 RingSegments = 36;
-	constexpr float InnerRadiusRatio = 0.22f; // Clears center-lock nut / hub cap
-	constexpr float OuterRadiusRatio = 0.67f; // Covers forged spokes inside tire bead
-	constexpr float OutboardWidthRatio = 0.36f;
 
 	for (int32 Corner = 0; Corner < 4; ++Corner)
 	{
-		UProceduralMeshComponent* Disc = WheelBlurDiscs[Corner].Get();
+		UStaticMeshComponent* Disc = WheelBlurDiscs[Corner].Get();
 		if (!Disc) continue;
-		Disc->ClearAllMeshSections();
-		Disc->SetRelativeLocation(WheelLayout.Hub(Corner));
 		Disc->SetVisibility(false, false);
 
 		const float SideSign = (Corner % 2) ? 1.0f : -1.0f;
 		const float WheelR = float(WheelLayout.RadiusFor(Corner));
 		const float WheelW = float(WheelLayout.TireWidthForCorner(Corner) * MetersToCentimeters);
-		const float InnerR = FMath::Max(6.5f, WheelR * InnerRadiusRatio);
-		const float OuterR = FMath::Max(InnerR + 6.0f, WheelR * OuterRadiusRatio);
-		const float FaceY = SideSign * (WheelW * OutboardWidthRatio);
+		const float OuterR = FMath::Max(WheelBlurDiscMinOuterRadiusCm, WheelR * WheelBlurDiscOuterRadiusRatio);
+		const float ScaleXZ = OuterR / WheelBlurDiscBaseRadiusCm;
+		WheelBlurDiscOutboardYCm[Corner] = SideSign * (WheelW * WheelBlurDiscOutboardWidthRatio);
 
-		TArray<FVector> Verts;
-		TArray<int32> Tris;
-		TArray<FVector> Normals;
-		TArray<FVector2D> UVs;
-		TArray<FLinearColor> Colors;
-		Verts.Reserve((RingSegments + 1) * 2);
-		Normals.Reserve((RingSegments + 1) * 2);
-		UVs.Reserve((RingSegments + 1) * 2);
-		Colors.Reserve((RingSegments + 1) * 2);
-		Tris.Reserve(RingSegments * 6);
-
-		const FVector OutNormal(0.0, double(SideSign), 0.0);
-		for (int32 S = 0; S <= RingSegments; ++S)
+		if (SharedBlurMesh)
 		{
-			const float Frac = float(S) / float(RingSegments);
-			const float Ang = Frac * UE_TWO_PI;
-			const float C = FMath::Cos(Ang);
-			const float Sn = FMath::Sin(Ang);
-
-			// Slight inward dish taper toward hub for authentic concave motorsport rim depth.
-			const float InnerY = FaceY - SideSign * 1.4f;
-			Verts.Add(FVector(double(InnerR * C), double(InnerY), double(InnerR * Sn)));
-			Normals.Add(OutNormal);
-			UVs.Add(FVector2D(0.0, double(Frac)));
-			Colors.Add(FLinearColor::White);
-
-			Verts.Add(FVector(double(OuterR * C), double(FaceY), double(OuterR * Sn)));
-			Normals.Add(OutNormal);
-			UVs.Add(FVector2D(1.0, double(Frac)));
-			Colors.Add(FLinearColor::White);
-
-			if (S < RingSegments)
-			{
-				const int32 BaseIdx = S * 2;
-				if (SideSign > 0.f)
-				{
-					Tris.Add(BaseIdx + 0);
-					Tris.Add(BaseIdx + 1);
-					Tris.Add(BaseIdx + 3);
-					Tris.Add(BaseIdx + 0);
-					Tris.Add(BaseIdx + 3);
-					Tris.Add(BaseIdx + 2);
-				}
-				else
-				{
-					Tris.Add(BaseIdx + 0);
-					Tris.Add(BaseIdx + 3);
-					Tris.Add(BaseIdx + 1);
-					Tris.Add(BaseIdx + 0);
-					Tris.Add(BaseIdx + 2);
-					Tris.Add(BaseIdx + 3);
-				}
-			}
+			Disc->SetStaticMesh(SharedBlurMesh);
+			Disc->SetRelativeScale3D(FVector(double(ScaleXZ), 1.0, double(ScaleXZ)));
 		}
+		UpdateWheelBlurDiscTransform(Corner, WheelLayout.Hub(Corner), FQuat::Identity);
 
-		Disc->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, TArray<FProcMeshTangent>(), false);
 		if (BlurMat)
 		{
 			UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BlurMat, this);
@@ -3443,18 +3448,7 @@ void ATourCarBody::SetWheelSpinSpeed(int32 Corner, float RadiansPerSecond)
 		WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BlurAlpha"), Blur);
 		WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
 	}
-	if (UProceduralMeshComponent* Disc = WheelBlurDiscs[Corner].Get())
-	{
-		const bool bShowDisc = !bShowroomHeroLOD && (Blur > 0.01f) && (DetailTier != ERivalDetailTier::DistantFar);
-		if (Disc->IsVisible() != bShowDisc)
-		{
-			Disc->SetVisibility(bShowDisc, false);
-			if (bShowDisc && bHasCachedWheelPose[Corner])
-			{
-				Disc->SetRelativeLocationAndRotation(CachedWheelHubPos[Corner], CachedCaliperRot[Corner]);
-			}
-		}
-	}
+	RefreshWheelBlurDiscVisibility(Corner);
 }
 
 float ATourCarBody::GetWheelBlurAlpha(int32 Corner) const

@@ -421,8 +421,8 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestTrue(TEXT("Visuals 3.0 Wave 2: Epic MaxRoughnessToTraceClamp == 0.36 (closes RadianceCache cliff)"),
 			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), EpicMaxRough) && FMath::IsNearlyEqual(EpicMaxRough, 0.36f, 1.e-4f));
 		float EpicRadCacheMin = 0.f;
-		TestTrue(TEXT("Visuals 3.0 Wave 2: Epic RadianceCache.MinRoughness == 0.24 (< MaxRoughnessToTraceClamp)"),
-			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache.MinRoughness"), EpicRadCacheMin) && FMath::IsNearlyEqual(EpicRadCacheMin, 0.24f, 1.e-4f));
+		TestTrue(TEXT("Perf 2.3A: Epic RadianceCache.MinRoughness == 0.18 (< MaxRoughnessToTraceClamp, >= 0.16)"),
+			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.RadianceCache.MinRoughness"), EpicRadCacheMin) && FMath::IsNearlyEqual(EpicRadCacheMin, 0.18f, 1.e-4f));
 		TestTrue(TEXT("Ultra (@Cine) Reflection DownsampleFactor preserved == 1"),
 			ScalabilityIni.GetInt(TEXT("ReflectionQuality@Cine"), TEXT("r.Lumen.Reflections.DownsampleFactor"), CineDownsample) && CineDownsample == 1);
 		TestTrue(TEXT("Ultra (@Cine) FrontLayer.Allow preserved == 1"),

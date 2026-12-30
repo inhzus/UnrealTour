@@ -1969,6 +1969,7 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 	IConsoleManager& Console = IConsoleManager::Get();
 	static IConsoleVariable* FrontLayerAllow = Console.FindConsoleVariable(TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"));
 	static IConsoleVariable* MaxRoughClamp = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"));
+	static IConsoleVariable* HitLightingForceOpaque = Console.FindConsoleVariable(TEXT("r.Lumen.HardwareRayTracing.HitLighting.ForceOpaque"));
 	static IConsoleVariable* SpgDownsample = Console.FindConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"));
 	static const IConsoleVariable* ReflAllow = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.Allow"));
 	static const IConsoleVariable* GiAllow = Console.FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow"));
@@ -1993,6 +1994,12 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 			if (CanModifyScalabilityCvar(MaxRoughClamp))
 			{
 				MaxRoughClamp->Set(FMath::Max(MaxRoughClamp->GetFloat(), ShowroomMaxRoughnessToTraceReflections), ECVF_SetByScalability);
+			}
+			// Perf 2.3 Wave 2.3A (Pillar 2.3-A1): Preserve ForceOpaque=0 in Showroom so close-up
+			// hero masked grilles retain exact alpha-tested HWRT reflections (on-track Epic uses 1).
+			if (CanModifyScalabilityCvar(HitLightingForceOpaque))
+			{
+				HitLightingForceOpaque->Set(0, ECVF_SetByScalability);
 			}
 		}
 		// P1.1-B2: Respect active GI scalability tier (Epic @3 -> 32, Ultra @Cine -> 16) rather than
@@ -2024,11 +2031,13 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 
 	int32 TierFrontLayer = (ReflLevel >= 4) ? 1 : 0;
 	float TierMaxRough = (ReflLevel >= 4) ? 0.45f : (ReflLevel == 3 ? 0.36f : 0.20f);
+	int32 TierForceOpaque = (ReflLevel == 3) ? 1 : 0;
 	int32 TierSpgDownsample = (GiLevel >= 4) ? 16 : 32;
 	if (GConfig)
 	{
 		GConfig->GetInt(*ReflSection, TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"), TierFrontLayer, GScalabilityIni);
 		GConfig->GetFloat(*ReflSection, TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), TierMaxRough, GScalabilityIni);
+		GConfig->GetInt(*ReflSection, TEXT("r.Lumen.HardwareRayTracing.HitLighting.ForceOpaque"), TierForceOpaque, GScalabilityIni);
 		GConfig->GetInt(*GiSection, TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), TierSpgDownsample, GScalabilityIni);
 	}
 	if (CanModifyScalabilityCvar(FrontLayerAllow))
@@ -2038,6 +2047,10 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 	if (CanModifyScalabilityCvar(MaxRoughClamp))
 	{
 		MaxRoughClamp->Set(TierMaxRough, ECVF_SetByScalability);
+	}
+	if (CanModifyScalabilityCvar(HitLightingForceOpaque))
+	{
+		HitLightingForceOpaque->Set(TierForceOpaque, ECVF_SetByScalability);
 	}
 	if (CanModifyScalabilityCvar(SpgDownsample))
 	{

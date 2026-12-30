@@ -1,6 +1,7 @@
 #include "../TourMode.h"
 #include "../Menu/TourMenuStage.h"
 #include "../Rendering/TourCameraOptics.h"
+#include "../Rendering/TourVramBudget.h"
 #include "../Rendering/TourLookDev.h"
 #include "../Rendering/TourWeatherSubsystem.h"
 #include "../Track/CircuitLayout.h"
@@ -233,7 +234,8 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
                 FocusSpeedMps,
                 bFrozen,
                 Settings.Quality,
-                ActiveFgMult);
+                ActiveFgMult,
+                TourVramBudget::DoesActiveTierAllowTelephotoDof());
             FTourLookDev::ApplyCameraOpticalProfile(Camera->PostProcessSettings, TvProfile, TvBaseBloom);
             if (TvWxSub)
             {

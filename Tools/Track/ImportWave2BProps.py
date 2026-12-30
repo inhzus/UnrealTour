@@ -23,6 +23,7 @@ Also upgrades legacy blocky primitive meshes in-place so all 3 circuits benefit 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import unreal as u
 
@@ -82,6 +83,7 @@ def make_weathered_mi(
     scuff: float = 0.0,
     cap: float = 0.60,
     override_normal=None,
+    dusk_boost: float = 0.0,
 ):
     parent = assets.load_asset("/Game/Track/M_TrackArchWeathered")
     assert parent, "Missing /Game/Track/M_TrackArchWeathered"
@@ -100,6 +102,7 @@ def make_weathered_mi(
     edit.set_material_instance_scalar_parameter_value(mi, "Metallic", metal)
     edit.set_material_instance_scalar_parameter_value(mi, "Specular", spec)
     edit.set_material_instance_vector_parameter_value(mi, "Emissive", u.LinearColor(*emis, 1.0))
+    edit.set_material_instance_scalar_parameter_value(mi, "DuskEmissiveBoost", dusk_boost)
     edit.set_material_instance_scalar_parameter_value(mi, "DetailTileM", tile_m)
     edit.set_material_instance_scalar_parameter_value(mi, "NormalStrength", norm_str)
     edit.set_material_instance_scalar_parameter_value(mi, "RainGrimeStrength", rain)
@@ -230,6 +233,12 @@ def import_fbx_nanite(fbx_name: str, dest_folder: str, dest_name: str, mat_map: 
 
 
 def main():
+    if os.getenv("WAVE2B_MATERIALS_ONLY") == "1":
+        make_weathered_mi("MI_Prop_RedAccent",  (0.44, 0.032, 0.026), 0.40, 0.08, 0.48, emis=(0.18, 0.012, 0.010), detail_kind="steel", tile_m=1.6, norm_str=0.45, rain=0.20, splash=0.24, dusk_boost=1.6)
+        make_weathered_mi("MI_Prop_AmberLight", (0.68, 0.34, 0.020),  0.16, 0.05, 0.72, emis=(1.45, 0.68, 0.04),   detail_kind="steel", tile_m=1.0, norm_str=0.10, rain=0.0,  splash=0.0,  dusk_boost=2.6)
+        u.log("WAVE2B_MATERIALS_ONLY=1: Updated MI_Prop_RedAccent & MI_Prop_AmberLight DuskEmissiveBoost cleanly.")
+        return
+
     manifest_path = SRC / "manifest.json"
     assert manifest_path.is_file(), f"Missing {manifest_path}; run BuildWave2BProps.py first"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -247,8 +256,8 @@ def main():
         "GalvSteel":    make_weathered_mi("MI_Prop_GalvSteel",    (0.44, 0.46, 0.48),  0.40, 0.78, 0.56, detail_kind="steel",    tile_m=1.2, norm_str=0.72, rain=0.24, splash=0.28),
         "Rubber":       make_weathered_mi("MI_Prop_Rubber",       (0.025, 0.027, 0.030),0.88, 0.00, 0.22, detail_kind="rubber",  tile_m=0.75,norm_str=0.95, rain=0.12, splash=0.36, scuff=0.35),
         "Concrete":     make_weathered_mi("MI_Prop_Concrete",     (0.30, 0.29, 0.27),  0.86, 0.00, 0.28, detail_kind="concrete", tile_m=2.4, norm_str=1.00, rain=0.40, splash=0.42),
-        "RedAccent":    make_weathered_mi("MI_Prop_RedAccent",    (0.44, 0.032, 0.026),0.40, 0.08, 0.48, detail_kind="steel",    tile_m=1.6, norm_str=0.45, rain=0.20, splash=0.24),
-        "AmberLight":   make_weathered_mi("MI_Prop_AmberLight",   (0.68, 0.34, 0.020), 0.16, 0.05, 0.72, emis=(1.45, 0.68, 0.04), detail_kind="steel", tile_m=1.0, norm_str=0.10, rain=0.0, splash=0.0),
+        "RedAccent":    make_weathered_mi("MI_Prop_RedAccent",    (0.44, 0.032, 0.026),0.40, 0.08, 0.48, emis=(0.18, 0.012, 0.010), detail_kind="steel",    tile_m=1.6, norm_str=0.45, rain=0.20, splash=0.24, dusk_boost=1.6),
+        "AmberLight":   make_weathered_mi("MI_Prop_AmberLight",   (0.68, 0.34, 0.020), 0.16, 0.05, 0.72, emis=(1.45, 0.68, 0.04), detail_kind="steel", tile_m=1.0, norm_str=0.10, rain=0.0, splash=0.0, dusk_boost=2.6),
         "CanopyFabric": make_weathered_mi("MI_Prop_CanopyFabric", (0.54, 0.54, 0.51),  0.84, 0.00, 0.22, detail_kind="corrug",   tile_m=1.8, norm_str=0.32, rain=0.28, splash=0.22),
         "Glass":        make_glass_mi("MI_Prop_Glass", tint=(0.015, 0.028, 0.042), rough=0.06, lit=0.16),
         "HutMetal":     make_textured_prop_mi("MI_MarshalHut_Metal",  textures["T_MarshalHut_Metal_Base"],  textures["T_MarshalHut_Metal_Normal"],  0.56, 0.46, 0.35, tint=(0.74, 0.75, 0.74)),

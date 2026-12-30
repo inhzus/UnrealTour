@@ -820,6 +820,48 @@ void PublishWave3TrackDetails(
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_BrianzaRidge.SM_ArchKit_Skyline_BrianzaRidge"),
         Details.SkylineBrianzaRidges, false, 0, 0);
 
+    // 8. Track 3.1 Wave 2 & 3: Operational Human Figures, Pit Equipment, Shelters, Catch Basins & Hero Overlays
+    //    (all fixed-function zero-WPO Nanite ISMs, NoCollision, named far-sector cull bounds!)
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_FlagMarshal.SM_ArchKit_FIA_FlagMarshal"),
+        Details.FlagMarshals, false, TrackCullBounds::OperationalFigureStartCm, TrackCullBounds::OperationalFigureEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_Photographer.SM_ArchKit_FIA_Photographer"),
+        Details.Photographers, false, TrackCullBounds::OperationalFigureStartCm, TrackCullBounds::OperationalFigureEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitEngineer.SM_ArchKit_FIA_PitEngineer"),
+        Details.PitEngineers, false, TrackCullBounds::OperationalFigureStartCm, TrackCullBounds::OperationalFigureEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitCrew.SM_ArchKit_FIA_PitCrew"),
+        Details.PitCrews, false, TrackCullBounds::OperationalFigureStartCm, TrackCullBounds::OperationalFigureEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TyreTrolley.SM_ArchKit_FIA_TyreTrolley"),
+        Details.TyreTrolleys, false, TrackCullBounds::PitMicroPropStartCm, TrackCullBounds::PitMicroPropEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_NitrogenCart.SM_ArchKit_FIA_NitrogenCart"),
+        Details.NitrogenCarts, false, TrackCullBounds::PitMicroPropStartCm, TrackCullBounds::PitMicroPropEndCm);
+    if (!Details.PitNumberBoardXforms.IsEmpty())
+    {
+        FStaticISMOptions PitNumOpts;
+        PitNumOpts.bCastShadow = false;
+        PitNumOpts.StartCullCm = TrackCullBounds::PitNumberBoardStartCm;
+        PitNumOpts.EndCullCm = TrackCullBounds::PitNumberBoardEndCm;
+        PitNumOpts.WpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm;
+        PitNumOpts.LogContext = LogContext;
+        PublishStaticCustomDataNaniteISM(
+            Owner, Parent,
+            TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitNumberBoard.SM_ArchKit_FIA_PitNumberBoard"),
+            Details.PitNumberBoardXforms, Details.PitNumberBoardIndices, PitNumOpts);
+    }
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitWallShelter.SM_ArchKit_FIA_PitWallShelter"),
+        Details.PitWallShelters, true, TrackCullBounds::PitShelterStartCm, TrackCullBounds::PitShelterEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_CatchBasin.SM_ArchKit_FIA_CatchBasin"),
+        Details.StormCatchBasins, false, TrackCullBounds::CatchBasinStartCm, TrackCullBounds::CatchBasinEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_ArdennesBracken.SM_ArchKit_Spa_ArdennesBracken"),
+        Details.SpaArdennesBracken, false, TrackCullBounds::BiomeMicroPropStartCm, TrackCullBounds::BiomeMicroPropEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_ParkRailing.SM_ArchKit_Monza_ParkRailing"),
+        Details.MonzaParkRailings, false, TrackCullBounds::BiomeMicroPropStartCm, TrackCullBounds::BiomeMicroPropEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_EstateArch.SM_ArchKit_Monza_EstateArch"),
+        Details.MonzaEstateArches, true, TrackCullBounds::HeroLandmarkStartCm, TrackCullBounds::HeroLandmarkEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_WingOverlay.SM_ArchKit_Silverstone_WingOverlay"),
+        Details.SilverstoneWingOverlays, false, TrackCullBounds::HeroLandmarkStartCm, TrackCullBounds::HeroLandmarkEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_HamiltonGantryOverlay.SM_ArchKit_Silverstone_HamiltonGantryOverlay"),
+        Details.SilverstoneGantryOverlays, false, TrackCullBounds::HeroLandmarkStartCm, TrackCullBounds::HeroLandmarkEndCm);
+
     const int32 TotalUnderstory = Details.UnderstoryFerns.Num() + Details.UnderstoryShrubs.Num()
         + Details.UnderstoryLeafLitter.Num() + Details.UnderstoryClusterA.Num()
         + Details.UnderstoryClusterB.Num() + Details.UnderstoryClusterC.Num()

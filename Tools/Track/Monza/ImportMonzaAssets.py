@@ -11,10 +11,14 @@ Run after BuildMonzaAssets.py & CreateMonzaMaterials.py:
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 import unreal as u
 
 ROOT = Path(__file__).resolve().parents[3]
+_TRACK_TOOLS_DIR = str((ROOT / "Tools" / "Track").resolve())
+if _TRACK_TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TRACK_TOOLS_DIR)
 SRC = ROOT / "Saved" / "MonzaAssets"
 
 FURN_DEST = "/Game/Track/Monza/Furniture"
@@ -157,7 +161,9 @@ def make_glass_mi(folder, name, tint=(0.018, 0.036, 0.056), rough=0.07, lit=0.24
     return mi
 
 
-def make_textured_mat(folder, name, tex, rough=0.48, metal=0.0, spec=0.48, emissive_scale=0.0):
+def make_textured_mat(folder, name, tex, rough=0.48, metal=0.0, spec=0.48, emissive_scale=0.0, dusk_emissive_boost=0.0):
+    from TrackWetnessHelper import apply_trackside_wetness
+
     mat = new_material(folder, name)
     mat.set_editor_property("two_sided", False)
     ts = node(
@@ -169,11 +175,41 @@ def make_textured_mat(folder, name, tex, rough=0.48, metal=0.0, spec=0.48, emiss
         sampler_type=u.MaterialSamplerType.SAMPLERTYPE_COLOR,
         sampler_source=WRAP,
     )
-    out(ts, "BASE_COLOR", "RGB")
-    out(node(mat, "Constant", -420, 40, r=rough), "ROUGHNESS")
-    out(node(mat, "Constant", -420, 160, r=metal), "METALLIC")
-    out(node(mat, "Constant", -420, 280, r=spec), "SPECULAR")
-    if emissive_scale > 0.0:
+    dry_r = node(mat, "Constant", -420, 40, r=rough)
+    dry_m = node(mat, "Constant", -420, 160, r=metal)
+    dry_s = node(mat, "Constant", -420, 280, r=spec)
+    out(dry_m, "METALLIC")
+
+    weather_mpc = assets.load_asset("/Game/Rendering/MPC_TourWeather")
+    if weather_mpc is not None:
+        apply_trackside_wetness(
+            mat, weather_mpc, (ts, "RGB"), dry_r, dry_s, None,
+            albedo_dark=0.72, sat_boost=1.06, wet_min_rough=0.22, wet_rough_scale=0.42,
+            wet_spec=0.56, vertical_drips=True, drip_min_rough=0.18, drip_max_rough=0.26,
+            far_min_rough=0.38, connect_outputs=True,
+        )
+    else:
+        out(ts, "BASE_COLOR", "RGB")
+        out(dry_r, "ROUGHNESS")
+        out(dry_s, "SPECULAR")
+
+    venue_mpc_path = "/Game/Track/ArchKit/Materials/MPC_TrackVenueLighting"
+    venue_mpc = assets.load_asset(venue_mpc_path) if assets.does_asset_exist(venue_mpc_path) else None
+    if (emissive_scale > 0.0 or dusk_emissive_boost > 0.0) and venue_mpc is not None:
+        dusk_w = node(mat, "CollectionParameter", -560, 460, collection=venue_mpc, parameter_name="DuskEmissiveWeight")
+        p_col = u.CustomInput(); p_col.set_editor_property("input_name", "Col")
+        p_dw = u.CustomInput(); p_dw.set_editor_property("input_name", "DuskW")
+        emis_expr = node(
+            mat, "Custom", -220, 420,
+            description="Track 3.1 Dusk/Weather-scaled Monza signage emissive",
+            inputs=[p_col, p_dw],
+            output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+            code=f"return Col * ({emissive_scale:.4f} + {dusk_emissive_boost:.4f} * saturate(DuskW));",
+        )
+        wire(ts, emis_expr, "Col", "RGB")
+        wire(dusk_w, emis_expr, "DuskW")
+        out(emis_expr, "EMISSIVE_COLOR")
+    elif emissive_scale > 0.0:
         mul = node(mat, "Multiply", -240, 400)
         wire(ts, mul, "A", "RGB")
         wire(node(mat, "Constant", -440, 460, r=emissive_scale), mul, "B")
@@ -277,21 +313,23 @@ def main():
         "Concrete": make_weathered_mi(LAND_DEST, "MI_MonzaLand_Concrete", (0.33, 0.32, 0.29), 0.86, 0.0, 0.28, detail_kind="concrete", tile_m=2.8, norm_str=1.08, rain=0.46, splash=0.44, scuff=0.28),
         "HistoricConcrete": make_weathered_mi(LAND_DEST, "MI_MonzaLand_HistoricConcrete", (0.26, 0.25, 0.22), 0.90, 0.0, 0.24, detail_kind="concrete", tile_m=2.6, norm_str=1.18, rain=0.58, splash=0.52, scuff=0.32),
         "OvalDeck": make_weathered_mi(LAND_DEST, "MI_MonzaLand_OvalDeck", (0.22, 0.21, 0.19), 0.92, 0.0, 0.22, detail_kind="concrete", tile_m=3.0, norm_str=1.10, rain=0.52, splash=0.42),
-        "BoardFace_200": make_textured_mat(FURN_DEST, "M_MonzaBrakeBoard_200", t_b200, rough=0.54, spec=0.44),
-        "BoardFace_150": make_textured_mat(FURN_DEST, "M_MonzaBrakeBoard_150", t_b150, rough=0.54, spec=0.44),
-        "BoardFace_100": make_textured_mat(FURN_DEST, "M_MonzaBrakeBoard_100", t_b100, rough=0.54, spec=0.44),
-        "BoardFace_50": make_textured_mat(FURN_DEST, "M_MonzaBrakeBoard_50", t_b50, rough=0.54, spec=0.44),
-        "BollardFace": make_textured_mat(FURN_DEST, "M_MonzaChicaneBollard", t_bollard, rough=0.58, spec=0.38),
-        "PitSpeed80": make_textured_mat(FURN_DEST, "M_MonzaPitSpeed_80", t_speed80, rough=0.46, spec=0.48),
-        "MarshalLED": make_textured_mat(FURN_DEST, "M_MonzaMarshalLED_Green", t_led, rough=0.22, spec=0.55, emissive_scale=1.18),
-        "PitMonitor": make_textured_mat(FURN_DEST, "M_MonzaPitWallMonitors", t_pitmon, rough=0.18, spec=0.60, emissive_scale=0.85),
-        "MonzaBigScreen": make_textured_mat(FURN_DEST, "M_MonzaBigScreen", t_bigscreen, rough=0.22, metal=0.06, spec=0.58, emissive_scale=0.72),
+        "BoardFace_200": make_textured_mat(FURN_DEST, "M_MonzaBrakeBoard_200", t_b200, rough=0.54, spec=0.44, dusk_emissive_boost=0.24),
+        "BoardFace_150": make_textured_mat(FURN_DEST, "M_MonzaBrakeBoard_150", t_b150, rough=0.54, spec=0.44, dusk_emissive_boost=0.24),
+        "BoardFace_100": make_textured_mat(FURN_DEST, "M_MonzaBrakeBoard_100", t_b100, rough=0.54, spec=0.44, dusk_emissive_boost=0.24),
+        "BoardFace_50": make_textured_mat(FURN_DEST, "M_MonzaBrakeBoard_50", t_b50, rough=0.54, spec=0.44, dusk_emissive_boost=0.24),
+        "BollardFace": make_textured_mat(FURN_DEST, "M_MonzaChicaneBollard", t_bollard, rough=0.58, spec=0.38, dusk_emissive_boost=0.20),
+        "PitSpeed80": make_textured_mat(FURN_DEST, "M_MonzaPitSpeed_80", t_speed80, rough=0.46, spec=0.48, dusk_emissive_boost=0.28),
+        "MarshalLED": make_textured_mat(FURN_DEST, "M_MonzaMarshalLED_Green", t_led, rough=0.22, spec=0.55, emissive_scale=1.18, dusk_emissive_boost=1.20),
+        "PitMonitor": make_textured_mat(FURN_DEST, "M_MonzaPitWallMonitors", t_pitmon, rough=0.18, spec=0.60, emissive_scale=0.85, dusk_emissive_boost=1.35),
+        "MonzaBigScreen": make_textured_mat(FURN_DEST, "M_MonzaBigScreen", t_bigscreen, rough=0.22, metal=0.06, spec=0.58, emissive_scale=0.72, dusk_emissive_boost=1.45),
     }
 
     sopra_mat = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Monza_SopraelevataConcrete")
     glass_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Monza_GlassParallax")
     hazard_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_HazardYellow")
     ceil_emis_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_CeilingLightEmis")
+    trim_weathered = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_TrimWeathered")
+    trim_warm = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_TrimWarm")
 
     land_mats = dict(furn_mats)
     land_mats.update({
@@ -303,9 +341,11 @@ def main():
         "ArchGlass": glass_w2 or make_glass_mi(LAND_DEST, "MI_MonzaLand_ArchGlass", tint=(0.018, 0.036, 0.056), rough=0.07, lit=0.24),
         "HazardYellow": hazard_w2 or furn_mats["BoardEdge"],
         "CeilingLight": ceil_emis_w2 or furn_mats["WhiteSteel"],
-        "GantryBanner": make_textured_mat(LAND_DEST, "M_MonzaGantryBanner", t_gantry, rough=0.48, spec=0.44),
-        "PitBanner": make_textured_mat(LAND_DEST, "M_MonzaPitBanner", t_pitbanner, rough=0.46, spec=0.46),
-        "TimingTower": make_textured_mat(LAND_DEST, "M_MonzaTimingTower", t_timing, rough=0.20, spec=0.58, emissive_scale=0.78),
+        "TrimWeathered": trim_weathered or furn_mats["DarkSteel"],
+        "TrimWarm": trim_warm or furn_mats["Concrete"],
+        "GantryBanner": make_textured_mat(LAND_DEST, "M_MonzaGantryBanner", t_gantry, rough=0.48, spec=0.44, dusk_emissive_boost=0.38),
+        "PitBanner": make_textured_mat(LAND_DEST, "M_MonzaPitBanner", t_pitbanner, rough=0.46, spec=0.46, dusk_emissive_boost=0.34),
+        "TimingTower": make_textured_mat(LAND_DEST, "M_MonzaTimingTower", t_timing, rough=0.20, spec=0.58, emissive_scale=0.78, dusk_emissive_boost=1.40),
         "CanopyProxy": canopy_proxy_mat,
     })
 

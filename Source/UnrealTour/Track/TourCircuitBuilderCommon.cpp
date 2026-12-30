@@ -1078,4 +1078,271 @@ void AppendCircuitWeatheringQuad(
 		Batch.UV1.Emplace(TypeId, Param);
 	}
 }
+
+void BuildHorizonTerrainSkirt(
+	const FElevationFallbackGrid& Grid,
+	const FHorizonTerrainSkirtConfig& Config,
+	FBatch& OutSkirt)
+{
+	if (!Grid.IsValid() || Config.RadialRings < 2)
+	{
+		return;
+	}
+
+	// Collect closed CCW perimeter loop of TerrainFallback.bin border vertices so ring 0
+	// matches the exact fallback grid perimeter XY & Z height with zero seam or crack.
+	TArray<FVector> Perimeter;
+	const int32 PerimCount = 2 * ((Grid.NX - 1) + (Grid.NY - 1));
+	Perimeter.Reserve(PerimCount);
+
+	auto GridPt = [&](int32 Ix, int32 Iy) -> FVector
+	{
+		const double X = Grid.BoundsCm.Min.X + double(Ix) * Grid.CellCm;
+		const double Y = Grid.BoundsCm.Min.Y + double(Iy) * Grid.CellCm;
+		const double Z = double(Grid.HeightsCm[Iy * Grid.NX + Ix]);
+		return FVector(X, Y, Z);
+	};
+
+	for (int32 Ix = 0; Ix < Grid.NX - 1; ++Ix)          Perimeter.Add(GridPt(Ix, 0));
+	for (int32 Iy = 0; Iy < Grid.NY - 1; ++Iy)          Perimeter.Add(GridPt(Grid.NX - 1, Iy));
+	for (int32 Ix = Grid.NX - 1; Ix > 0; --Ix)          Perimeter.Add(GridPt(Ix, Grid.NY - 1));
+	for (int32 Iy = Grid.NY - 1; Iy > 0; --Iy)          Perimeter.Add(GridPt(0, Iy));
+
+	const int32 N = Perimeter.Num();
+	if (N < 4) return;
+
+	const FVector2D Center = Grid.BoundsCm.GetCenter();
+	const double HalfExtent = FMath::Max(Config.OuterHalfExtentCm, Grid.BoundsCm.GetExtent().GetMax() + 100000.0);
+	const int32 Rings = Config.RadialRings;
+
+	// Compute outer target XY on +/-HalfExtent square by radial projection from grid center.
+	TArray<FVector2D> OuterXY;
+	OuterXY.SetNumUninitialized(N);
+	for (int32 I = 0; I < N; ++I)
+	{
+		const double Dx = Perimeter[I].X - Center.X;
+		const double Dy = Perimeter[I].Y - Center.Y;
+		const double MaxAbs = FMath::Max(1.0, FMath::Max(FMath::Abs(Dx), FMath::Abs(Dy)));
+		const double Scale = HalfExtent / MaxAbs;
+		OuterXY[I] = FVector2D(Center.X + Dx * Scale, Center.Y + Dy * Scale);
+	}
+
+	// Precompute smooth non-linear ring fractions (dense near perimeter, stretching smoothly to +/-4.5 km).
+	TArray<double> RingFrac;
+	RingFrac.SetNumUninitialized(Rings + 1);
+	for (int32 R = 0; R <= Rings; ++R)
+	{
+		const double U = double(R) / double(Rings);
+		RingFrac[R] = FMath::Pow(U, 1.85);
+	}
+
+	auto EvalOuterZ = [&](int32 PerimIdx, double T) -> double
+	{
+		const FVector& P0 = Perimeter[PerimIdx];
+		if (T <= 1e-6) return P0.Z;
+
+		const double X = FMath::Lerp(P0.X, OuterXY[PerimIdx].X, T);
+		const double Y = FMath::Lerp(P0.Y, OuterXY[PerimIdx].Y, T);
+		const double DirX = FMath::Clamp((X - Center.X) / HalfExtent, -1.0, 1.0);
+		const double DirY = FMath::Clamp((Y - Center.Y) / HalfExtent, -1.0, 1.0);
+
+		const double SlopeBias =
+			FMath::Max(0.0, DirX) * Config.EastSlopeCm +
+			FMath::Max(0.0, -DirX) * Config.WestSlopeCm +
+			FMath::Max(0.0, DirY) * Config.NorthSlopeCm +
+			FMath::Max(0.0, -DirY) * Config.SouthSlopeCm;
+
+		const double XKm = X * 1e-5;
+		const double YKm = Y * 1e-5;
+		const double Wave =
+			0.55 * FMath::Sin(XKm * 1.45 + 0.60 * YKm) * FMath::Cos(YKm * 1.20 - 0.35 * XKm) +
+			0.30 * FMath::Sin(XKm * 2.85 - YKm * 2.15 + 1.1) +
+			0.15 * FMath::Cos(XKm * 4.40 + YKm * 3.70 - 0.7);
+		// Smooth C1 ramp-in from 0 at perimeter so slope transitions gently with zero ridge lip.
+		const double Env = T * T * (3.0 - 2.0 * T);
+		return P0.Z + Env * (SlopeBias + Config.RidgeAmpCm * (0.35 + 0.65 * Wave));
+	};
+
+	const FColor SkirtCol = Config.OuterColor.ToFColor(true);
+	OutSkirt.Points.Reserve(OutSkirt.Points.Num() + (Rings + 1) * N);
+	OutSkirt.Normals.Reserve(OutSkirt.Normals.Num() + (Rings + 1) * N);
+	OutSkirt.Tangents.Reserve(OutSkirt.Tangents.Num() + (Rings + 1) * N);
+	OutSkirt.UVs.Reserve(OutSkirt.UVs.Num() + (Rings + 1) * N);
+	OutSkirt.Colors.Reserve(OutSkirt.Colors.Num() + (Rings + 1) * N);
+	OutSkirt.Indices.Reserve(OutSkirt.Indices.Num() + Rings * N * 6);
+
+	const int32 BaseVertex = OutSkirt.Points.Num();
+	for (int32 R = 0; R <= Rings; ++R)
+	{
+		const double T = RingFrac[R];
+		for (int32 I = 0; I < N; ++I)
+		{
+			const double X = FMath::Lerp(Perimeter[I].X, OuterXY[I].X, T);
+			const double Y = FMath::Lerp(Perimeter[I].Y, OuterXY[I].Y, T);
+			const double Z = EvalOuterZ(I, T);
+			OutSkirt.Points.Emplace(X, Y, Z);
+			OutSkirt.Normals.Add(FVector::UpVector);
+			OutSkirt.Tangents.Emplace(FVector(1.0, 0.0, 0.0), false);
+			OutSkirt.UVs.Emplace(X * 0.01, Y * 0.01);
+			OutSkirt.Colors.Add(SkirtCol);
+		}
+	}
+
+	// Accumulate smooth per-vertex upward normals (+Z) from actual sloped horizon terrain triangles
+	for (int32 R = 0; R < Rings; ++R)
+	{
+		const int32 Row0 = BaseVertex + R * N;
+		const int32 Row1 = BaseVertex + (R + 1) * N;
+		for (int32 I = 0; I < N; ++I)
+		{
+			const int32 Inext = (I + 1) % N;
+			const int32 A = Row0 + I;
+			const int32 B = Row0 + Inext;
+			const int32 C = Row1 + Inext;
+			const int32 D = Row1 + I;
+			// UE left-handed front-facing upward (+Z) winding requires ((B-A) ^ (C-A)).Z <= 0.0
+			// (matching FBatch::Quad normal N = (D-A) ^ (B-A) = +Z).
+			const FVector Cross = (OutSkirt.Points[B] - OutSkirt.Points[A]) ^ (OutSkirt.Points[C] - OutSkirt.Points[A]);
+			if (Cross.Z <= 0.0)
+			{
+				OutSkirt.Indices.Add(A); OutSkirt.Indices.Add(B); OutSkirt.Indices.Add(C);
+				OutSkirt.Indices.Add(A); OutSkirt.Indices.Add(C); OutSkirt.Indices.Add(D);
+			}
+			else
+			{
+				OutSkirt.Indices.Add(A); OutSkirt.Indices.Add(C); OutSkirt.Indices.Add(B);
+				OutSkirt.Indices.Add(A); OutSkirt.Indices.Add(D); OutSkirt.Indices.Add(C);
+			}
+			const FVector TriN = (Cross.Z <= 0.0 ? -Cross : Cross).GetSafeNormal();
+			if (TriN.Z > 0.1)
+			{
+				OutSkirt.Normals[A] += TriN;
+				OutSkirt.Normals[B] += TriN;
+				OutSkirt.Normals[C] += TriN;
+				OutSkirt.Normals[D] += TriN;
+			}
+		}
+	}
+	for (int32 V = BaseVertex; V < OutSkirt.Normals.Num(); ++V)
+	{
+		OutSkirt.Normals[V] = OutSkirt.Normals[V].GetSafeNormal();
+	}
+}
+
+void BuildBatchEdgeTransitionSkirts(
+	const FBatch& SourceBatch,
+	bool bIsGravel,
+	const FCircuitGroundMask& Mask,
+	TFunctionRef<double(double X, double Y)> EvalTerrainZCm,
+	FBatch& OutSkirt)
+{
+	if (SourceBatch.Points.IsEmpty() || SourceBatch.Indices.Num() < 3 || !Mask.bBuilt)
+	{
+		return;
+	}
+
+	// Quantize XY to 2 cm grid so duplicate split vertices along seams share identical edge keys.
+	auto QuantKey = [](const FVector& P) -> uint64
+	{
+		const int32 Qx = FMath::RoundToInt(P.X * 0.5);
+		const int32 Qy = FMath::RoundToInt(P.Y * 0.5);
+		return (uint64(uint32(Qx)) << 32) | uint64(uint32(Qy));
+	};
+
+	struct FEdgeRec
+	{
+		FVector A;
+		FVector B;
+		FVector Opp;
+		int32 Count = 0;
+	};
+	TMap<TPair<uint64, uint64>, FEdgeRec> EdgeMap;
+	EdgeMap.Reserve(SourceBatch.Indices.Num());
+
+	const auto& Verts = SourceBatch.Points;
+	const auto& Idx = SourceBatch.Indices;
+	for (int32 T = 0; T + 2 < Idx.Num(); T += 3)
+	{
+		const FVector P[3] = { Verts[Idx[T]], Verts[Idx[T + 1]], Verts[Idx[T + 2]] };
+		const uint64 K[3] = { QuantKey(P[0]), QuantKey(P[1]), QuantKey(P[2]) };
+		for (int32 E = 0; E < 3; ++E)
+		{
+			const int32 E1 = (E + 1) % 3;
+			const int32 E2 = (E + 2) % 3;
+			if (K[E] == K[E1]) continue;
+			const TPair<uint64, uint64> Key = (K[E] < K[E1])
+				? TPair<uint64, uint64>(K[E], K[E1])
+				: TPair<uint64, uint64>(K[E1], K[E]);
+			FEdgeRec& Rec = EdgeMap.FindOrAdd(Key);
+			if (Rec.Count == 0)
+			{
+				Rec.A = P[E];
+				Rec.B = P[E1];
+				Rec.Opp = P[E2];
+			}
+			++Rec.Count;
+		}
+	}
+
+	const FColor InnerCol(255, 255, 255, 255);
+	const FColor OuterCol(255, 255, 255, 0);
+	const FVector2D TypeUV1(bIsGravel ? 1.0 : 0.0, 0.0);
+
+	for (const auto& Pair : EdgeMap)
+	{
+		const FEdgeRec& E = Pair.Value;
+		if (E.Count != 1) continue; // internal shared edge
+
+		const FVector2D Dir2D(E.B.X - E.A.X, E.B.Y - E.A.Y);
+		const double Len = Dir2D.Size();
+		if (Len < 8.0 || Len > 1200.0) continue;
+
+		FVector2D OutN(Dir2D.Y / Len, -Dir2D.X / Len);
+		const FVector2D ToOpp(E.Opp.X - E.A.X, E.Opp.Y - E.A.Y);
+		if (FVector2D::DotProduct(OutN, ToOpp) > 0.0)
+		{
+			OutN = -OutN;
+		}
+
+		const FVector2D Mid2D(0.5 * (E.A.X + E.B.X), 0.5 * (E.A.Y + E.B.Y));
+		const FVector2D Probe = Mid2D + OutN * 52.0;
+		if (Mask.SampleFlags(Probe.X, Probe.Y) != 0u) continue; // only feather into open grass
+
+		// Organic 42..55 cm skirt width from deterministic spatial Perlin noise.
+		const double WidthA = 48.0 + 7.0 * FMath::PerlinNoise2D(FVector2D(E.A.X, E.A.Y) * 0.0025);
+		const double WidthB = 48.0 + 7.0 * FMath::PerlinNoise2D(FVector2D(E.B.X, E.B.Y) * 0.0025);
+
+		const FVector2D InA2 = FVector2D(E.A.X, E.A.Y) - OutN * 8.0;
+		const FVector2D InB2 = FVector2D(E.B.X, E.B.Y) - OutN * 8.0;
+		const FVector2D OutA2 = FVector2D(E.A.X, E.A.Y) + OutN * WidthA;
+		const FVector2D OutB2 = FVector2D(E.B.X, E.B.Y) + OutN * WidthB;
+
+		const FVector IA(InA2.X, InA2.Y, E.A.Z + 0.25);
+		const FVector IB(InB2.X, InB2.Y, E.B.Z + 0.25);
+		const FVector OA(OutA2.X, OutA2.Y, EvalTerrainZCm(OutA2.X, OutA2.Y) + 0.25);
+		const FVector OB(OutB2.X, OutB2.Y, EvalTerrainZCm(OutB2.X, OutB2.Y) + 0.25);
+
+		const FVector Cross = (IB - IA) ^ (OB - IA);
+		const int32 Base = OutSkirt.Points.Num();
+		// UE left-handed front-facing upward (+Z) winding requires ((B-A) ^ (C-A)).Z <= 0.0
+		if (Cross.Z <= 0.0)
+		{
+			OutSkirt.Quad(IA, IB, OB, OA, InnerCol);
+			OutSkirt.Colors[Base + 2] = OuterCol;
+			OutSkirt.Colors[Base + 3] = OuterCol;
+		}
+		else
+		{
+			OutSkirt.Quad(IA, OA, OB, IB, InnerCol);
+			OutSkirt.Colors[Base + 1] = OuterCol;
+			OutSkirt.Colors[Base + 2] = OuterCol;
+		}
+		for (int32 V = 0; V < 4; ++V)
+		{
+			const FVector& P = OutSkirt.Points[Base + V];
+			OutSkirt.UVs.Emplace(P.X * 0.01, P.Y * 0.01);
+			OutSkirt.UV1.Add(TypeUV1);
+		}
+	}
+}
 } // namespace TourCircuit

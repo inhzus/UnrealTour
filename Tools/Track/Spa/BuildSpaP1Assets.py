@@ -19,11 +19,17 @@ for Tools/Track/Spa/ImportSpaP1Assets.py.
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[3]
+_KIT_DIR = ROOT / "Tools" / "Track" / "Kit"
+if str(_KIT_DIR) not in sys.path:
+    sys.path.insert(0, str(_KIT_DIR))
+from ArchMeshBuilder import TRIM_BANDS
+
 OUT = ROOT / "Saved" / "SpaP1Assets"
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -78,6 +84,45 @@ class ObjBuilder:
     def add_quad(self, mat, p0, p1, p2, p3, uv0=(0, 0), uv1=(1, 0), uv2=(1, 1), uv3=(0, 1)):
         self._add_tri(mat, p0, p1, p2, uv0, uv1, uv2)
         self._add_tri(mat, p0, p2, p3, uv0, uv2, uv3)
+
+    def add_trim_quad(self, mat, p0, p1, p2, p3, band: str, u_repeat: float = 1.0):
+        """Map quad cleanly onto a Track 3.1 2K TrimSheet v2 band (zero bleeding)."""
+        v0, v1 = TRIM_BANDS[band]
+        self.add_quad(mat, p0, p1, p2, p3, (0.0, v0), (u_repeat, v0), (u_repeat, v1), (0.0, v1))
+
+    def add_beveled_board(self, edge_mat, face_mat, cx, cy, cz, sx, sy, sz, bevel=0.8):
+        """Beveled knockable FIA brake-distance board strictly preserving outer bounds (sx, sy, sz)."""
+        hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+        bv = min(bevel, hx * 0.4, hy * 0.2, hz * 0.2)
+        # Front (-X) & Back (+X) faces inset by bv along Y/Z for beveled perimeter frame
+        self.add_quad(face_mat, (cx - hx, cy + hy - bv, cz - hz + bv), (cx - hx, cy - hy + bv, cz - hz + bv),
+                      (cx - hx, cy - hy + bv, cz + hz - bv), (cx - hx, cy + hy - bv, cz + hz - bv),
+                      (0, 0), (1, 0), (1, 1), (0, 1))
+        self.add_quad(face_mat, (cx + hx, cy - hy + bv, cz - hz + bv), (cx + hx, cy + hy - bv, cz - hz + bv),
+                      (cx + hx, cy + hy - bv, cz + hz - bv), (cx + hx, cy - hy + bv, cz + hz - bv),
+                      (0, 0), (1, 0), (1, 1), (0, 1))
+        # Outer rim core & 45-degree chamfer strips connecting face inset to outer edge
+        self.add_box(edge_mat, cx, cy, cz, sx - 2.0 * bv, sy, sz - 2.0 * bv)
+        self.add_box(edge_mat, cx, cy, cz, sx - 2.0 * bv, sy - 2.0 * bv, sz)
+        for sign_x in (-1.0, +1.0):
+            xf = cx + sign_x * hx
+            xm = cx + sign_x * (hx - bv)
+            # Top & bottom chamfers
+            for sign_z in (-1.0, +1.0):
+                zf = cz + sign_z * (hz - bv)
+                zm = cz + sign_z * hz
+                p = [(xf, cy - hy + bv, zf), (xf, cy + hy - bv, zf), (xm, cy + hy - bv, zm), (xm, cy - hy + bv, zm)]
+                if sign_x * sign_z < 0:
+                    p.reverse()
+                self.add_quad(edge_mat, *p)
+            # Left & right chamfers
+            for sign_y in (-1.0, +1.0):
+                yf = cy + sign_y * (hy - bv)
+                ym = cy + sign_y * hy
+                p = [(xf, yf, cz - hz + bv), (xf, yf, cz + hz - bv), (xm, ym, cz + hz - bv), (xm, ym, cz - hz + bv)]
+                if sign_x * sign_y > 0:
+                    p.reverse()
+                self.add_quad(edge_mat, *p)
 
     def add_box(
         self,
@@ -764,8 +809,7 @@ def build_furniture():
         b.add_box("GalvSteel", 0.0, +44.0, 42.5, 4.5, 4.5, 85.0)
         b.add_box("GalvSteel", 0.0, -44.0, 1.5, 24.0, 10.0, 3.0)
         b.add_box("GalvSteel", 0.0, +44.0, 1.5, 24.0, 10.0, 3.0)
-        b.add_box("BoardEdge", 0.0, 0.0, 118.0, 6.0, 124.0, 72.0,
-                  front_x_mat=f"BoardFace_{dist}", back_x_mat=f"BoardFace_{dist}")
+        b.add_beveled_board("BoardEdge", f"BoardFace_{dist}", 0.0, 0.0, 118.0, 6.0, 124.0, 72.0, bevel=0.9)
         counts[f"SM_SpaBrakeBoard_{dist}"] = b.write(OUT / f"SM_SpaBrakeBoard_{dist}.obj")
 
     # Wave 2A: FIA Tyre-Wall Conveyor Belt with Visible 3D Nested Tyre Stacks & Scuffed Rubber Belt!
@@ -981,6 +1025,11 @@ def build_landmarks():
     for hx in (-3000.0, 0.0, +3000.0):
         b.add_hvac_unit("Cladding", "DarkSteel", hx, +1060.0, 1695.0, 380.0, 240.0, 115.0)
     b.add_comms_mast("GalvSteel", "Cladding", 0.0, +1160.0, 1695.0, height=460.0)
+    # Track 3.1 Wave 3: 2K TrimSheet v2 architectural relief (acoustic soffit, folded aluminum fascia, deep louvers & weathered brick podium)
+    b.add_trim_quad("TrimWeathered", (-4920.0, -1100.0, 1796.0), (+4920.0, -1100.0, 1796.0), (+4920.0, +1150.0, 1592.0), (-4920.0, +1150.0, 1592.0), "acoustic_soffit", 22.0)
+    b.add_trim_quad("TrimWeathered", (-4950.0, -1142.0, 1875.0), (+4950.0, -1142.0, 1875.0), (+4950.0, -1142.0, 1938.0), (-4950.0, -1142.0, 1938.0), "folded_aluminum", 24.0)
+    b.add_trim_quad("TrimWeathered", (-4760.0, +842.0, 1152.0), (+4760.0, +842.0, 1152.0), (+4760.0, +842.0, 1230.0), (-4760.0, +842.0, 1230.0), "deep_louver", 20.0)
+    b.add_trim_quad("TrimWarm", (-4860.0, -866.0, -120.0), (+4860.0, -866.0, -120.0), (+4860.0, -866.0, 290.0), (-4860.0, -866.0, 290.0), "weathered_brick", 20.0)
     # Front roof fascia banner ("EAU ROUGE • RAIDILLON • SPA") facing -Y in OBJ (= +Y in UE!)
     b.add_quad(
         "EauRougeBanner",
@@ -1023,6 +1072,9 @@ def build_landmarks():
         b.add_roof_truss_web("DarkSteel", "GalvSteel", float(bx), -900.0, +1040.0, 1405.0, -7.5, 64.0, 138.0, bays=6)
         b.add_spotlight_housing("DarkSteel", "ArchGlass", float(bx), -780.0, 1455.0, aim_neg_x=True)
     b.add_pitched_slab("SpaRoofRed", 0.0, +80.0, 1435.0, 7680.0, 2060.0, 50.0, pitch_x_deg=-7.5)
+    b.add_trim_quad("TrimWeathered", (-3820.0, -900.0, 1408.0), (+3820.0, -900.0, 1408.0), (+3820.0, +940.0, 1265.0), (-3820.0, +940.0, 1265.0), "acoustic_soffit", 18.0)
+    b.add_trim_quad("TrimWeathered", (-3840.0, -946.0, 1518.0), (+3840.0, -946.0, 1518.0), (+3840.0, -946.0, 1612.0), (-3840.0, -946.0, 1612.0), "folded_aluminum", 18.0)
+    b.add_trim_quad("TrimWeathered", (-3680.0, +642.0, 780.0), (+3680.0, +642.0, 780.0), (+3680.0, +642.0, 848.0), (-3680.0, +642.0, 848.0), "deep_louver", 16.0)
     b.add_box("DarkSteel", 0.0, -930.0, 1565.0, 7680.0, 24.0, 92.0)
     b.add_box("SpaYellow", 0.0, -944.0, 1550.0, 7640.0, 12.0, 26.0)
     b.add_hvac_unit("Cladding", "DarkSteel", -1800.0, +820.0, 1370.0, 340.0, 220.0, 105.0)
@@ -1060,8 +1112,11 @@ def build_landmarks():
     for mx in range(-4200, 4400, 350):
         b.add_box("DarkSteel", float(mx), -618.0, 830.0, 18.0, 36.0, 480.0)
         b.add_box("DarkSteel", float(mx), +818.0, 830.0, 18.0, 36.0, 460.0)
-    # Roof parapet + dramatic overhanging Spa red & yellow motorsport fascia + HVAC + comms + safety rail!
+    # Roof parapet + dramatic overhanging Spa red & yellow motorsport fascia + TrimSheet v2 soffit/fascia/louvers!
     b.add_box("DarkSteel", 0.0, -60.0, 1170.0, 9040.0, 2120.0, 92.0)
+    b.add_trim_quad("TrimWeathered", (-4500.0, -1122.0, 1122.0), (+4500.0, -1122.0, 1122.0), (+4500.0, -1122.0, 1218.0), (-4500.0, -1122.0, 1218.0), "folded_aluminum", 22.0)
+    b.add_trim_quad("TrimWeathered", (-4480.0, -1110.0, 1121.0), (+4480.0, -1110.0, 1121.0), (+4480.0, -600.0, 1121.0), (-4480.0, -600.0, 1121.0), "acoustic_soffit", 22.0)
+    b.add_trim_quad("TrimWeathered", (-4380.0, -606.0, 1055.0), (+4380.0, -606.0, 1055.0), (+4380.0, -606.0, 1120.0), (-4380.0, -606.0, 1120.0), "deep_louver", 20.0)
     b.add_box("SpaRed", 0.0, -1124.0, 1185.0, 9020.0, 18.0, 54.0)
     b.add_box("SpaYellow", 0.0, -1124.0, 1142.0, 9020.0, 18.0, 24.0)
     for hx in (-3200.0, -1600.0, 0.0, +1600.0, +3200.0):
@@ -1095,6 +1150,9 @@ def build_landmarks():
     for mx in (-840.0, -420.0, 0.0, +420.0, +840.0):
         b.add_box("DarkSteel", mx, -764.0, 2000.0, 22.0, 26.0, 360.0)
     b.add_box("DarkSteel", 0.0, -80.0, 2210.0, 1860.0, 1540.0, 88.0)
+    b.add_trim_quad("TrimWeathered", (-932.0, -854.0, 2166.0), (+932.0, -854.0, 2166.0), (+932.0, -854.0, 2254.0), (-932.0, -854.0, 2254.0), "folded_aluminum", 5.0)
+    b.add_trim_quad("TrimWeathered", (-880.0, -808.0, 1766.0), (+880.0, -808.0, 1766.0), (+880.0, -610.0, 1766.0), (-880.0, -610.0, 1766.0), "acoustic_soffit", 5.0)
+    b.add_trim_quad("TrimWeathered", (-782.0, -622.0, 852.0), (+782.0, -622.0, 852.0), (+782.0, -622.0, 926.0), (-782.0, -622.0, 926.0), "deep_louver", 4.0)
     b.add_box("SpaRed", 0.0, -856.0, 2224.0, 1840.0, 18.0, 48.0)
     b.add_box("SpaYellow", 0.0, -856.0, 2184.0, 1840.0, 18.0, 24.0)
     b.add_hvac_unit("Cladding", "DarkSteel", -400.0, +180.0, 2254.0, 340.0, 240.0, 110.0)
@@ -1129,6 +1187,9 @@ def build_landmarks():
     b.add_box("DarkSteel", 0.0, 0.0, 1235.0, 7940.0, 52.0, 42.0)
     b.add_box("HeritageWall", -3760.0, 0.0, 980.0, 44.0, 1180.0, 280.0, world_uv=True)
     b.add_box("HeritageWall", +3760.0, 0.0, 980.0, 44.0, 1180.0, 280.0, world_uv=True)
+    # Track 3.1 Wave 3: Historic Belgian weathered brick TrimSheet frieze & balcony acoustic soffit
+    b.add_trim_quad("TrimWarm", (-3780.0, -714.0, 735.0), (+3780.0, -714.0, 735.0), (+3780.0, -714.0, 855.0), (-3780.0, -714.0, 855.0), "weathered_brick", 18.0)
+    b.add_trim_quad("TrimWeathered", (-3820.0, -880.0, 426.0), (+3820.0, -880.0, 426.0), (+3820.0, -720.0, 426.0), (-3820.0, -720.0, 426.0), "acoustic_soffit", 18.0)
     counts["SM_SpaEndurancePits"] = b.write(OUT / "SM_SpaEndurancePits.obj")
 
     # (F) Spa Start/Finish Overhead Open Steel Lattice Gantry Truss (26 m span, clear height 7.8 m)
@@ -1158,8 +1219,11 @@ def build_landmarks():
         b.add_beam("DarkSteel", (-64.0, y0, 788.0), (+64.0, y0, 788.0), 7.5, segs=5)
         b.add_beam("DarkSteel", (-64.0, y0, 994.0), (+64.0, y0, 994.0), 7.5, segs=5)
         b.add_beam("GalvSteel", (-64.0, y0, 994.0), (+64.0, y1, 994.0), 5.5, segs=4)
-    # Recessed sponsor backing frame + proud unobstructed "SPA-FRANCORCHAMPS" banners (outer lattice bays open!)
+    # Recessed sponsor backing frame + proud unobstructed "SPA-FRANCORCHAMPS" banners + TrimSheet v2 casing
     b.add_box("DarkSteel", 0.0, 0.0, 886.0, 154.0, 2240.0, 184.0)
+    b.add_trim_quad("TrimWeathered", (-77.0, -1120.0, 792.0), (-77.0, +1120.0, 792.0), (+77.0, +1120.0, 792.0), (+77.0, -1120.0, 792.0), "acoustic_soffit", 8.0)
+    b.add_trim_quad("TrimWeathered", (-77.0, -1122.0, 792.0), (+77.0, -1122.0, 792.0), (+77.0, -1122.0, 978.0), (-77.0, -1122.0, 978.0), "folded_aluminum", 1.5)
+    b.add_trim_quad("TrimWeathered", (+77.0, +1122.0, 792.0), (-77.0, +1122.0, 792.0), (-77.0, +1122.0, 978.0), (+77.0, +1122.0, 978.0), "folded_aluminum", 1.5)
     b.add_quad(
         "GantryBanner",
         (-79.0, +1105.0, 796.0), (-79.0, -1105.0, 796.0),

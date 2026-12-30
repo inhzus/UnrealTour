@@ -209,4 +209,33 @@ UNREALTOUR_API void AppendCircuitWeatheringQuad(
 	double Param,
 	const FLinearColor& Tint,
 	float Alpha);
+
+// Track 3.1 Wave 1: Pure-visual NoCollision outer horizon terrain skirt stitched watertight
+// to TerrainFallback.bin perimeter (+/-4.5 km), eliminating rectangular aerial cutoff edges
+// without touching TerrainFallback.bin or Chaos TerrainCollision.
+struct FHorizonTerrainSkirtConfig
+{
+	double OuterHalfExtentCm = 450000.0; // +/-4.5 km horizon coverage
+	int32  RadialRings       = 10;       // Geometrically expanding outward rings
+	double RidgeAmpCm        = 3200.0;   // Low-frequency outer horizon hill undulation (cm)
+	double EastSlopeCm       = 0.0;      // Directional outer elevation bias at +X edge (cm)
+	double WestSlopeCm       = 0.0;      // Directional outer elevation bias at -X edge (cm)
+	double NorthSlopeCm      = 0.0;      // Directional outer elevation bias at +Y edge (cm)
+	double SouthSlopeCm      = 0.0;      // Directional outer elevation bias at -Y edge (cm)
+	FLinearColor OuterColor  = FLinearColor(0.025f, 0.060f, 0.024f, 1.0f);
+};
+
+UNREALTOUR_API void BuildHorizonTerrainSkirt(
+	const FElevationFallbackGrid& Grid,
+	const FHorizonTerrainSkirtConfig& Config,
+	FBatch& OutSkirt);
+
+// Track 3.1 Wave 1: Feathered 42-55 cm vertex-alpha verge transition skirt (M_VergeSkirt)
+// along surveyed circuit runoff/gravel/road edges meeting grass (pure visual, NoCollision).
+UNREALTOUR_API void BuildBatchEdgeTransitionSkirts(
+	const FBatch& SourceBatch,
+	bool bIsGravel,
+	const FCircuitGroundMask& Mask,
+	TFunctionRef<double(double X, double Y)> EvalTerrainZCm,
+	FBatch& OutSkirt);
 } // namespace TourCircuit

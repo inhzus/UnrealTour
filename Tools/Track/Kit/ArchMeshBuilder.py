@@ -43,16 +43,22 @@ TECPRO_BLOCK_LEN_CM = 120.0    # 1.2 m segmented Tecpro energy-absorbing barrier
 TECPRO_BLOCK_H_CM = 100.0      # 1.0 m Tecpro module height
 TECPRO_BLOCK_DEPTH_CM = 62.0   # 0.62 m Tecpro module depth
 
-# Standardized 8-Band 2K Architectural Trim Sheet V-ranges (top-to-bottom in UV space)
+# Standardized 12-Band 2K Architectural Trim Sheet v2 V-ranges (top-to-bottom in UV space)
+# Track 3.1 Wave 3: Preserves all 8 Track 3.0 band keys and adds 4 high-detail architectural bands
+# (acoustic_soffit, folded_aluminum, weathered_brick, deep_louver) shared across all 4 circuits.
 TRIM_BANDS: dict[str, tuple[float, float]] = {
-    "concrete_formwork": (0.000, 0.160),
-    "corrugated_cladding": (0.160, 0.320),
-    "ventilation_louvre": (0.320, 0.440),
-    "galvanized_splice": (0.440, 0.560),
-    "roller_shutter": (0.560, 0.700),
-    "stair_nosing_hazard": (0.700, 0.800),
-    "brushed_fascia": (0.800, 0.900),
-    "weathering_gasket": (0.900, 1.000),
+    "concrete_formwork": (0.000, 0.100),
+    "corrugated_cladding": (0.100, 0.195),
+    "ventilation_louvre": (0.195, 0.275),
+    "galvanized_splice": (0.275, 0.355),
+    "roller_shutter": (0.355, 0.445),
+    "stair_nosing_hazard": (0.445, 0.515),
+    "brushed_fascia": (0.515, 0.595),
+    "weathering_gasket": (0.595, 0.655),
+    "acoustic_soffit": (0.655, 0.745),
+    "folded_aluminum": (0.745, 0.830),
+    "weathered_brick": (0.830, 0.920),
+    "deep_louver": (0.920, 1.000),
 }
 
 Vec3 = tuple[float, float, float]

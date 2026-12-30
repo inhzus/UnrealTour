@@ -133,6 +133,8 @@ void BuildSuzukaScenery(
     TArray<FTransform> TyreBelts, MarshalLEDs, MarshalHuts, PitWallStands, PitSpeedSigns;
     TArray<float> MarshalLEDStationsM;
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens, CatchFences;
+    // Track 3.1 Wave 2: Suzuka 3D corrugated W-Beam Armco guardrail runs hugging Chaos walls (NoCollision)
+    TArray<FTransform> SuzukaArmcoWBeams;
     TArray<FTransform> FerrisWheels, PitBuildings, ControlTowers, MainStands, BankStands;
     TArray<FTransform> StartGantries, BridgeArches;
     TArray<FTransform> NearCedar, NearPine, NearMaple, NearBirch, MidCedar, MidPine, MidMaple, MidBirch, FarClusters, FarMaple, Shrubs;
@@ -408,14 +410,99 @@ void BuildSuzukaScenery(
             FiaTimingTowers.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
         }
 
-        // 4e. 8 Multi-Team Suzuka Pit Wall Timing Stands along Right side of Main Straight
+        // 4e. Track 3.1 Wave 2: Replace legacy SM_SuzukaPitWallStand with beveled ArchKit Pit Wall Command Shelters
+        //     + race engineers, pit crews, tyre trolleys, nitrogen carts & overhead pit-box numbers 01-20!
         static constexpr double PitStandStationsM[] = {5615.0, 5665.0, 5715.0, 5765.0, 12.0, 62.0, 112.0, 162.0};
         for (double StM : PitStandStationsM)
         {
             const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
             const double Wall = Survey.Wall(Row, 1);
-            const FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, Wall + 325.0, -14.0);
-            PitWallStands.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.10));
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            const FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, Wall + 325.0, -8.0);
+            Wave3.PitWallShelters.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos, FVector::OneVector);
+            const FVector Fwd = Survey.Along2D(Row);
+            Wave3.PitEngineers.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos + Fwd * 95.0 + FVector(0.0, 0.0, 8.0), FVector::OneVector);
+            Wave3.PitEngineers.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos - Fwd * 95.0 + FVector(0.0, 0.0, 8.0), FVector::OneVector);
+        }
+        for (int32 Box = 1; Box <= 20; ++Box)
+        {
+            const double StM = 5605.0 + double(Box - 1) * 18.0;
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 1);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            const FVector ApronPos = SuzukaRoadOffsetSurface(Survey, Row, Wall + 1320.0, 0.0);
+            const double TerZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, ApronPos.X, ApronPos.Y, ApronPos.Z);
+            const FVector GroundPos(ApronPos.X, ApronPos.Y, FMath::Max(ApronPos.Z, TerZ));
+            Wave3.AddPitNumberBoard(
+                FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + FVector(0.0, 0.0, 410.0), FVector::OneVector),
+                Box);
+            const FVector Fwd = Survey.Along2D(Row);
+            if ((Box % 2) == 1)
+            {
+                Wave3.PitCrews.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos - Fwd * 180.0, FVector::OneVector);
+                Wave3.TyreTrolleys.Emplace(FRotator(0.0, Yaw + 90.0, 0.0), GroundPos + Fwd * 170.0, FVector::OneVector);
+            }
+            else
+            {
+                Wave3.NitrogenCarts.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + Fwd * 150.0, FVector::OneVector);
+            }
+        }
+
+        // Track 3.1 Wave 2: Flag marshals, telephoto photographers & straight-line stormwater catch basins!
+        for (int32 Bi = 0; Bi < Survey.Bends.Num(); ++Bi)
+        {
+            const FBendSpec& B = Survey.Bends[Bi];
+            const double MidM = 0.5 * (B.EntryCm + B.ExitCm) * 0.01;
+            if (FMath::Abs(MidM - SuzukaMeta::UnderpassCenterM) < 75.0 ||
+                FMath::Abs(MidM - SuzukaMeta::OverpassCenterM) < 75.0)
+                continue;
+            const int32 OuterSide = B.SignedAngleRad > 0.0 ? -1 : +1;
+            const int32 Row = Survey.SampleIndex(WrapStationCm(MidM));
+            const double Wall = Survey.Wall(Row, OuterSide > 0 ? 1 : 0);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            const double FaceTrackYaw = Yaw + (OuterSide > 0 ? 180.0 : 0.0);
+            FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, double(OuterSide) * (Wall + ((Bi % 2) == 0 ? 250.0 : 175.0)), 0.0);
+            Pos.Z = FMath::Max(Pos.Z, EvalSuzukaTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z));
+            if ((Bi % 2) == 0)
+                Wave3.FlagMarshals.Emplace(FRotator(0.0, FaceTrackYaw, 0.0), Pos, FVector::OneVector);
+            else
+                Wave3.Photographers.Emplace(FRotator(0.0, FaceTrackYaw + double(OuterSide) * 16.0, 0.0), Pos, FVector::OneVector);
+        }
+        for (double BasinStM : { 240.0, 1260.0, 1820.0, 2420.0, 3140.0, 4120.0, 4480.0, 5040.0, 5580.0 })
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(BasinStM));
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            for (int32 SideSign : {-1, +1})
+            {
+                const FVector BPos = SuzukaRoadOffsetSurface(Survey, Row, double(SideSign) * (Survey.Width(Row) + 114.0), -0.45);
+                Wave3.StormCatchBasins.Emplace(FRotator(0.0, Yaw, 0.0), BPos, FVector::OneVector);
+            }
+        }
+
+        // Track 3.1 Wave 2: 3D Corrugated W-Beam Armco runs along Suzuka straights & bends
+        // (hugging Chaos walls at Wall + 6.5 cm, strictly skipping Crossover Bridge parapets & pit wall!).
+        for (int32 Row = 0; Row < N; Row += 2)
+        {
+            const int32 RowNext = (Row + 2) % N;
+            const double StM = Survey.StationsCm[Row] * 0.01;
+            const bool bOnBridge = (StM >= SuzukaMeta::OverpassStartM - 14.0 && StM <= SuzukaMeta::OverpassEndM + 14.0)
+                                || (StM >= SuzukaMeta::UnderpassStartM - 14.0 && StM <= SuzukaMeta::UnderpassEndM + 14.0);
+            if (bOnBridge) continue;
+            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+            {
+                const bool bPitWall = (SideIdx == 1) && (StM >= 5540.0 || StM <= 245.0);
+                if (bPitWall) continue;
+                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+                const double Lat0 = double(SideSign) * (Survey.Wall(Row, SideIdx) + 6.5);
+                const double Lat1 = double(SideSign) * (Survey.Wall(RowNext, SideIdx) + 6.5);
+                const FVector P0 = SuzukaRoadOffsetSurface(Survey, Row, Lat0, 0.0);
+                const FVector P1 = SuzukaRoadOffsetSurface(Survey, RowNext, Lat1, 0.0);
+                const FVector Mid = 0.5 * (P0 + P1);
+                const FRotator DirRot = (P1 - P0).GetSafeNormal().Rotation();
+                const double Yaw = DirRot.Yaw + (SideSign > 0 ? 180.0 : 0.0);
+                const double Pitch = (SideSign > 0) ? -DirRot.Pitch : DirRot.Pitch;
+                SuzukaArmcoWBeams.Emplace(FRotator(FMath::Clamp(Pitch, -8.0, 8.0), Yaw, 0.0), Mid, FVector::OneVector);
+            }
         }
     }
 
@@ -1402,7 +1489,8 @@ void BuildSuzukaScenery(
     TourTrackLiveSignals::PublishDynamicTimingTowersISM(
         Track, VisualRoot, FiaTimingTowers, 0, 0, TEXT("SuzukaScenery"));
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaMarshalHut.SM_SuzukaMarshalHut"),                   MarshalHuts,    true, 110000, 150000, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaPitWallStand.SM_SuzukaPitWallStand"),               PitWallStands,  true,      0,      0, false, false);
+    // Track 3.1 Wave 2: Legacy SM_SuzukaPitWallStand retired in favor of beveled ArchKit Wave3.PitWallShelters!
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_ArmcoWBeam.SM_ArchKit_Monza_ArmcoWBeam"), SuzukaArmcoWBeams, false, TrackCullBounds::ArmcoWBeamStartCm, TrackCullBounds::ArmcoWBeamEndCm, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaPitSpeedSign_80.SM_SuzukaPitSpeedSign_80"),         PitSpeedSigns,  true,  75000, 105000, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaArmcoPostReflector.SM_SuzukaArmcoPostReflector"),   ArmcoPosts,     false, 45000,  70000, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaDrainageGrate.SM_SuzukaDrainageGrate"),             DrainageGrates, false, 24000,  40000, false, false);

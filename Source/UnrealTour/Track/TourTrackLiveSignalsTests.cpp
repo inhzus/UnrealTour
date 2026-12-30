@@ -419,13 +419,25 @@ bool FTourTrackWave2LiveVenuesTest::RunTest(const FString&)
     TestNotNull(TEXT("SM_ArchKit_FIA_TimingTower asset loads"),
         LoadObject<UStaticMesh>(nullptr, TourTrackLiveSignals::FConfig::TimingTowerMeshPath));
 
-    // B. Pure Dusk weight resolution.
+    // B. Pure Dusk & Weather emissive weight resolution (Track 3.1 Wave 1).
     TestEqual(TEXT("Noon DuskEmissiveWeight == 0.0"),
         ResolveVenueDuskEmissiveWeight(ETourResolvedTimeOfDay::Noon), 0.0f);
     TestEqual(TEXT("Morning DuskEmissiveWeight == 0.15"),
         ResolveVenueDuskEmissiveWeight(ETourResolvedTimeOfDay::Morning), 0.15f);
     TestEqual(TEXT("Dusk DuskEmissiveWeight == 1.0"),
         ResolveVenueDuskEmissiveWeight(ETourResolvedTimeOfDay::Dusk), 1.0f);
+    TestEqual(TEXT("Noon+Clear ResolveVenueEmissiveWeight == 0.0"),
+        ResolveVenueEmissiveWeight(ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::Clear), 0.0f);
+    TestEqual(TEXT("Noon+Overcast ResolveVenueEmissiveWeight == 0.35"),
+        ResolveVenueEmissiveWeight(ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::Overcast), 0.35f);
+    TestEqual(TEXT("Noon+LightRain ResolveVenueEmissiveWeight == 0.50"),
+        ResolveVenueEmissiveWeight(ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::LightRain), 0.50f);
+    TestEqual(TEXT("Noon+HeavyRain ResolveVenueEmissiveWeight == 0.65"),
+        ResolveVenueEmissiveWeight(ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::HeavyRain), 0.65f);
+    TestEqual(TEXT("Morning+Overcast ResolveVenueEmissiveWeight == 0.35"),
+        ResolveVenueEmissiveWeight(ETourResolvedTimeOfDay::Morning, ETourResolvedWeatherState::Overcast), 0.35f);
+    TestEqual(TEXT("Dusk+HeavyRain ResolveVenueEmissiveWeight == 1.0"),
+        ResolveVenueEmissiveWeight(ETourResolvedTimeOfDay::Dusk, ETourResolvedWeatherState::HeavyRain), 1.0f);
 
     // C. Pure Pit-Exit Light state evaluation & P1-P3 timing order sorting in TourCircuitSignals.
     {

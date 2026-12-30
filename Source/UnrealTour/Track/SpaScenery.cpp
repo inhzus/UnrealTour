@@ -289,14 +289,88 @@ void BuildSpaScenery(
             FiaTimingTowers.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
         }
 
-        // 7 Multi-Team F1 Pit Wall Timing Stands along right side of Start/Finish straight
+        // Track 3.1 Wave 2: Replace legacy SM_SpaPitWallStand with beveled ArchKit Pit Wall Command Shelters
+        // + race engineers, pit crews, tyre-warmer trolleys, nitrogen carts & overhead pit-box numbers 01-20!
         static constexpr double PitStandStationsM[] = {6845.0, 6885.0, 6925.0, 6965.0, 4.0, 52.0, 100.0};
         for (double StM : PitStandStationsM)
         {
             const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
             const double Wall = Survey.Wall(Row, 1);
-            const FVector Pos = SpaRoadOffsetSurface(Survey, Row, Wall + 335.0, -14.0);
-            PitWallStands.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.12));
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            const FVector Pos = SpaRoadOffsetSurface(Survey, Row, Wall + 335.0, -8.0);
+            Wave3.PitWallShelters.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos, FVector::OneVector);
+            const FVector Fwd = Survey.Along2D(Row);
+            Wave3.PitEngineers.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos + Fwd * 95.0 + FVector(0.0, 0.0, 8.0), FVector::OneVector);
+            Wave3.PitEngineers.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos - Fwd * 95.0 + FVector(0.0, 0.0, 8.0), FVector::OneVector);
+        }
+        // Overhead pit-box number boards 01-20, pit crews, tyre trolleys & nitrogen carts along F1 pit garage apron
+        for (int32 Box = 1; Box <= 20; ++Box)
+        {
+            const double StM = 6835.0 + double(Box - 1) * 14.5;
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 1);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            const FVector ApronPos = SpaRoadOffsetSurface(Survey, Row, Wall + 1280.0, 0.0);
+            const double TerZ = EvalTerrainZCm(Survey, TerrainEval, ApronPos.X, ApronPos.Y, ApronPos.Z);
+            const FVector GroundPos(ApronPos.X, ApronPos.Y, FMath::Max(ApronPos.Z, TerZ));
+            Wave3.AddPitNumberBoard(
+                FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + FVector(0.0, 0.0, 410.0), FVector::OneVector),
+                Box);
+            const FVector Fwd = Survey.Along2D(Row);
+            if ((Box % 2) == 1)
+            {
+                Wave3.PitCrews.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos - Fwd * 180.0, FVector::OneVector);
+                Wave3.TyreTrolleys.Emplace(FRotator(0.0, Yaw + 90.0, 0.0), GroundPos + Fwd * 170.0, FVector::OneVector);
+            }
+            else
+            {
+                Wave3.NitrogenCarts.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + Fwd * 150.0, FVector::OneVector);
+            }
+        }
+
+        // Track 3.1 Wave 2: Flag marshals at marshal posts, telephoto photographers behind corner barriers,
+        // straight-line stormwater catch basins at drainage low points & Ardennes bracken/fallen-log breakup!
+        for (int32 Bi = 0; Bi < Survey.Bends.Num(); ++Bi)
+        {
+            const FBendSpec& B = Survey.Bends[Bi];
+            const int32 OuterSide = B.SignedAngleRad > 0.0 ? -1 : +1;
+            const double MidM = 0.5 * (B.EntryCm + B.ExitCm) * 0.01;
+            const int32 Row = Survey.SampleIndex(WrapStationCm(MidM));
+            const double Wall = Survey.Wall(Row, OuterSide > 0 ? 1 : 0);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            const double FaceTrackYaw = Yaw + (OuterSide > 0 ? 180.0 : 0.0);
+            FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(OuterSide) * (Wall + ((Bi % 2) == 0 ? 250.0 : 175.0)), 0.0);
+            Pos.Z = FMath::Max(Pos.Z, EvalTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z));
+            if ((Bi % 2) == 0)
+                Wave3.FlagMarshals.Emplace(FRotator(0.0, FaceTrackYaw, 0.0), Pos, FVector::OneVector);
+            else
+                Wave3.Photographers.Emplace(FRotator(0.0, FaceTrackYaw + double(OuterSide) * 16.0, 0.0), Pos, FVector::OneVector);
+        }
+        for (double BasinStM : { 740.0, 1420.0, 1940.0, 2680.0, 3480.0, 4120.0, 5240.0, 6180.0, 6820.0 })
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(BasinStM));
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            for (int32 SideSign : {-1, +1})
+            {
+                const FVector BPos = SpaRoadOffsetSurface(Survey, Row, double(SideSign) * (Survey.Width(Row) + 114.0), -0.45);
+                Wave3.StormCatchBasins.Emplace(FRotator(0.0, Yaw, 0.0), BPos, FVector::OneVector);
+            }
+        }
+        // Ardennes fallen mossy spruce logs + bracken fern breakup along woodland verge corridors
+        FRandomStream BrackenRng(700431);
+        for (double StM = 760.0; StM <= 6480.0; StM += 52.0)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+            {
+                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+                const double BackCm = Survey.Wall(Row, SideIdx) + BrackenRng.FRandRange(650.0, 1650.0);
+                FVector Pt = SpaRoadOffsetSurface(Survey, Row, double(SideSign) * BackCm, 0.0);
+                if (SpaMask.bBuilt && SpaMask.SampleFlags(Pt.X, Pt.Y) != 0u) continue;
+                Pt.Z = EvalTerrainZCm(Survey, TerrainEval, Pt.X, Pt.Y, Pt.Z) - 6.0;
+                const double Sc = BrackenRng.FRandRange(0.85, 1.32);
+                Wave3.SpaArdennesBracken.Emplace(FRotator(0.0, BrackenRng.FRandRange(0.0, 360.0), 0.0), Pt, FVector(Sc, Sc, Sc));
+            }
         }
     }
 
@@ -1275,7 +1349,7 @@ void BuildSpaScenery(
         Track, VisualRoot, PitExitLights, 90000, 130000, TEXT("SpaScenery"));
     TourTrackLiveSignals::PublishDynamicTimingTowersISM(
         Track, VisualRoot, FiaTimingTowers, 0, 0, TEXT("SpaScenery"));
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaPitWallStand.SM_SpaPitWallStand"),         PitWallStands, true, 0, 0, false, false);
+    // Track 3.1 Wave 2: Legacy SM_SpaPitWallStand retired in favor of beveled ArchKit Wave3.PitWallShelters!
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaPitSpeedSign_80.SM_SpaPitSpeedSign_80"),   PitSpeedSigns, true, 75000, 105000, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaStartLightPod.SM_SpaStartLightPod"),       StartPods, true, 0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaArmcoPostReflector.SM_SpaArmcoPostReflector"), ArmcoPosts, false, 45000, 70000, false, false);

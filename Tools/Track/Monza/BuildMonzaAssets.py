@@ -298,12 +298,24 @@ def build_textures() -> None:
 # ---------------------------------------------------------------------------
 def build_brake_boards() -> None:
     for dist in (200, 150, 100, 50):
-        b = ObjBuilder()
-        # Foam/composite FIA distance board (150 cm wide x 108 cm tall x 12 cm thick)
-        b.add_box("BoardEdge", 0.0, 0.0, 62.0, 12.0, 150.0, 108.0, front_x_mat=f"BoardFace_{dist}", back_x_mat=f"BoardFace_{dist}")
-        b.add_box("DarkSteel", 0.0, -56.0, 6.0, 22.0, 14.0, 12.0)
-        b.add_box("DarkSteel", 0.0, +56.0, 6.0, 22.0, 14.0, 12.0)
-        b.save(f"SM_MonzaBrakeBoard_{dist}.obj")
+        b = ArchMeshBuilder(f"SM_MonzaBrakeBoard_{dist}")
+        # Track 3.1 Wave 3: Beveled knockable FIA distance board (exact outer bounds 12 x 150 x 108 cm, 3.8 kg preserved!)
+        b.add_beveled_box("BoardEdge", 0.0, 0.0, 62.0, 11.4, 150.0, 108.0, 1.4)
+        b.add_quad(
+            f"BoardFace_{dist}",
+            (-6.0, +73.5, 9.5), (-6.0, -73.5, 9.5), (-6.0, -73.5, 114.5), (-6.0, +73.5, 114.5),
+            (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0),
+            (-1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (-1.0, 0.0, 0.0),
+        )
+        b.add_quad(
+            f"BoardFace_{dist}",
+            (+6.0, -73.5, 9.5), (+6.0, +73.5, 9.5), (+6.0, +73.5, 114.5), (+6.0, -73.5, 114.5),
+            (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0),
+            (+1.0, 0.0, 0.0), (+1.0, 0.0, 0.0), (+1.0, 0.0, 0.0), (+1.0, 0.0, 0.0),
+        )
+        b.add_beveled_box("DarkSteel", 0.0, -56.0, 6.0, 22.0, 14.0, 12.0, 0.8)
+        b.add_beveled_box("DarkSteel", 0.0, +56.0, 6.0, 22.0, 14.0, 12.0, 0.8)
+        b.save_obj(OUT / f"SM_MonzaBrakeBoard_{dist}.obj")
 
     # T1 escape-road polystyrene chicane bollard (110 cm tall x 42 cm wide, lightweight 3.8 kg knockable)
     b = ObjBuilder()
@@ -400,32 +412,88 @@ def build_sopraelevata_bridge() -> None:
     rep = b.save_obj(OUT / "SM_MonzaOvalBridge.obj")
     print(f"  SM_MonzaOvalBridge.obj ({rep.triangle_count} tris, TrackArchKit 1955 Sopraelevata, soffit=680 cm, deck=95 cm)")
 
-    # Track 3.0 Wave 2: Historic Parallel Banking Remnant east of Main Straight
-    # True curved ~30 deg parabolic Sopraelevata cross-section (replaces flat single slab!)
+    # Track 3.1 Wave 3: Historic Parallel Banking Remnant east of Main Straight
+    # Upgraded to a smoothly curved longitudinal parabolic sweep (R = 280 m sweeping along X,
+    # 11 deg lower apron curving smoothly to 33 deg upper crest, pure visual NoCollision!).
     r = ArchMeshBuilder("SM_MonzaOvalBanking")
-    # Parabolic banked profile across Y = -920..+920 cm (11 deg lower apron curving smoothly to 33 deg upper crest!)
-    bank_pts: list[tuple[float, float]] = []
     segs_b = 10
-    for i in range(segs_b + 1):
-        t = i / float(segs_b)  # 0 (low -Y) .. 1 (high +Y)
-        by = -920.0 + t * 1840.0
-        bz = 140.0 + 790.0 * (t ** 1.48)
-        bank_pts.append((by, bz))
-    for i in range(segs_b, -1, -1):
-        by, bz = bank_pts[i]
-        bank_pts.append((by, bz - 78.0))
-    r.add_extruded_profile("OvalDeck", bank_pts, -4500.0, +4500.0, closed=True, cap_ends=True, smooth_profile=True)
-    # Upper historic concrete parapet wall + double-tier galvanized safety railing!
-    r.add_beveled_box("HistoricConcrete", 0.0, +900.0, 995.0, 9000.0, 78.0, 185.0, BEVEL_CONCRETE_CM)
-    r.add_tube("GalvSteel", (-4480.0, +900.0, 1138.0), (+4480.0, +900.0, 1138.0), 4.2, segs=8)
-    r.add_tube("GalvSteel", (-4480.0, +900.0, 1190.0), (+4480.0, +900.0, 1190.0), 5.0, segs=8)
-    for px in range(-4000, 4001, 500):
-        # Supporting 1955 reinforced-concrete bents & tie beams beneath the parabolic curve
-        if px % 1000 == 0:
-            r.add_beveled_box("HistoricConcrete", float(px), +640.0, 320.0, 118.0, 118.0, 1020.0, BEVEL_CONCRETE_CM)
-            r.add_beveled_box("HistoricConcrete", float(px), +40.0, 150.0, 118.0, 118.0, 620.0, BEVEL_CONCRETE_CM)
-            r.add_beveled_box("Concrete", float(px), +340.0, 210.0, 76.0, 720.0, 68.0, BEVEL_CONCRETE_CM)
-            r.add_tube("GalvSteel", (float(px), +900.0, 1088.0), (float(px), +900.0, 1194.0), 3.6, segs=6)
+    segs_x = 18
+    r_arc = 28000.0  # 280 m longitudinal curve radius (historic Sopraelevata Curva Sud / Nord curvature)
+    half_theta = 4500.0 / r_arc
+
+    def bank_cross_section():
+        pts = []
+        for i in range(segs_b + 1):
+            t = i / float(segs_b)
+            by = -920.0 + t * 1840.0
+            bz = 140.0 + 790.0 * (t ** 1.48)
+            pts.append((by, bz))
+        for i in range(segs_b, -1, -1):
+            by, bz = pts[i]
+            pts.append((by, bz - 78.0))
+        return pts
+
+    prof = bank_cross_section()
+    n_prof = len(prof)
+    rings = []
+    for ix in range(segs_x + 1):
+        u = ix / float(segs_x)
+        th = -half_theta + 2.0 * half_theta * u
+        cx = r_arc * math.sin(th)
+        cy = r_arc * (1.0 - math.cos(th))  # Gentle +Y outward curve at ends (+362 cm at x=+/-45 m)
+        nx, ny = -math.sin(th), math.cos(th)  # Local cross-section +Y radial direction
+        ring = []
+        for (by, bz) in prof:
+            ring.append((cx + nx * by, cy + ny * by, bz))
+        rings.append(ring)
+
+    for ix in range(segs_x):
+        u0 = ix * (9000.0 / segs_x) / 300.0
+        u1 = (ix + 1) * (9000.0 / segs_x) / 300.0
+        for ip in range(n_prof):
+            ipn = (ip + 1) % n_prof
+            v0 = ip / float(n_prof) * 6.0
+            v1 = (ip + 1) / float(n_prof) * 6.0
+            r.add_quad(
+                "OvalDeck",
+                rings[ix][ip], rings[ix + 1][ip], rings[ix + 1][ipn], rings[ix][ipn],
+                (u0, v0), (u1, v0), (u1, v1), (u0, v1),
+            )
+    # Close longitudinal start/end caps
+    for end_ring, flip in ((rings[0], True), (rings[-1], False)):
+        for i in range(segs_b):
+            p0, p1 = end_ring[i], end_ring[i + 1]
+            p2, p3 = end_ring[2 * segs_b + 1 - (i + 1)], end_ring[2 * segs_b + 1 - i]
+            if flip:
+                r.add_quad("HistoricConcrete", p0, p3, p2, p1, (0, 0), (1, 0), (1, 1), (0, 1))
+            else:
+                r.add_quad("HistoricConcrete", p0, p1, p2, p3, (0, 0), (1, 0), (1, 1), (0, 1))
+
+    # Curved upper historic concrete parapet wall + double-tier galvanized safety railing + pier bents!
+    for ix in range(segs_x):
+        th0 = -half_theta + 2.0 * half_theta * (ix / float(segs_x))
+        th1 = -half_theta + 2.0 * half_theta * ((ix + 1) / float(segs_x))
+        th_m = 0.5 * (th0 + th1)
+        p0x = r_arc * math.sin(th0) - math.sin(th0) * 900.0
+        p0y = r_arc * (1.0 - math.cos(th0)) + math.cos(th0) * 900.0
+        p1x = r_arc * math.sin(th1) - math.sin(th1) * 900.0
+        p1y = r_arc * (1.0 - math.cos(th1)) + math.cos(th1) * 900.0
+        seg_len = math.hypot(p1x - p0x, p1y - p0y) + 18.0
+        r.add_beveled_box("HistoricConcrete", 0.5 * (p0x + p1x), 0.5 * (p0y + p1y), 995.0,
+                          seg_len, 78.0, 185.0, BEVEL_CONCRETE_CM, yaw_z_deg=math.degrees(th_m))
+        r.add_tube("GalvSteel", (p0x, p0y, 1138.0), (p1x, p1y, 1138.0), 4.2, segs=8)
+        r.add_tube("GalvSteel", (p0x, p0y, 1190.0), (p1x, p1y, 1190.0), 5.0, segs=8)
+        if ix % 2 == 0:
+            r.add_tube("GalvSteel", (p0x, p0y, 1088.0), (p0x, p0y, 1194.0), 3.6, segs=6)
+            cx0 = r_arc * math.sin(th0)
+            cy0 = r_arc * (1.0 - math.cos(th0))
+            nx0, ny0 = -math.sin(th0), math.cos(th0)
+            r.add_beveled_box("HistoricConcrete", cx0 + nx0 * 640.0, cy0 + ny0 * 640.0, 320.0,
+                              118.0, 118.0, 1020.0, BEVEL_CONCRETE_CM, yaw_z_deg=math.degrees(th0))
+            r.add_beveled_box("HistoricConcrete", cx0 + nx0 * 40.0, cy0 + ny0 * 40.0, 150.0,
+                              118.0, 118.0, 620.0, BEVEL_CONCRETE_CM, yaw_z_deg=math.degrees(th0))
+            r.add_beveled_box("Concrete", cx0 + nx0 * 340.0, cy0 + ny0 * 340.0, 210.0,
+                              76.0, 720.0, 68.0, BEVEL_CONCRETE_CM, yaw_z_deg=math.degrees(th0))
     r.save_obj(OUT / "SM_MonzaOvalBanking.obj")
 
 
@@ -471,8 +539,11 @@ def build_landmarks() -> None:
     b.add_beveled_box("ArchGlass", 0.0, -1025.0, 665.0, 14200.0, 28.0, 340.0, BEVEL_TRIM_CM)
     for mx in range(-6900, 7000, 380):
         b.add_beveled_box("DarkSteel", float(mx), -1044.0, 665.0, 16.0, 32.0, 360.0, 1.0)
-    # Cantilevered Italian roof canopy + space-frame support struts + Pit Banner + Tricolore fascia
+    # Cantilevered Italian roof canopy + TrimSheet v2 soffit/fascia/louvers + Pit Banner + Tricolore fascia
     b.add_beveled_box("WhiteSteel", 0.0, -280.0, 882.0, 14840.0, 3160.0, 64.0, BEVEL_STEEL_CM)
+    b.add_trim_quad("TrimWeathered", (-7400.0, -1810.0, 846.0), (+7400.0, -1810.0, 846.0), (+7400.0, -1040.0, 846.0), (-7400.0, -1040.0, 846.0), "acoustic_soffit", 28.0)
+    b.add_trim_quad("TrimWeathered", (-7410.0, -1856.0, 852.0), (+7410.0, -1856.0, 852.0), (+7410.0, -1856.0, 922.0), (-7410.0, -1856.0, 922.0), "folded_aluminum", 28.0)
+    b.add_trim_quad("TrimWeathered", (-7180.0, -1036.0, 785.0), (+7180.0, -1036.0, 785.0), (+7180.0, -1036.0, 846.0), (-7180.0, -1036.0, 846.0), "deep_louver", 24.0)
     b.add_beveled_box("DarkSteel", 0.0, -1820.0, 862.0, 14640.0, 42.0, 146.0, BEVEL_TRIM_CM, face_mats={"-y": "PitBanner"})
     b.add_beveled_box("MonzaGreen", -4820.0, -1848.0, 948.0, 4820.0, 26.0, 34.0, BEVEL_TRIM_CM)
     b.add_beveled_box("WhiteSteel", 0.0, -1848.0, 948.0, 4820.0, 26.0, 34.0, BEVEL_TRIM_CM)
@@ -578,6 +649,22 @@ def build_landmarks() -> None:
             0.0, 0.5 * (roof_front_y + roof_back_y), 0.5 * (roof_front_z + roof_back_z) + 28.0,
             width_cm + 160.0, (roof_back_y - roof_front_y) + 80.0, 52.0,
             BEVEL_STEEL_CM, pitch_x_deg=pitch_deg,
+        )
+        s.add_trim_quad(
+            "TrimWeathered",
+            (-width_cm * 0.5 - 60.0, roof_front_y, roof_front_z - 2.0),
+            (+width_cm * 0.5 + 60.0, roof_front_y, roof_front_z - 2.0),
+            (+width_cm * 0.5 + 60.0, roof_back_y, roof_back_z - 2.0),
+            (-width_cm * 0.5 - 60.0, roof_back_y, roof_back_z - 2.0),
+            "acoustic_soffit", max(8.0, width_cm / 400.0),
+        )
+        s.add_trim_quad(
+            "TrimWeathered",
+            (-width_cm * 0.5 - 70.0, roof_front_y - 42.0, roof_front_z - 36.0),
+            (+width_cm * 0.5 + 70.0, roof_front_y - 42.0, roof_front_z - 36.0),
+            (+width_cm * 0.5 + 70.0, roof_front_y - 42.0, roof_front_z + 72.0),
+            (-width_cm * 0.5 - 70.0, roof_front_y - 42.0, roof_front_z + 72.0),
+            "folded_aluminum", max(8.0, width_cm / 400.0),
         )
         s.add_beveled_box(fascia_mat, 0.0, roof_front_y - 18.0, roof_front_z + 18.0, width_cm + 160.0, 44.0, 108.0, BEVEL_TRIM_CM)
         s.save_obj(OUT / filename)
@@ -718,11 +805,18 @@ def build_furniture_and_proxy() -> None:
     b.add_box("DrainSump", 0.0, 0.0, -2.0, 120.0, 40.0, 6.0)
     b.save("SM_MonzaDrainageGrate.obj")
 
-    # Tyre Conveyor Belt (beveled ribbed FIA rubber barrier belt + steel clamping straps!)
+    # Tyre Conveyor Belt (Track 3.1 Wave 3: beveled ribbed FIA rubber belt + steel straps + nested 3D tyre stacks!)
     b = ArchMeshBuilder("SM_MonzaTyreConveyorBelt")
     b.add_beveled_box("RubberBelt", 0.0, 0.0, 58.0, 18.0, 420.0, 112.0, 2.2)
+    b.add_beveled_box("MonzaRed", -10.2, -105.0, 104.0, 2.8, 204.0, 10.0, 0.6)
+    b.add_beveled_box("WhiteSteel", -10.2, +105.0, 104.0, 2.8, 204.0, 10.0, 0.6)
     for ry in (-160.0, -54.0, +54.0, +160.0):
         b.add_beveled_box("GalvSteel", -10.0, ry, 58.0, 4.0, 10.0, 106.0, 0.5)
+    # 3D nested cylindrical rubber tyre stacks visibly crowning behind the 420 cm belt (+X side behind belt)
+    for ty in (-165.0, -99.0, -33.0, +33.0, +99.0, +165.0):
+        for tz0, tz1 in ((0.0, 35.0), (36.0, 71.0), (72.0, 114.0)):
+            b.add_tube("RubberBelt", (+38.0, ty, tz0), (+38.0, ty, tz1), 31.0, segs=12)
+        b.add_tube("DrainSump", (+38.0, ty, 113.0), (+38.0, ty, 115.0), 17.5, segs=10)
     b.save_obj(OUT / "SM_MonzaTyreConveyorBelt.obj")
 
     # Low-Poly Opaque Canopy Reflection Proxy (~192 tris, 28 m x 10 m x 13 m faceted broadleaf canopy mound)

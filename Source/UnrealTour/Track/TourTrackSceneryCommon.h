@@ -13,9 +13,30 @@ namespace TourCircuit
 {
 
 // ============================================================================
-// Unity-build-safe Fixed-Function Nanite WPO disable distance (cm).
+// Unity-build-safe Fixed-Function Nanite WPO disable distance (cm) &
+// Named Far-Sector Cull Bounds (cm, aligned with Performance 2.3A 1200-1600 m).
 // ============================================================================
 inline constexpr int32 TrackFixedFunctionNaniteWpoDisableDistanceCm = 1;
+
+namespace TrackCullBounds
+{
+    inline constexpr int32 HeroLandmarkStartCm      = 120000; // 1200 m
+    inline constexpr int32 HeroLandmarkEndCm        = 160000; // 1600 m
+    inline constexpr int32 PitShelterStartCm        =  85000; //  850 m
+    inline constexpr int32 PitShelterEndCm          = 125000; // 1250 m
+    inline constexpr int32 OperationalFigureStartCm =  35000; //  350 m
+    inline constexpr int32 OperationalFigureEndCm   =  62000; //  620 m
+    inline constexpr int32 PitMicroPropStartCm      =  38000; //  380 m
+    inline constexpr int32 PitMicroPropEndCm        =  68000; //  680 m
+    inline constexpr int32 PitNumberBoardStartCm    =  55000; //  550 m
+    inline constexpr int32 PitNumberBoardEndCm      =  92000; //  920 m
+    inline constexpr int32 CatchBasinStartCm        =  28000; //  280 m
+    inline constexpr int32 CatchBasinEndCm          =  48000; //  480 m
+    inline constexpr int32 BiomeMicroPropStartCm    =  42000; //  420 m
+    inline constexpr int32 BiomeMicroPropEndCm      =  76000; //  760 m
+    inline constexpr int32 ArmcoWBeamStartCm        = 105000; // 1050 m
+    inline constexpr int32 ArmcoWBeamEndCm          = 145000; // 1450 m
+} // namespace TrackCullBounds
 
 // ============================================================================
 // Named FIA Visual Palette Constants (eliminates scattered FLinearColor magic numbers)
@@ -301,6 +322,25 @@ struct FWave3TrackDetails
     TArray<FTransform> SkylineTechParks;
     TArray<FTransform> SkylineBrianzaRidges;
 
+    // Track 3.1 Wave 2 & 3: Operational Human Presence, Pit-Lane Micro-Equipment, Shelters,
+    // Stormwater Catch Basins, Biome Micro-Breakup & Pure-Visual Architectural Trim Overlays
+    // (strictly fixed-function zero-WPO Nanite, 0 dynamic lights, NoCollision!)
+    TArray<FTransform> FlagMarshals;
+    TArray<FTransform> Photographers;
+    TArray<FTransform> PitEngineers;
+    TArray<FTransform> PitCrews;
+    TArray<FTransform> TyreTrolleys;
+    TArray<FTransform> NitrogenCarts;
+    TArray<FTransform> PitNumberBoardXforms;
+    TArray<float>      PitNumberBoardIndices; // 0..19 -> pit boxes 01..20
+    TArray<FTransform> PitWallShelters;
+    TArray<FTransform> StormCatchBasins;
+    TArray<FTransform> SpaArdennesBracken;
+    TArray<FTransform> MonzaParkRailings;
+    TArray<FTransform> MonzaEstateArches;
+    TArray<FTransform> SilverstoneWingOverlays;
+    TArray<FTransform> SilverstoneGantryOverlays;
+
     // Diagnostic telemetry for Tecpro zero-intrusion verification
     double MaxTecproIntrusionCm = 0.0;
 
@@ -308,6 +348,12 @@ struct FWave3TrackDetails
     {
         CornerSignXforms.Add(Xf);
         CornerSignIndices.Add(float(FMath::Clamp(TurnNumber1Based - 1, 0, 19)));
+    }
+
+    void AddPitNumberBoard(const FTransform& Xf, int32 BoxNumber1Based)
+    {
+        PitNumberBoardXforms.Add(Xf);
+        PitNumberBoardIndices.Add(float(FMath::Clamp(BoxNumber1Based - 1, 0, 19)));
     }
 };
 

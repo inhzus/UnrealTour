@@ -1161,8 +1161,84 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
     for (int32 I = 0; I < 8; ++I)
     {
         const double X = -9600.0 + double(I) * 2650.0;
+        const double GZ = Elev.GroundElevationCm(X, -8440.0);
         Plants.PitWallShelters.Emplace(FRotator(0.0, 180.0, 0.0),
-            FVector(X, -8440.0, Elev.GroundElevationCm(X, -8440.0) - 1.4), FVector(1.0, 1.0, 1.05));
+            FVector(X, -8440.0, GZ - 1.4), FVector(1.0, 1.0, 1.05));
+        // Track 3.1 Wave 2: Race engineers seated/standing behind each Hamilton Straight pit-wall shelter
+        Plants.Wave3.PitEngineers.Emplace(FRotator(0.0, 180.0, 0.0), FVector(X - 110.0, -8365.0, GZ), FVector::OneVector);
+        Plants.Wave3.PitEngineers.Emplace(FRotator(0.0, 180.0, 0.0), FVector(X + 110.0, -8365.0, GZ), FVector::OneVector);
+    }
+
+    // Track 3.1 Wave 2: Pit-lane crew silhouettes, tyre-warmer trolleys, nitrogen bottle carts &
+    // overhead illuminated pit-box number boards 01-20 along The Wing garage apron (Y = -7715.. -7880, NoCollision!)
+    for (int32 Box = 1; Box <= 20; ++Box)
+    {
+        const double GX = -9300.0 + double(Box - 1) * 1200.0;
+        const double ApronY = -7845.0;
+        const double GZ = Elev.GroundElevationCm(GX, ApronY);
+        Plants.Wave3.AddPitNumberBoard(
+            FTransform(FRotator(0.0, 180.0, 0.0), FVector(GX, -7725.0, GZ + 415.0), FVector::OneVector),
+            Box);
+        if ((Box % 2) == 1)
+        {
+            Plants.Wave3.PitCrews.Emplace(FRotator(0.0, 180.0, 0.0), FVector(GX - 170.0, ApronY, GZ), FVector::OneVector);
+            Plants.Wave3.TyreTrolleys.Emplace(FRotator(0.0, 90.0, 0.0), FVector(GX + 185.0, ApronY + 20.0, GZ), FVector::OneVector);
+        }
+        else
+        {
+            Plants.Wave3.NitrogenCarts.Emplace(FRotator(0.0, 180.0, 0.0), FVector(GX + 155.0, ApronY + 15.0, GZ), FVector::OneVector);
+        }
+    }
+
+    // Track 3.1 Wave 3: Pure-visual NoCollision architectural trim overlays on The Wing & Hamilton Straight Gantry
+    // (strictly preserves Silverstone Venue.bin collision unchanged!).
+    for (int32 Seg = 0; Seg < 4; ++Seg)
+    {
+        const double WX = -7800.0 + double(Seg) * 7200.0;
+        const double WY = -7715.0;
+        const double GZ = Elev.GroundElevationCm(WX, WY);
+        Plants.Wave3.SilverstoneWingOverlays.Emplace(FRotator(0.0, 180.0, 0.0), FVector(WX, WY, GZ), FVector::OneVector);
+    }
+    {
+        // Align non-colliding open-lattice Hamilton Straight gantry truss flush onto Silverstone L41 gantry
+        // (X = +6 cm, Y = -9820 cm, Z = local ground - 65 cm -> wraps L41 Z=667..747 cm without blocking blue banner!)
+        const double GX = 6.0;
+        const double GY = -9820.0;
+        const double GZ = Elev.GroundElevationCm(GX, GY) - 65.0;
+        Plants.Wave3.SilverstoneGantryOverlays.Emplace(FRotator::ZeroRotator, FVector(GX, GY, GZ), FVector::OneVector);
+    }
+
+    // Track 3.1 Wave 2: Flag marshals at major corners, telephoto photographers behind outer barriers,
+    // and straight-line stormwater catch basins at drainage low points (NoCollision, bCastShadow=false).
+    for (int32 Bi = 0; Bi < Course.Bends.Num(); ++Bi)
+    {
+        const FBend& B = Course.Bends[Bi];
+        const int32 OuterSide = B.SignedAngle > 0.0 ? -1 : +1;
+        const double MidM = 0.5 * (B.Entry + B.Exit) * 0.01;
+        const int32 K = Course.Sample(MidM * 100.0);
+        const double Wall = Course.Wall(K, OuterSide > 0 ? 1 : 0);
+        const double TrackYaw = Course.Along(K).Rotation().Yaw;
+        const double FaceTrackYaw = TrackYaw + (OuterSide > 0 ? 180.0 : 0.0);
+        if ((Bi % 2) == 0)
+        {
+            const FVector MPos = GroundAt(Course.Offset(K, double(OuterSide) * (Wall + 255.0), 0.0), FieldHeight);
+            Plants.Wave3.FlagMarshals.Emplace(FRotator(0.0, FaceTrackYaw, 0.0), MPos, FVector::OneVector);
+        }
+        else
+        {
+            const FVector PPos = GroundAt(Course.Offset(K, double(OuterSide) * (Wall + 175.0), 0.0), FieldHeight);
+            Plants.Wave3.Photographers.Emplace(FRotator(0.0, FaceTrackYaw + double(OuterSide) * 18.0, 0.0), PPos, FVector::OneVector);
+        }
+    }
+    for (double BasinStM : { 120.0, 560.0, 1280.0, 2240.0, 3120.0, 4180.0, 4620.0, 5180.0, 5640.0 })
+    {
+        const int32 K = Course.Sample(BasinStM * 100.0);
+        const double Yaw = Course.Along(K).Rotation().Yaw;
+        for (int32 SideSign : {-1, +1})
+        {
+            const FVector BPos = Course.OffsetSurface(K, double(SideSign) * (Course.Width(K) + 114.0), -0.40);
+            Plants.Wave3.StormCatchBasins.Emplace(FRotator(0.0, Yaw, 0.0), BPos, FVector::OneVector);
+        }
     }
 
     // Hilton Garden Inn L23 track-facing 3D balcony & glazing bays (X = -5600..+5600, 5 x 24 m bays = 120 m)
@@ -1884,16 +1960,23 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
                              Random.FRandRange(130., 230.), false);
             }
         }
-        // Track 1.1 Wave 1: 1 offline-merged 4-5 m composite woodland-edge cluster per exposed tree root
-        if (!bFarSite && Dist < 8200. && (!GroundMask || GroundMask->SampleFlags(Site.X, Site.Y) == 0u))
+        // Track 3.1 Wave 2: Raise Silverstone understory cluster cap from 420 -> 1,600 for lush woodland edges
+        if (!bFarSite && Dist < 18000. && (!GroundMask || GroundMask->SampleFlags(Site.X, Site.Y) == 0u))
         {
-            const int32 TotalClusters = Plants.Wave3.UnderstoryClusterA.Num()
-                + Plants.Wave3.UnderstoryClusterB.Num() + Plants.Wave3.UnderstoryClusterC.Num();
-            if (TotalClusters < 420)
+            for (int32 Cl = 0; Cl < 3; ++Cl)
             {
-                const double CS = Random.FRandRange(0.88, 1.24);
+                const int32 TotalClusters = Plants.Wave3.UnderstoryClusterA.Num()
+                    + Plants.Wave3.UnderstoryClusterB.Num() + Plants.Wave3.UnderstoryClusterC.Num();
+                if (TotalClusters >= 1600) break;
+                const double Ang = Random.FRandRange(0.0, TWO_PI);
+                const double Rad = (Cl == 0) ? Random.FRandRange(40.0, 140.0) : Random.FRandRange(180.0, 460.0);
+                const double CX = Site.X + FMath::Cos(Ang) * Rad;
+                const double CY = Site.Y + FMath::Sin(Ang) * Rad;
+                if (GroundMask && GroundMask->SampleFlags(CX, CY) != 0u) continue;
+                const double CZ = TerrainSurfaceZCm(CX, CY, GroundMask, Dist, bIn) + 6.0;
+                const double CS = Random.FRandRange(0.86, 1.26);
                 const FTransform CXf(FRotator(0.0, Random.FRandRange(0.0, 360.0), 0.0),
-                    FVector(Site.X, Site.Y, Root.Z + 6.0), FVector(CS, CS, Random.FRandRange(0.86, 1.16)));
+                    FVector(CX, CY, CZ), FVector(CS, CS, Random.FRandRange(0.86, 1.18)));
                 const float PickC = Random.FRand();
                 if (PickC < 0.36f) Plants.Wave3.UnderstoryClusterA.Add(CXf);
                 else if (PickC < 0.68f) Plants.Wave3.UnderstoryClusterB.Add(CXf);

@@ -57,15 +57,24 @@ def build_tecpro_barrier() -> ArchMeshBuilder:
         # Main blow-molded beveled HDPE barrier block
         b.add_beveled_box(tmat, tx, 0.0, block_h * 0.5, block_l - 3.5, block_d, block_h, 4.4)
         # 3 front horizontal energy-absorption compression ribs facing track (-Y in OBJ)
+        # Strictly within block_d/2 + 1.8 cm outer envelope -> MaxTecproIntrusionCm == 0.00 cm!
         for rz in (24.0, 52.0, 80.0):
             b.add_beveled_box(tmat, tx, -(block_d * 0.5 + 1.8), rz, block_l - 12.0, 4.8, 10.5, 1.4)
+        # Track 3.1 Wave 3: Twin horizontal nylon tie-down cinch straps + galvanized tension buckles
+        # recessed flush along front/rear faces (strictly <= block_d/2 + 1.6 cm -> 0.00 cm intrusion!).
+        for bz in (36.0, 72.0):
+            b.add_beveled_box("DarkSteel", tx, -(block_d * 0.5 + 0.9), bz, block_l - 2.0, 1.8, 4.6, 0.4)
+            b.add_beveled_box("DarkSteel", tx, +(block_d * 0.5 + 0.9), bz, block_l - 2.0, 1.8, 4.6, 0.4)
+            b.add_beveled_box("GalvSteel", tx, -(block_d * 0.5 + 1.2), bz, 11.0, 2.2, 6.8, 0.5)
         # Top recessed lifting pocket & twin black high-tensile nylon linking straps
         for sx in (tx - 32.0, tx + 32.0):
             b.add_beveled_box("DarkSteel", sx, 0.0, block_h + 0.8, 9.0, block_d + 2.4, 2.6, 0.6)
             b.add_beveled_box("DarkSteel", sx, -(block_d * 0.5 + 1.2), block_h * 0.5, 7.5, 2.6, block_h - 6.0, 0.5)
-        # Vertical interlocking knuckle hinge pin between blocks
+        # Vertical interlocking knuckle hinge pin & recessed joint collar between blocks
         b.add_tube("GalvSteel", (tx + block_l * 0.5 - 1.5, -18.0, 12.0), (tx + block_l * 0.5 - 1.5, -18.0, block_h - 10.0), 3.4, segs=8)
         b.add_tube("GalvSteel", (tx + block_l * 0.5 - 1.5, +18.0, 12.0), (tx + block_l * 0.5 - 1.5, +18.0, block_h - 10.0), 3.4, segs=8)
+        for kz in (26.0, 56.0, 86.0):
+            b.add_beveled_box("DarkSteel", tx + block_l * 0.5 - 1.5, 0.0, kz, 4.6, 44.0, 9.0, 0.8)
         # Rear base anchor skid pad
         b.add_beveled_box("RubberPad", tx, 0.0, 3.0, block_l - 8.0, block_d + 6.0, 6.0, 1.0)
     return b

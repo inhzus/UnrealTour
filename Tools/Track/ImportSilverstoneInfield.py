@@ -82,6 +82,8 @@ def build_infield_instances():
             edit.set_material_instance_scalar_parameter_value(mi, "Metallic", metal)
             edit.set_material_instance_scalar_parameter_value(mi, "Specular", spec)
             edit.set_material_instance_vector_parameter_value(mi, "Emissive", u.LinearColor(*emis, 1.0))
+            if name == "Screen":
+                edit.set_material_instance_scalar_parameter_value(mi, "DuskEmissiveBoost", 1.5)
             edit.set_material_instance_scalar_parameter_value(mi, "DetailTileM", tile_m)
             edit.set_material_instance_scalar_parameter_value(mi, "NormalStrength", nstr)
             edit.set_material_instance_scalar_parameter_value(mi, "DetailRoughBase", rbase)
@@ -96,6 +98,9 @@ def build_infield_instances():
         edit.update_material_instance(mi)
         assert assets.save_loaded_asset(mi, False)
         out[name] = mi
+    trim_weathered = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_TrimWeathered")
+    if trim_weathered:
+        out["TrimWeathered"] = trim_weathered
     u.log("Reparented all Silverstone MI_Infield_* onto M_TrackArchWeathered & M_TrackGlassParallax")
     return out
 

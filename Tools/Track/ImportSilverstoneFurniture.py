@@ -7,7 +7,13 @@ Run after BuildSilverstoneFurniture.py:
 """
 
 from pathlib import Path
+import sys
 import unreal as u
+
+_TRACK_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TRACK_TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TRACK_TOOLS_DIR)
+from TrackWetnessHelper import apply_trackside_wetness
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "Saved" / "SilverstoneFurniture"
@@ -155,16 +161,46 @@ def make_catch_fence_wire_mi():
     return mi
 
 
-def make_textured_mat(name, tex, rough=0.48, metal=0.0, spec=0.48, emissive_scale=0.0, folder=DEST):
+def make_textured_mat(name, tex, rough=0.48, metal=0.0, spec=0.48, emissive_scale=0.0, dusk_emissive_boost=0.0, folder=DEST):
     mat = new_material(folder, name)
     mat.set_editor_property("two_sided", False)
     ts = node(mat, "TextureSample", -560, -180, texture=tex,
               sampler_type=u.MaterialSamplerType.SAMPLERTYPE_COLOR, sampler_source=WRAP)
-    out(ts, "BASE_COLOR", "RGB")
-    out(node(mat, "Constant", -420, 40, r=rough), "ROUGHNESS")
-    out(node(mat, "Constant", -420, 160, r=metal), "METALLIC")
-    out(node(mat, "Constant", -420, 280, r=spec), "SPECULAR")
-    if emissive_scale > 0.0:
+    dry_r = node(mat, "Constant", -420, 40, r=rough)
+    dry_m = node(mat, "Constant", -420, 160, r=metal)
+    dry_s = node(mat, "Constant", -420, 280, r=spec)
+    out(dry_m, "METALLIC")
+
+    weather_mpc = assets.load_asset("/Game/Rendering/MPC_TourWeather")
+    if weather_mpc is not None:
+        apply_trackside_wetness(
+            mat, weather_mpc, (ts, "RGB"), dry_r, dry_s, None,
+            albedo_dark=0.72, sat_boost=1.06, wet_min_rough=0.22, wet_rough_scale=0.42,
+            wet_spec=0.56, vertical_drips=True, drip_min_rough=0.18, drip_max_rough=0.26,
+            far_min_rough=0.38, connect_outputs=True,
+        )
+    else:
+        out(ts, "BASE_COLOR", "RGB")
+        out(dry_r, "ROUGHNESS")
+        out(dry_s, "SPECULAR")
+
+    venue_mpc_path = "/Game/Track/ArchKit/Materials/MPC_TrackVenueLighting"
+    venue_mpc = assets.load_asset(venue_mpc_path) if assets.does_asset_exist(venue_mpc_path) else None
+    if (emissive_scale > 0.0 or dusk_emissive_boost > 0.0) and venue_mpc is not None:
+        dusk_w = node(mat, "CollectionParameter", -560, 460, collection=venue_mpc, parameter_name="DuskEmissiveWeight")
+        p_col = u.CustomInput(); p_col.set_editor_property("input_name", "Col")
+        p_dw = u.CustomInput(); p_dw.set_editor_property("input_name", "DuskW")
+        emis_expr = node(
+            mat, "Custom", -220, 420,
+            description="Track 3.1 Dusk/Weather-scaled signage emissive",
+            inputs=[p_col, p_dw],
+            output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+            code=f"return Col * ({emissive_scale:.4f} + {dusk_emissive_boost:.4f} * saturate(DuskW));",
+        )
+        wire(ts, emis_expr, "Col", "RGB")
+        wire(dusk_w, emis_expr, "DuskW")
+        out(emis_expr, "EMISSIVE_COLOR")
+    elif emissive_scale > 0.0:
         mul = node(mat, "Multiply", -240, 400)
         wire(ts, mul, "A", "RGB")
         wire(node(mat, "Constant", -440, 460, r=emissive_scale), mul, "B")
@@ -299,7 +335,7 @@ def upgrade_bigscreen_display(bigscreen_tex):
     """Replace blank solid-grey MI_Infield_Screen on SM_BigScreen with authentic Silverstone GP LED display."""
     screen_mat = make_textured_mat(
         "M_SilverstoneBigScreen", bigscreen_tex,
-        rough=0.24, metal=0.06, spec=0.55, emissive_scale=0.68, folder=INFIELD_DEST,
+        rough=0.24, metal=0.06, spec=0.55, emissive_scale=0.68, dusk_emissive_boost=1.45, folder=INFIELD_DEST,
     )
     mesh = assets.load_asset(f"{INFIELD_DEST}/SM_BigScreen")
     assert mesh, "Missing /Game/Track/Infield/SM_BigScreen"
@@ -323,6 +359,7 @@ def main():
     t_led_green = import_texture("T_MarshalLED_Green", DEST, srgb=True)
     t_pit_mon = import_texture("T_PitWallMonitors", DEST, srgb=True)
     t_bigscreen = import_texture("T_Silverstone_BigScreen", INFIELD_DEST, srgb=True, never_stream=True)
+    t_sponsor_monza = import_texture("T_SponsorBoard_Monza", DEST, srgb=True)
 
     m_sponsor = assets.load_asset("/Game/Track/M_SponsorBoard")
     assert m_sponsor, "Missing /Game/Track/M_SponsorBoard; run CreateTrackMaterials.py first"
@@ -340,12 +377,13 @@ def main():
         "StartLightRed": make_weathered_mi("MI_Furn_StartLightRed", (0.18, 0.015, 0.015), 0.14, 0.05, 0.72, emis=(1.65, 0.08, 0.04), detail_kind="steel", tile_m=1.0, norm_str=0.10, rain=0.0, splash=0.0),
         "DrainSump": make_weathered_mi("MI_Furn_DrainSump", (0.012, 0.013, 0.014), 0.96, 0.0, 0.10, detail_kind="concrete", tile_m=1.0, norm_str=0.25, rain=0.0, splash=0.0),
         "SponsorFace": m_sponsor,
-        "BoardFace_150": make_textured_mat("M_BrakeBoard_150", t_b150, rough=0.54, spec=0.44),
-        "BoardFace_100": make_textured_mat("M_BrakeBoard_100", t_b100, rough=0.54, spec=0.44),
-        "BoardFace_50": make_textured_mat("M_BrakeBoard_50", t_b50, rough=0.54, spec=0.44),
-        "PitSpeed80": make_textured_mat("M_PitSpeed_80", t_speed80, rough=0.46, spec=0.48),
-        "MarshalLED": make_textured_mat("M_MarshalLED_Green", t_led_green, rough=0.22, spec=0.55, emissive_scale=1.15),
-        "PitMonitor": make_textured_mat("M_PitWallMonitors", t_pit_mon, rough=0.18, spec=0.60, emissive_scale=0.85),
+        "SponsorMonzaFace": make_textured_mat("M_SponsorBoard_Monza", t_sponsor_monza, rough=0.54, spec=0.44, dusk_emissive_boost=0.20),
+        "BoardFace_150": make_textured_mat("M_BrakeBoard_150", t_b150, rough=0.54, spec=0.44, dusk_emissive_boost=0.24),
+        "BoardFace_100": make_textured_mat("M_BrakeBoard_100", t_b100, rough=0.54, spec=0.44, dusk_emissive_boost=0.24),
+        "BoardFace_50": make_textured_mat("M_BrakeBoard_50", t_b50, rough=0.54, spec=0.44, dusk_emissive_boost=0.24),
+        "PitSpeed80": make_textured_mat("M_PitSpeed_80", t_speed80, rough=0.46, spec=0.48, dusk_emissive_boost=0.28),
+        "MarshalLED": make_textured_mat("M_MarshalLED_Green", t_led_green, rough=0.22, spec=0.55, emissive_scale=1.15, dusk_emissive_boost=1.20),
+        "PitMonitor": make_textured_mat("M_PitWallMonitors", t_pit_mon, rough=0.18, spec=0.60, emissive_scale=0.85, dusk_emissive_boost=1.35),
         "HedgerowLeaf": make_hedgerow_mat(),
     }
 
@@ -370,6 +408,7 @@ def main():
         "SM_SponsorBoard_Silverstone",
         "SM_SponsorBoard_Spa",
         "SM_SponsorBoard_Suzuka",
+        "SM_SponsorBoard_Monza",
     ):
         import_obj(static_name, mat_map, enable_nanite=True)
 

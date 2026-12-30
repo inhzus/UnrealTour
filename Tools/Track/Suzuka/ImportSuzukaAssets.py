@@ -13,10 +13,14 @@ Run after BuildSuzukaAssets.py:
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 import unreal as u
 
 ROOT = Path(__file__).resolve().parents[3]
+_TRACK_TOOLS_DIR = str((ROOT / "Tools" / "Track").resolve())
+if _TRACK_TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TRACK_TOOLS_DIR)
 SRC = ROOT / "Saved" / "SuzukaAssets"
 
 FURN_DEST = "/Game/Track/Suzuka/Furniture"
@@ -163,7 +167,9 @@ def make_glass_mi(folder, name, tint=(0.018, 0.036, 0.056), rough=0.07, lit=0.24
     return mi
 
 
-def make_textured_mat(folder, name, tex, rough=0.48, metal=0.0, spec=0.48, emissive_scale=0.0):
+def make_textured_mat(folder, name, tex, rough=0.48, metal=0.0, spec=0.48, emissive_scale=0.0, dusk_emissive_boost=0.0):
+    from TrackWetnessHelper import apply_trackside_wetness
+
     mat = new_material(folder, name)
     mat.set_editor_property("two_sided", False)
     ts = node(
@@ -175,11 +181,41 @@ def make_textured_mat(folder, name, tex, rough=0.48, metal=0.0, spec=0.48, emiss
         sampler_type=u.MaterialSamplerType.SAMPLERTYPE_COLOR,
         sampler_source=WRAP,
     )
-    out(ts, "BASE_COLOR", "RGB")
-    out(node(mat, "Constant", -420, 40, r=rough), "ROUGHNESS")
-    out(node(mat, "Constant", -420, 160, r=metal), "METALLIC")
-    out(node(mat, "Constant", -420, 280, r=spec), "SPECULAR")
-    if emissive_scale > 0.0:
+    dry_r = node(mat, "Constant", -420, 40, r=rough)
+    dry_m = node(mat, "Constant", -420, 160, r=metal)
+    dry_s = node(mat, "Constant", -420, 280, r=spec)
+    out(dry_m, "METALLIC")
+
+    weather_mpc = assets.load_asset("/Game/Rendering/MPC_TourWeather")
+    if weather_mpc is not None:
+        apply_trackside_wetness(
+            mat, weather_mpc, (ts, "RGB"), dry_r, dry_s, None,
+            albedo_dark=0.72, sat_boost=1.06, wet_min_rough=0.22, wet_rough_scale=0.42,
+            wet_spec=0.56, vertical_drips=True, drip_min_rough=0.18, drip_max_rough=0.26,
+            far_min_rough=0.38, connect_outputs=True,
+        )
+    else:
+        out(ts, "BASE_COLOR", "RGB")
+        out(dry_r, "ROUGHNESS")
+        out(dry_s, "SPECULAR")
+
+    venue_mpc_path = "/Game/Track/ArchKit/Materials/MPC_TrackVenueLighting"
+    venue_mpc = assets.load_asset(venue_mpc_path) if assets.does_asset_exist(venue_mpc_path) else None
+    if (emissive_scale > 0.0 or dusk_emissive_boost > 0.0) and venue_mpc is not None:
+        dusk_w = node(mat, "CollectionParameter", -560, 460, collection=venue_mpc, parameter_name="DuskEmissiveWeight")
+        p_col = u.CustomInput(); p_col.set_editor_property("input_name", "Col")
+        p_dw = u.CustomInput(); p_dw.set_editor_property("input_name", "DuskW")
+        emis_expr = node(
+            mat, "Custom", -220, 420,
+            description="Track 3.1 Dusk/Weather-scaled Suzuka signage emissive",
+            inputs=[p_col, p_dw],
+            output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+            code=f"return Col * ({emissive_scale:.4f} + {dusk_emissive_boost:.4f} * saturate(DuskW));",
+        )
+        wire(ts, emis_expr, "Col", "RGB")
+        wire(dusk_w, emis_expr, "DuskW")
+        out(emis_expr, "EMISSIVE_COLOR")
+    elif emissive_scale > 0.0:
         mul = node(mat, "Multiply", -240, 400)
         wire(ts, mul, "A", "RGB")
         wire(node(mat, "Constant", -440, 460, r=emissive_scale), mul, "B")
@@ -369,6 +405,13 @@ def main():
             LAND_DEST, "MI_SuzukaLand_WhiteSteel", (0.35, 0.36, 0.37), 0.62, 0.06, 0.36,
             detail_kind="steel", tile_m=1.8, norm_str=0.38, rain=0.34, splash=0.32,
         )
+        ferris_led = make_weathered_mi(
+            LAND_DEST, "MI_Suzuka_FerrisLED", (0.48, 0.50, 0.54), 0.22, 0.05, 0.62,
+            emis=(0.10, 0.12, 0.16), detail_kind="steel", tile_m=1.2, norm_str=0.10, rain=0.0, splash=0.0,
+        )
+        edit.set_material_instance_scalar_parameter_value(ferris_led, "DuskEmissiveBoost", 14.0)
+        edit.update_material_instance(ferris_led)
+        assert assets.save_loaded_asset(ferris_led, False)
         ferris_mats = {
             "GalvSteel": assets.load_asset(f"{FURN_DEST}/MI_SuzukaFurn_GalvSteel"),
             "DarkSteel": assets.load_asset(f"{FURN_DEST}/MI_SuzukaFurn_DarkSteel"),
@@ -382,6 +425,7 @@ def main():
             "GondolaRed": assets.load_asset(f"{LAND_DEST}/MI_SuzukaGondola_Red"),
             "GondolaSlate": assets.load_asset(f"{LAND_DEST}/MI_SuzukaGondola_Slate"),
             "GondolaChampagne": assets.load_asset(f"{LAND_DEST}/MI_SuzukaGondola_Champagne"),
+            "FerrisLED": ferris_led,
         }
         assert all(ferris_mats.values()), f"Missing Suzuka Ferris material(s): {[k for k, v in ferris_mats.items() if not v]}"
         for lname in (
@@ -420,18 +464,27 @@ def main():
         "WhiteReflector": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_WhiteRefl", (0.58, 0.59, 0.58), 0.24, 0.10, 0.68, emis=(0.20, 0.21, 0.20), detail_kind="steel", tile_m=1.0, norm_str=0.20, rain=0.10, splash=0.12),
         "DrainSump": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_DrainSump", (0.012, 0.013, 0.014), 0.96, 0.0, 0.10, detail_kind="concrete", tile_m=1.0, norm_str=0.25, rain=0.0, splash=0.0),
         "Concrete": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_Concrete", (0.32, 0.31, 0.29), 0.86, 0.0, 0.28, detail_kind="concrete", tile_m=2.8, norm_str=1.08, rain=0.46, splash=0.44, scuff=0.28),
-        "BoardFace_150": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_150", t_b150, rough=0.54, spec=0.44),
-        "BoardFace_100": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_100", t_b100, rough=0.54, spec=0.44),
-        "BoardFace_50": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_50", t_b50, rough=0.54, spec=0.44),
-        "PitSpeed80": make_textured_mat(FURN_DEST, "M_SuzukaPitSpeed_80", t_speed80, rough=0.46, spec=0.48),
-        "MarshalLED": make_textured_mat(FURN_DEST, "M_SuzukaMarshalLED_Green", t_led, rough=0.22, spec=0.55, emissive_scale=1.18),
-        "PitMonitor": make_textured_mat(FURN_DEST, "M_SuzukaPitWallMonitors", t_pitmon, rough=0.18, spec=0.60, emissive_scale=0.85),
-        "SuzukaBigScreen": make_textured_mat(FURN_DEST, "M_SuzukaBigScreen", t_bigscreen, rough=0.22, metal=0.06, spec=0.58, emissive_scale=0.72),
+        "BoardFace_150": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_150", t_b150, rough=0.54, spec=0.44, dusk_emissive_boost=0.24),
+        "BoardFace_100": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_100", t_b100, rough=0.54, spec=0.44, dusk_emissive_boost=0.24),
+        "BoardFace_50": make_textured_mat(FURN_DEST, "M_SuzukaBrakeBoard_50", t_b50, rough=0.54, spec=0.44, dusk_emissive_boost=0.24),
+        "PitSpeed80": make_textured_mat(FURN_DEST, "M_SuzukaPitSpeed_80", t_speed80, rough=0.46, spec=0.48, dusk_emissive_boost=0.28),
+        "MarshalLED": make_textured_mat(FURN_DEST, "M_SuzukaMarshalLED_Green", t_led, rough=0.22, spec=0.55, emissive_scale=1.18, dusk_emissive_boost=1.20),
+        "PitMonitor": make_textured_mat(FURN_DEST, "M_SuzukaPitWallMonitors", t_pitmon, rough=0.18, spec=0.60, emissive_scale=0.85, dusk_emissive_boost=1.35),
+        "SuzukaBigScreen": make_textured_mat(FURN_DEST, "M_SuzukaBigScreen", t_bigscreen, rough=0.22, metal=0.06, spec=0.58, emissive_scale=0.72, dusk_emissive_boost=1.45),
     }
 
     glass_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Suzuka_GlassParallax")
     hazard_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_HazardYellow")
     ceil_emis_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_CeilingLightEmis")
+    trim_weathered = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_TrimWeathered")
+    trim_warm = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_TrimWarm")
+    ferris_led = make_weathered_mi(
+        LAND_DEST, "MI_Suzuka_FerrisLED", (0.48, 0.50, 0.54), 0.22, 0.05, 0.62,
+        emis=(0.10, 0.12, 0.16), detail_kind="steel", tile_m=1.2, norm_str=0.10, rain=0.0, splash=0.0,
+    )
+    edit.set_material_instance_scalar_parameter_value(ferris_led, "DuskEmissiveBoost", 14.0)
+    edit.update_material_instance(ferris_led)
+    assert assets.save_loaded_asset(ferris_led, False)
 
     land_mats = dict(furn_mats)
     land_mats.update({
@@ -440,11 +493,14 @@ def main():
         "ArchGlass": glass_w2 or make_glass_mi(LAND_DEST, "MI_SuzukaLand_ArchGlass", tint=(0.018, 0.036, 0.056), rough=0.07, lit=0.24),
         "HazardYellow": hazard_w2 or furn_mats["BoardEdge"],
         "CeilingLight": ceil_emis_w2 or furn_mats["WhiteSteel"],
+        "TrimWeathered": trim_weathered or furn_mats["DarkSteel"],
+        "TrimWarm": trim_warm or furn_mats["Concrete"],
+        "FerrisLED": ferris_led,
         "WireMesh": wire_mi,
-        "GantryBanner": make_textured_mat(LAND_DEST, "M_SuzukaGantryBanner", t_gantry, rough=0.48, spec=0.44),
-        "BridgeBanner": make_textured_mat(LAND_DEST, "M_SuzukaBridgeBanner", t_bridge, rough=0.46, spec=0.46),
-        "PitBanner": make_textured_mat(LAND_DEST, "M_SuzukaPitBanner", t_pitbanner, rough=0.46, spec=0.46),
-        "TimingTower": make_textured_mat(LAND_DEST, "M_SuzukaTimingTower", t_timing, rough=0.20, spec=0.58, emissive_scale=0.78),
+        "GantryBanner": make_textured_mat(LAND_DEST, "M_SuzukaGantryBanner", t_gantry, rough=0.48, spec=0.44, dusk_emissive_boost=0.38),
+        "BridgeBanner": make_textured_mat(LAND_DEST, "M_SuzukaBridgeBanner", t_bridge, rough=0.46, spec=0.46, dusk_emissive_boost=0.36),
+        "PitBanner": make_textured_mat(LAND_DEST, "M_SuzukaPitBanner", t_pitbanner, rough=0.46, spec=0.46, dusk_emissive_boost=0.34),
+        "TimingTower": make_textured_mat(LAND_DEST, "M_SuzukaTimingTower", t_timing, rough=0.20, spec=0.58, emissive_scale=0.78, dusk_emissive_boost=1.40),
         # Wave 2C Authentic desaturated Suzuka Ferris Wheel cabin finishes (ZERO pastel LEGO rainbow!)
         "GondolaWhite": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_White", (0.47, 0.48, 0.47), 0.42, 0.10, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.30, rain=0.18, splash=0.10),
         "GondolaSilver": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Silver", (0.34, 0.36, 0.38), 0.38, 0.42, 0.50, detail_kind="steel", tile_m=1.4, norm_str=0.32, rain=0.18, splash=0.10),

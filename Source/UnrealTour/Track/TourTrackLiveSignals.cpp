@@ -146,15 +146,36 @@ FTransform ComputeWindsockConeWorldTransform(
         Mount.Scale3D);
 }
 
-float ResolveVenueDuskEmissiveWeight(ETourResolvedTimeOfDay TimeOfDay)
+float ResolveVenueEmissiveWeight(
+    ETourResolvedTimeOfDay TimeOfDay,
+    ETourResolvedWeatherState WeatherState)
 {
+    float ToDWeight = FConfig::DuskWeightNoon;
     switch (TimeOfDay)
     {
-        case ETourResolvedTimeOfDay::Dusk:    return FConfig::DuskWeightDusk;
-        case ETourResolvedTimeOfDay::Morning: return FConfig::DuskWeightMorning;
+        case ETourResolvedTimeOfDay::Dusk:    ToDWeight = FConfig::DuskWeightDusk; break;
+        case ETourResolvedTimeOfDay::Morning: ToDWeight = FConfig::DuskWeightMorning; break;
         case ETourResolvedTimeOfDay::Noon:
-        default:                              return FConfig::DuskWeightNoon;
+        default:                              ToDWeight = FConfig::DuskWeightNoon; break;
     }
+
+    float WeatherWeight = FConfig::WeatherWeightClear;
+    switch (WeatherState)
+    {
+        case ETourResolvedWeatherState::HeavyRain: WeatherWeight = FConfig::WeatherWeightHeavyRain; break;
+        case ETourResolvedWeatherState::LightRain: WeatherWeight = FConfig::WeatherWeightLightRain; break;
+        case ETourResolvedWeatherState::Overcast:  WeatherWeight = FConfig::WeatherWeightOvercast; break;
+        case ETourResolvedWeatherState::Cloudy:    WeatherWeight = FConfig::WeatherWeightCloudy; break;
+        case ETourResolvedWeatherState::Clear:
+        default:                                   WeatherWeight = FConfig::WeatherWeightClear; break;
+    }
+
+    return FMath::Max(ToDWeight, WeatherWeight);
+}
+
+float ResolveVenueDuskEmissiveWeight(ETourResolvedTimeOfDay TimeOfDay)
+{
+    return ResolveVenueEmissiveWeight(TimeOfDay, ETourResolvedWeatherState::Clear);
 }
 
 float ResolveEffectivePitExitBlink(
@@ -612,9 +633,10 @@ UInstancedStaticMeshComponent* PublishDynamicTimingTowersISM(
 bool SyncVenueDuskLighting(
     UWorld* World,
     FRuntimeState& Runtime,
-    ETourResolvedTimeOfDay TimeOfDay)
+    ETourResolvedTimeOfDay TimeOfDay,
+    ETourResolvedWeatherState WeatherState)
 {
-    const float TargetWeight = ResolveVenueDuskEmissiveWeight(TimeOfDay);
+    const float TargetWeight = ResolveVenueEmissiveWeight(TimeOfDay, WeatherState);
     if (Runtime.AppliedVenueDuskWeight >= 0.0f
         && FMath::IsNearlyEqual(Runtime.AppliedVenueDuskWeight, TargetWeight, FConfig::DuskWeightTolerance))
     {

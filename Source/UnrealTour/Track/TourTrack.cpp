@@ -3,6 +3,7 @@
 #include "TourTrackSceneryCommon.h"
 #include "TourTrackWetness.h"
 #include "../Rendering/TourLookDev.h"
+#include "../Rendering/TourWeatherSubsystem.h"
 #include "Async/Async.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -545,9 +546,25 @@ void ATourTrack::RegisterLiveTimingTowers(UInstancedStaticMeshComponent* InTimin
     LiveSignalRuntime.TimingTowerUploadCount = 0;
 }
 
-bool ATourTrack::SyncVenueDuskLighting(ETourResolvedTimeOfDay TimeOfDay)
+bool ATourTrack::SyncVenueDuskLighting(
+    ETourResolvedTimeOfDay TimeOfDay,
+    ETourResolvedWeatherState WeatherState)
 {
-    return TourTrackLiveSignals::SyncVenueDuskLighting(GetWorld(), LiveSignalRuntime, TimeOfDay);
+    return TourTrackLiveSignals::SyncVenueDuskLighting(GetWorld(), LiveSignalRuntime, TimeOfDay, WeatherState);
+}
+
+static ETourResolvedWeatherState ResolveActiveWeatherStateForVenue(UWorld* World)
+{
+    if (World)
+    {
+        if (const UTourWeatherSubsystem* Wx = World->GetSubsystem<UTourWeatherSubsystem>())
+        {
+            return Wx->GetVisualState().CurrentState;
+        }
+    }
+    return TourAtmosphere::ResolveInitialWeatherState(
+        FTourLookDev::GetActiveAtmosphere().Weather,
+        TourAtmosphere::DefaultWeatherSeed);
 }
 
 void ATourTrack::SyncLiveCircuitSignals(const TourCircuitSignals::FLiveCircuitSignalSnapshot& Snapshot)
@@ -564,8 +581,10 @@ void ATourTrack::SyncLiveCircuitSignals(const TourCircuitSignals::FLiveCircuitSi
     }
     SetStartLightsState(GantryState);
 
-    // 2. Synchronize ToD-driven static emissive venue lighting MPC (0 dynamic lights, dirty-checked).
-    SyncVenueDuskLighting(FTourLookDev::GetActiveAtmosphere().TimeOfDay);
+    // 2. Synchronize ToD + Weather static emissive venue lighting MPC (0 dynamic lights, dirty-checked).
+    SyncVenueDuskLighting(
+        FTourLookDev::GetActiveAtmosphere().TimeOfDay,
+        ResolveActiveWeatherStateForVenue(GetWorld()));
 
     // 3. Synchronize 3D trackside FIA marshal LED panels, windsocks, pit-exit lights & 1 Hz timing tower.
     const double NowSec = LiveSignalRuntime.bHasTimeOverride
@@ -684,8 +703,10 @@ void ATourTrack::EnsureGeometryBuilt()
     else
         BuildSilverstoneWorld(*Survey);
 
-    // Synchronize Track-owned MPC_TrackVenueLighting to the active TimeOfDay immediately on track build.
-    SyncVenueDuskLighting(FTourLookDev::GetActiveAtmosphere().TimeOfDay);
+    // Synchronize Track-owned MPC_TrackVenueLighting to active TimeOfDay + Weather immediately on track build.
+    SyncVenueDuskLighting(
+        FTourLookDev::GetActiveAtmosphere().TimeOfDay,
+        ResolveActiveWeatherStateForVenue(GetWorld()));
 
     if (!bTrackRenderingVisible)
     {
@@ -1298,8 +1319,10 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     }
 
     // Continuous 3D asphalt & raked Ardennes gravel runoff zones (Sections 8 & 9, zero seam from road edge).
+    // Track 3.1 Wave 1: Populate Frenet UV2 on RunoffAsphalt so M_SpaRunoff inner band blends TrackWetnessField seamlessly.
     if (!Geo.RunoffAsphalt.Indices.IsEmpty())
     {
+        TourWetness::PopulateBatchFrenetUV2(Survey, Geo.RunoffAsphalt);
         Geo.RunoffAsphalt.Publish(LandscapeMesh, false, 8);
         LandscapeMesh->SetMaterial(8, RunoffBoundMat);
         GroundSections.Add(8);
@@ -1309,6 +1332,67 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         Geo.RunoffGravel.Publish(LandscapeMesh, false, 9);
         LandscapeMesh->SetMaterial(9, GravelBoundMat);
         GroundSections.Add(9);
+    }
+
+    // Track 3.1 Wave 1: Pure-visual NoCollision outer stretched horizon terrain skirt (+/-4.5 km) stitched
+    // watertight to Spa/TerrainFallback.bin perimeter (eliminates aerial rectangular cutoff edge; TerrainFallback.bin untouched!).
+    {
+        FElevationFallbackGrid SpaGrid;
+        if (LoadCircuitTerrainFallbackBin(FPaths::ProjectContentDir() / TEXT("Spa/TerrainFallback.bin"), SpaGrid))
+        {
+            FHorizonTerrainSkirtConfig SkirtCfg;
+            SkirtCfg.OuterHalfExtentCm = 450000.0;
+            SkirtCfg.RadialRings = 10;
+            SkirtCfg.RidgeAmpCm = 3800.0;
+            SkirtCfg.EastSlopeCm = 2200.0;
+            SkirtCfg.WestSlopeCm = 1800.0;
+            SkirtCfg.NorthSlopeCm = 2600.0;
+            SkirtCfg.SouthSlopeCm = 1600.0;
+            SkirtCfg.OuterColor = TrackPalette::SpaTerrainDeepForest;
+            FBatch HorizonSkirt;
+            BuildHorizonTerrainSkirt(SpaGrid, SkirtCfg, HorizonSkirt);
+            if (!HorizonSkirt.Indices.IsEmpty())
+            {
+                auto* HorizonComp = NewObject<UProceduralMeshComponent>(this, TEXT("SpaHorizonTerrainSkirt"));
+                HorizonComp->SetMobility(EComponentMobility::Static);
+                HorizonComp->SetupAttachment(LandscapeMesh);
+                HorizonComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                HorizonComp->SetGenerateOverlapEvents(false);
+                HorizonComp->SetCanEverAffectNavigation(false);
+                HorizonComp->SetCastShadow(false);
+                HorizonComp->bVisibleInRayTracing = false;
+                HorizonComp->bAffectDistanceFieldLighting = false;
+                HorizonSkirt.Publish(HorizonComp, false, 0);
+                HorizonComp->SetMaterial(0, TerrainBoundMat);
+                HorizonComp->RegisterComponent();
+                UE_LOG(LogTemp, Display, TEXT("TOUR Spa horizon terrain skirt built: tris=%d"), HorizonSkirt.Indices.Num() / 3);
+            }
+        }
+    }
+
+    // Track 3.1 Wave 1: Feathered M_VergeSkirt transition strips along Spa runoff/gravel-to-grass seams (NoCollision).
+    {
+        FBatch VergeSkirt;
+        auto EvalSpaZ = [&](double X, double Y) -> double { return TerrainEval.EvalZCm(X, Y); };
+        BuildBatchEdgeTransitionSkirts(Geo.RunoffAsphalt, false, SpaMask, EvalSpaZ, VergeSkirt);
+        BuildBatchEdgeTransitionSkirts(Geo.RunoffGravel, true, SpaMask, EvalSpaZ, VergeSkirt);
+        if (!VergeSkirt.Indices.IsEmpty())
+        {
+            auto* SkirtComp = NewObject<UProceduralMeshComponent>(this, TEXT("SpaVergeTransitionSkirts"));
+            SkirtComp->SetMobility(EComponentMobility::Static);
+            SkirtComp->SetupAttachment(LandscapeMesh);
+            SkirtComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            SkirtComp->SetGenerateOverlapEvents(false);
+            SkirtComp->SetCanEverAffectNavigation(false);
+            SkirtComp->SetCastShadow(false);
+            SkirtComp->bVisibleInRayTracing = false;
+            SkirtComp->bAffectDistanceFieldLighting = false;
+            VergeSkirt.Publish(SkirtComp, false, 0);
+            UMaterialInterface* SkirtMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_VergeSkirt.M_VergeSkirt"));
+            SkirtComp->SetMaterial(0, SkirtMat ? SkirtMat : TerrainBoundMat);
+            SkirtComp->RegisterComponent();
+            UE_LOG(LogTemp, Display, TEXT("TOUR Spa feathered verge transition skirts built: tris=%d"), VergeSkirt.Indices.Num() / 3);
+        }
     }
     // Iconic classic Spa red-yellow 3D corrugated FIA kerbs (Section 10, collision enabled, M_SpaKerb).
     if (!Geo.Kerbs.Indices.IsEmpty())
@@ -1659,8 +1743,10 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     }
 
     // Continuous 3D paved FIA runoff aprons (Sec 8) & 14 gravel traps (Sec 9)
+    // Track 3.1 Wave 1: Populate Frenet UV2 on RunoffAsphalt so M_SuzukaRunoff inner band blends TrackWetnessField seamlessly.
     if (!Geo.RunoffAsphalt.Indices.IsEmpty())
     {
+        TourWetness::PopulateBatchFrenetUV2(Survey, Geo.RunoffAsphalt);
         Geo.RunoffAsphalt.Publish(LandscapeMesh, false, 8);
         LandscapeMesh->SetMaterial(8, RunoffBoundMat);
         GroundSections.Add(8);
@@ -1670,6 +1756,67 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         Geo.RunoffGravel.Publish(LandscapeMesh, false, 9);
         LandscapeMesh->SetMaterial(9, GravelBoundMat);
         GroundSections.Add(9);
+    }
+
+    // Track 3.1 Wave 1: Pure-visual NoCollision outer stretched horizon terrain skirt (+/-4.5 km) stitched
+    // watertight to Suzuka/TerrainFallback.bin perimeter (eliminates aerial rectangular cutoff edge; TerrainFallback.bin untouched!).
+    {
+        FElevationFallbackGrid SuzukaGrid;
+        if (LoadCircuitTerrainFallbackBin(FPaths::ProjectContentDir() / TEXT("Suzuka/TerrainFallback.bin"), SuzukaGrid))
+        {
+            FHorizonTerrainSkirtConfig SkirtCfg;
+            SkirtCfg.OuterHalfExtentCm = 450000.0;
+            SkirtCfg.RadialRings = 10;
+            SkirtCfg.RidgeAmpCm = 2400.0;
+            SkirtCfg.EastSlopeCm = -1200.0; // Gentle slope toward Ise Bay east
+            SkirtCfg.WestSlopeCm = 4200.0;  // Rising Mie hills / Suzuka Mountains west
+            SkirtCfg.NorthSlopeCm = 1400.0;
+            SkirtCfg.SouthSlopeCm = 600.0;
+            SkirtCfg.OuterColor = TrackPalette::SuzukaTerrainHillside;
+            FBatch HorizonSkirt;
+            BuildHorizonTerrainSkirt(SuzukaGrid, SkirtCfg, HorizonSkirt);
+            if (!HorizonSkirt.Indices.IsEmpty())
+            {
+                auto* HorizonComp = NewObject<UProceduralMeshComponent>(this, TEXT("SuzukaHorizonTerrainSkirt"));
+                HorizonComp->SetMobility(EComponentMobility::Static);
+                HorizonComp->SetupAttachment(LandscapeMesh);
+                HorizonComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                HorizonComp->SetGenerateOverlapEvents(false);
+                HorizonComp->SetCanEverAffectNavigation(false);
+                HorizonComp->SetCastShadow(false);
+                HorizonComp->bVisibleInRayTracing = false;
+                HorizonComp->bAffectDistanceFieldLighting = false;
+                HorizonSkirt.Publish(HorizonComp, false, 0);
+                HorizonComp->SetMaterial(0, TerrainBoundMat);
+                HorizonComp->RegisterComponent();
+                UE_LOG(LogTemp, Display, TEXT("TOUR Suzuka horizon terrain skirt built: tris=%d"), HorizonSkirt.Indices.Num() / 3);
+            }
+        }
+    }
+
+    // Track 3.1 Wave 1: Feathered M_VergeSkirt transition strips along Suzuka runoff/gravel-to-grass seams (NoCollision).
+    {
+        FBatch VergeSkirt;
+        auto EvalSuzZ = [&](double X, double Y) -> double { return TerrainEval.EvalZCm(X, Y); };
+        BuildBatchEdgeTransitionSkirts(Geo.RunoffAsphalt, false, SuzukaMask, EvalSuzZ, VergeSkirt);
+        BuildBatchEdgeTransitionSkirts(Geo.RunoffGravel, true, SuzukaMask, EvalSuzZ, VergeSkirt);
+        if (!VergeSkirt.Indices.IsEmpty())
+        {
+            auto* SkirtComp = NewObject<UProceduralMeshComponent>(this, TEXT("SuzukaVergeTransitionSkirts"));
+            SkirtComp->SetMobility(EComponentMobility::Static);
+            SkirtComp->SetupAttachment(LandscapeMesh);
+            SkirtComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            SkirtComp->SetGenerateOverlapEvents(false);
+            SkirtComp->SetCanEverAffectNavigation(false);
+            SkirtComp->SetCastShadow(false);
+            SkirtComp->bVisibleInRayTracing = false;
+            SkirtComp->bAffectDistanceFieldLighting = false;
+            VergeSkirt.Publish(SkirtComp, false, 0);
+            UMaterialInterface* SkirtMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_VergeSkirt.M_VergeSkirt"));
+            SkirtComp->SetMaterial(0, SkirtMat ? SkirtMat : TerrainBoundMat);
+            SkirtComp->RegisterComponent();
+            UE_LOG(LogTemp, Display, TEXT("TOUR Suzuka feathered verge transition skirts built: tris=%d"), VergeSkirt.Indices.Num() / 3);
+        }
     }
     // Suzuka crimson-red & off-white 3D corrugated FIA kerbs (Sec 10, PeakHeight <= 4.95 cm)
     if (!Geo.Kerbs.Indices.IsEmpty())
@@ -2005,8 +2152,10 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         }
     }
 
+    // Track 3.1 Wave 1: Populate Frenet UV2 on RunoffAsphalt so M_MonzaRunoff inner band blends TrackWetnessField seamlessly.
     if (!Geo.RunoffAsphalt.Indices.IsEmpty())
     {
+        TourWetness::PopulateBatchFrenetUV2(Survey, Geo.RunoffAsphalt);
         Geo.RunoffAsphalt.Publish(LandscapeMesh, false, 8);
         LandscapeMesh->SetMaterial(8, RunoffBoundMat);
         GroundSections.Add(8);
@@ -2016,6 +2165,31 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         Geo.RunoffGravel.Publish(LandscapeMesh, false, 9);
         LandscapeMesh->SetMaterial(9, GravelBoundMat);
         GroundSections.Add(9);
+    }
+
+    // Track 3.1 Wave 1: Feathered M_VergeSkirt transition strips along Monza runoff/gravel-to-grass seams (NoCollision).
+    {
+        FBatch VergeSkirt;
+        auto EvalMonzaZ = [&](double X, double Y) -> double { return TerrainEval.EvalZCm(X, Y); };
+        BuildBatchEdgeTransitionSkirts(Geo.RunoffAsphalt, false, MonzaMask, EvalMonzaZ, VergeSkirt);
+        BuildBatchEdgeTransitionSkirts(Geo.RunoffGravel, true, MonzaMask, EvalMonzaZ, VergeSkirt);
+        if (!VergeSkirt.Indices.IsEmpty())
+        {
+            auto* SkirtComp = NewObject<UProceduralMeshComponent>(this, TEXT("MonzaVergeTransitionSkirts"));
+            SkirtComp->SetMobility(EComponentMobility::Static);
+            SkirtComp->SetupAttachment(LandscapeMesh);
+            SkirtComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            SkirtComp->SetGenerateOverlapEvents(false);
+            SkirtComp->SetCanEverAffectNavigation(false);
+            SkirtComp->SetCastShadow(false);
+            SkirtComp->bVisibleInRayTracing = false;
+            SkirtComp->bAffectDistanceFieldLighting = false;
+            VergeSkirt.Publish(SkirtComp, false, 0);
+            UMaterialInterface* SkirtMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_VergeSkirt.M_VergeSkirt"));
+            SkirtComp->SetMaterial(0, SkirtMat ? SkirtMat : TerrainBoundMat);
+            SkirtComp->RegisterComponent();
+            UE_LOG(LogTemp, Display, TEXT("TOUR Monza feathered verge transition skirts built: tris=%d"), VergeSkirt.Indices.Num() / 3);
+        }
     }
     if (!Geo.Kerbs.Indices.IsEmpty())
     {

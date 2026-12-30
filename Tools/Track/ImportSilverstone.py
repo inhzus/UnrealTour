@@ -359,9 +359,26 @@ return max(col * weather * gAO, 0.0);
     spec = node(u.MaterialExpressionScalarParameter, -320, 310, parameter_name="Specular", default_value=0.5)
 
     glow = node(u.MaterialExpressionScalarParameter, -320, 410, parameter_name="Emissive", default_value=0.0)
-    emit = node(u.MaterialExpressionMultiply, -100, 410)
-    assert lib.connect_material_expressions(color, "", emit, "A")
-    assert lib.connect_material_expressions(glow, "", emit, "B")
+    venue_mpc_path = "/Game/Track/ArchKit/Materials/MPC_TrackVenueLighting"
+    venue_mpc = editor.load_asset(venue_mpc_path) if editor.does_asset_exist(venue_mpc_path) else None
+    if name == "M_Venue" and venue_mpc is not None:
+        # Track 3.1 Wave 1: Wire MPC_TrackVenueLighting::DuskEmissiveWeight into Silverstone M_Venue
+        # glazing/signage so Overcast (0.35), LightRain (0.50), HeavyRain (0.65) & Dusk (1.00) glow naturally!
+        dusk_w = node(
+            u.MaterialExpressionCollectionParameter,
+            -320, 500,
+            collection=venue_mpc,
+            parameter_name="DuskEmissiveWeight",
+        )
+        emit = custom(
+            -100, 410, "Track 3.1 Dusk/Weather-scaled Silverstone M_Venue emissive",
+            "return Col * Glow * (1.0 + 1.80 * saturate(DuskW));",
+            3, Col=color, Glow=glow, DuskW=dusk_w,
+        )
+    else:
+        emit = node(u.MaterialExpressionMultiply, -100, 410)
+        assert lib.connect_material_expressions(color, "", emit, "A")
+        assert lib.connect_material_expressions(glow, "", emit, "B")
     assert lib.connect_material_property(emit, "", u.MaterialProperty.MP_EMISSIVE_COLOR)
 
     # Track 3.0 Wave 0 parity: wire M5 trackside wetness into Silverstone M_Venue & M_Wire

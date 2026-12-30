@@ -2158,19 +2158,115 @@ return normalize(float3(lerp(nAsp, nSoil, Rim.x * 0.80), 1.0));
         Rim=runoff_rim,
     )
 
-    b.output_wet_global_pbr(
-        dry_base,
-        dry_spec,
-        dry_rough,
-        dry_norm,
-        min_rough=0.22,
-        albedo_dark=0.48,
-        wet_spec=0.56,
-        sat_boost=1.06,
-        far_min_rough=0.34,
-        far_start_cm=5500.0,
-        far_end_cm=11000.0,
+    # Track 3.1 Wave 1: Blend live TrackWetnessField into runoff inner apron band (UV2.y in [0.02..0.98])
+    # so puddles & wet sheen align seamlessly across the HalfW+2.07..3.0 m carriageway-to-runoff transition,
+    # falling back cleanly to global M5 trackside wetness on outer runoff zones.
+    uv2_r = b.node("TextureCoordinate", -1040, -640, coordinate_index=2)
+    wet_tex_r = b.node(
+        "TextureSampleParameter2D",
+        -760,
+        -640,
+        texture=core.wetness_default,
+        parameter_name="TrackWetnessField",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+        sampler_source=FROM_ASSET,
     )
+    assert EDIT.connect_material_expressions(uv2_r, "", wet_tex_r, "UVs")
+    wet_mpc_g = b.node("CollectionParameter", -760, -480, collection=core.weather_mpc, parameter_name="GlobalWetness")
+    wet_mpc_s = b.node("CollectionParameter", -760, -380, collection=core.weather_mpc, parameter_name="ShowroomMask")
+    cpos_r = b.node("CameraPositionWS", -760, -280)
+
+    runoff_wet_eval = b.shader(
+        -40,
+        -520,
+        f"{profile.mat_name} Track 3.1 inner-band TrackWetnessField + global wetness",
+        f"""
+float outdoor = saturate(Showroom);
+float gWet = saturate(GlobalWet) * outdoor;
+float edgeBand = smoothstep(0.005, 0.06, UV2.y) * (1.0 - smoothstep(0.94, 0.995, UV2.y));
+float fieldWet = saturate(WetTex.r) * outdoor;
+float fieldPuddle = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, saturate(WetTex.g) * outdoor) * edgeBand * (1.0 - max(Rim.x, Rim.y));
+float effWet = max(gWet, fieldWet * edgeBand);
+float camDistCm = length(WPos - CamPos);
+float farFade = smoothstep({WET_PUDDLE_DIST_RAMP_START_CM}, {WET_PUDDLE_DIST_RAMP_END_CM}, camDistCm);
+return float4(effWet, fieldPuddle, farFade, 1.0 - max(Rim.x, Rim.y));
+""",
+        4,
+        UV2=uv2_r,
+        WetTex=(wet_tex_r, "RGB"),
+        GlobalWet=wet_mpc_g,
+        Showroom=wet_mpc_s,
+        Rim=runoff_rim,
+        WPos=wpos,
+        CamPos=cpos_r,
+    )
+
+    runoff_out_base = b.shader(
+        260,
+        -260,
+        f"{profile.mat_name} wet albedo + inner-band puddle submersion",
+        """
+float3 col = DryB;
+float w = WE.x;
+float p = WE.y;
+col *= lerp(1.0, 0.48, w);
+col *= lerp(1.0, 0.85, p);
+return max(col, 0.0);
+""",
+        3,
+        DryB=dry_base,
+        WE=runoff_wet_eval,
+    )
+    runoff_out_rough = b.shader(
+        260,
+        80,
+        f"{profile.mat_name} wet roughness + inner-band puddles + far floor",
+        f"""
+float w = WE.x;
+float p = WE.y;
+float farFade = WE.z;
+float tarmacMask = WE.w;
+float wetFilmR = lerp(0.42, 0.21, tarmacMask);
+float wetR = lerp(DryR, wetFilmR, w);
+float puddleR = lerp(0.105, {WET_PUDDLE_FAR_MIN_ROUGH}, farFade);
+wetR = lerp(wetR, min(wetR, puddleR), p);
+float farFloor = lerp(0.21, 0.34, farFade);
+return clamp(max(wetR, lerp(0.0, farFloor, w * (1.0 - p * (1.0 - farFade)))), 0.075, 0.96);
+""",
+        1,
+        DryR=dry_rough,
+        WE=runoff_wet_eval,
+    )
+    runoff_out_spec = b.shader(
+        260,
+        220,
+        f"{profile.mat_name} wet dielectric Fresnel specular",
+        f"""
+float w = WE.x;
+float p = WE.y;
+float s = lerp(DryS, {WET_ASPHALT_SPEC}, w);
+return clamp(lerp(s, {WET_PUDDLE_SPEC}, p), 0.14, 0.42);
+""",
+        1,
+        DryS=dry_spec,
+        WE=runoff_wet_eval,
+    )
+    runoff_out_norm = b.shader(
+        260,
+        380,
+        f"{profile.mat_name} wet puddle normal flattening",
+        """
+float p = WE.y;
+return normalize(lerp(DryN, float3(0.0, 0.0, 1.0), p * 0.68));
+""",
+        3,
+        DryN=dry_norm,
+        WE=runoff_wet_eval,
+    )
+    b.output(runoff_out_base, "BASE_COLOR")
+    b.output(runoff_out_rough, "ROUGHNESS")
+    b.output(runoff_out_spec, "SPECULAR")
+    b.output(runoff_out_norm, "NORMAL")
     save_material(mat)
     return mat
 
@@ -2804,27 +2900,58 @@ return float4(max(col, 0.0), saturate(alpha));
         AtlORM=(atl_o, "RGB") if has_atlas else atl_o,
     )
 
+    # Track 3.1 Wave 1: Wire TrackWetnessField (UV2) + GlobalWetness into Weathering decals so
+    # skidmarks, kerb scuffs, gravel trails & pit oil get wet roughness, physical water Fresnel,
+    # and realistic submersion opacity in standing puddles (eliminates dry-floating decals in HeavyRain!).
+    wx_uv2 = b.node("TextureCoordinate", -1060, 860, coordinate_index=2)
+    wx_wet_tex = b.node(
+        "TextureSampleParameter2D",
+        -760,
+        860,
+        texture=core.wetness_default,
+        parameter_name="TrackWetnessField",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+        sampler_source=FROM_ASSET,
+    )
+    assert EDIT.connect_material_expressions(wx_uv2, "", wx_wet_tex, "UVs")
     wx_mpc_wet = b.node("CollectionParameter", -520, 260, collection=core.weather_mpc, parameter_name="GlobalWetness")
     wx_mpc_show = b.node("CollectionParameter", -520, 380, collection=core.weather_mpc, parameter_name="ShowroomMask")
+    wx_cpos = b.node("CameraPositionWS", -520, 500)
+
+    wx_wet_eval = b.shader(
+        -460, 860, "Track 3.1 Weathering TrackWetnessField + Puddle submersion evaluator",
+        f"""
+float outdoor = saturate(Showroom);
+float fieldWet = saturate(WetTex.r) * outdoor;
+float dryLine = saturate(WetTex.b);
+float effWet = max(saturate(GlobalWet) * outdoor * 0.85, fieldWet * (1.0 - 0.55 * dryLine));
+float puddleMask = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, saturate(WetTex.g) * (1.0 - 0.85 * dryLine) * outdoor);
+float camDistCm = length(WPos - CamPos);
+float farFade = smoothstep({WET_PUDDLE_DIST_RAMP_START_CM}, {WET_PUDDLE_DIST_RAMP_END_CM}, camDistCm);
+return float3(effWet, puddleMask, farFade);
+""",
+        3, WetTex=(wx_wet_tex, "RGB"), GlobalWet=wx_mpc_wet, Showroom=wx_mpc_show, WPos=wpos, CamPos=wx_cpos,
+    )
+
     b.output(
         b.shader(
-            -180, -240, "Weathering RGB with wet darkening",
-            "float w = saturate(GlobalWet) * saturate(Showroom); return RGBA.rgb * lerp(1.0, 0.62, w);",
-            3, RGBA=weather_rgba, GlobalWet=wx_mpc_wet, Showroom=wx_mpc_show,
+            -180, -240, "Weathering RGB with TrackWetnessField darkening & puddle submersion",
+            "float3 c = RGBA.rgb * lerp(1.0, 0.56, WE.x); return c * lerp(1.0, 0.80, WE.y);",
+            3, RGBA=weather_rgba, WE=wx_wet_eval,
         ),
         "BASE_COLOR",
     )
     b.output(
         b.shader(
-            -180, -40, "Weathering Opacity with wet damping",
-            "float w = saturate(GlobalWet) * saturate(Showroom); return RGBA.a * lerp(1.0, 0.58, w);",
-            1, RGBA=weather_rgba, GlobalWet=wx_mpc_wet, Showroom=wx_mpc_show,
+            -180, -40, "Weathering Opacity with TrackWetnessField puddle submersion damping",
+            "return RGBA.a * lerp(1.0, 0.68, WE.x) * lerp(1.0, 0.42, WE.y);",
+            1, RGBA=weather_rgba, WE=wx_wet_eval,
         ),
         "OPACITY",
     )
     b.output(
         b.shader(
-            -180, 140, "Weathering roughness (atlas-modulated)",
+            -180, 140, "Weathering roughness (Track 3.1 wet film + puddle gloss + far floor)",
             f"""
 float k = UV1.x;
 float2 q = (UV0 - 0.5) * 2.0;
@@ -2832,36 +2959,42 @@ float oil = 1.0 - smoothstep(0.04, 0.38, length(q * float2(1.4, 1.8) + float2(0.
 float pitR = lerp(0.68, 0.22, oil);
 float baseR = (k < 0.5) ? {profile.skid_rough:.2f} : ((k < 1.5) ? {profile.kerb_scuff_rough:.2f} : ((k < 2.5) ? 0.92 : ((k < 3.5) ? pitR : 0.70)));
 float useAtl = {atlas_flag} * step(k, 3.5);
-return clamp(lerp(baseR, AtlORM.g, useAtl * 0.65), 0.18, 0.96);
+float dryR = clamp(lerp(baseR, AtlORM.g, useAtl * 0.65), 0.18, 0.96);
+float wetFilmR = lerp(0.18, {WET_PUDDLE_FAR_MIN_ROUGH}, WE.z);
+float puddleR = lerp(0.088, {WET_PUDDLE_FAR_MIN_ROUGH}, WE.z);
+float r = lerp(dryR, min(dryR, wetFilmR), WE.x);
+return clamp(lerp(r, min(r, puddleR), WE.y), 0.075, 0.96);
 """,
-            1, UV0=uv0, UV1=uv1, AtlORM=(atl_o, "RGB") if has_atlas else atl_o,
+            1, UV0=uv0, UV1=uv1, AtlORM=(atl_o, "RGB") if has_atlas else atl_o, WE=wx_wet_eval,
         ),
         "ROUGHNESS",
     )
     b.output(
         b.shader(
-            -180, 300, "Weathering specular",
+            -180, 300, "Weathering specular (Track 3.1 physical water Fresnel in rain/puddles)",
             f"""
 float k = UV1.x;
 float2 q = (UV0 - 0.5) * 2.0;
 float oil = 1.0 - smoothstep(0.04, 0.38, length(q * float2(1.4, 1.8) + float2(0.05, 0.0)));
 float pitS = lerp(0.32, 0.56, oil);
-return (k < 0.5) ? {profile.skid_spec:.2f} : ((k < 1.5) ? {profile.kerb_scuff_spec:.2f} : ((k < 2.5) ? 0.18 : ((k < 3.5) ? pitS : 0.40)));
+float dryS = (k < 0.5) ? {profile.skid_spec:.2f} : ((k < 1.5) ? {profile.kerb_scuff_spec:.2f} : ((k < 2.5) ? 0.18 : ((k < 3.5) ? pitS : 0.40)));
+float wetS = lerp(dryS, {WET_ASPHALT_SPEC}, WE.x);
+return clamp(lerp(wetS, {WET_PUDDLE_SPEC}, WE.y), 0.14, 0.56);
 """,
-            1, UV0=uv0, UV1=uv1,
+            1, UV0=uv0, UV1=uv1, WE=wx_wet_eval,
         ),
         "SPECULAR",
     )
     if has_atlas:
         b.output(
             b.shader(
-                -180, 460, "Track 3.0 Weathering Atlas micro-normal relief",
+                -180, 460, "Track 3.0 Weathering Atlas micro-normal relief (puddle-flattened)",
                 """
 float fw = length(fwidth(Pos.xy) * 0.01);
-float vis = (1.0 - smoothstep(0.08, 0.55, fw)) * step(UV1.x, 3.5);
+float vis = (1.0 - smoothstep(0.08, 0.55, fw)) * step(UV1.x, 3.5) * (1.0 - 0.72 * WE.y);
 return normalize(float3(AtlN.xy * (0.72 * vis), 1.0));
 """,
-                3, Pos=wpos, UV1=uv1, AtlN=(atl_n, "RGB"),
+                3, Pos=wpos, UV1=uv1, AtlN=(atl_n, "RGB"), WE=wx_wet_eval,
             ),
             "NORMAL",
         )
@@ -2870,44 +3003,86 @@ return normalize(float3(AtlN.xy * (0.72 * vis), 1.0));
 
 
 def build_grid_paint_material(folder: str, core: CoreEngineAssets) -> u.Material:
-    """Track 3.0 Wave 1: M_TrackGridPaint — Weathered FIA road-paint material for Sec 1 Trim
-    (starting grid boxes & S/F chequered line) replacing flat untextured /Game/Surface/M_Track!
-    Samples 2K CC0 asphalt ORM/Normal so tarmac aggregate shows through worn racing paint, + M5 wetness.
+    """Track 3.0/3.1: M_TrackGridPaint — Weathered FIA road-paint material for Sec 1 Trim
+    (starting grid boxes & S/F chequered line) sampling 2K CC0 asphalt ORM/Normal + live
+    TrackWetnessField (UV2) so starting grid boxes match wet road film & puddles seamlessly!
     """
     mat = open_material(folder, "M_TrackGridPaint", nanite=False, two_sided=False)
     b = MaterialGraphBuilder(mat, core)
     wpos = b.node("WorldPosition", -1680, 0)
+    cpos = b.node("CameraPositionWS", -1680, 140)
     tint = b.node("VertexColor", -1680, -240)
+    uv2 = b.node("TextureCoordinate", -1680, 320, coordinate_index=2)
     uv_g = b.shader(-1360, 40, "Grid paint world aggregate UV", "return Pos.xy * 0.01 * 0.58;", 2, Pos=wpos)
     t_orm = core.cc0_asphalt_orm or core.cc0_asphalt_coarse_orm or core.conc_shared_orm
     t_nrm = core.cc0_asphalt_norm or core.cc0_asphalt_coarse_norm or core.conc_shared_norm
     s_orm = b.tex_sample(t_orm, uv_g, -1040, 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
     s_nrm = b.tex_sample(t_nrm, uv_g, -1040, 180, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+
+    gp_wet_tex = b.node(
+        "TextureSampleParameter2D",
+        -1040,
+        360,
+        texture=core.wetness_default,
+        parameter_name="TrackWetnessField",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+        sampler_source=FROM_ASSET,
+    )
+    assert EDIT.connect_material_expressions(uv2, "", gp_wet_tex, "UVs")
+    gp_mpc_wet = b.node("CollectionParameter", -1040, 520, collection=core.weather_mpc, parameter_name="GlobalWetness")
+    gp_mpc_show = b.node("CollectionParameter", -1040, 620, collection=core.weather_mpc, parameter_name="ShowroomMask")
+
+    gp_wet_eval = b.shader(
+        -680, 420, "Track 3.1 Grid paint TrackWetnessField + Puddle evaluator",
+        f"""
+float outdoor = saturate(Showroom);
+float dryLine = saturate(WetTex.b);
+float fieldWet = saturate(WetTex.r) * (1.0 - 0.55 * dryLine) * outdoor;
+float effWet = max(saturate(GlobalWet) * outdoor * 0.85, fieldWet);
+float puddleMask = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, saturate(WetTex.g) * (1.0 - 0.85 * dryLine) * outdoor);
+float camDistCm = length(WPos - CamPos);
+float farFade = smoothstep({WET_PUDDLE_DIST_RAMP_START_CM}, {WET_PUDDLE_DIST_RAMP_END_CM}, camDistCm);
+return float3(effWet, puddleMask, farFade);
+""",
+        3, WetTex=(gp_wet_tex, "RGB"), GlobalWet=gp_mpc_wet, Showroom=gp_mpc_show, WPos=wpos, CamPos=cpos,
+    )
+
     dry_b = b.shader(
-        -420, -180, "Weathered FIA grid paint over asphalt aggregate",
+        -420, -180, "Weathered FIA grid paint over asphalt aggregate + wet darkening",
         """
 float chip = smoothstep(0.62, 0.90, ORM.b) * 0.28;
 float3 col = Tint * (0.88 + 0.20 * ORM.r);
 col = lerp(col, float3(0.044, 0.045, 0.048), chip);
+col *= lerp(1.0, 0.66, WE.x) * lerp(1.0, 0.84, WE.y);
 return max(col, 0.0);
 """,
-        3, Tint=tint, ORM=(s_orm, "RGB"),
+        3, Tint=tint, ORM=(s_orm, "RGB"), WE=gp_wet_eval,
     )
     dry_r = b.shader(
-        -420, 40, "Grid paint roughness",
-        "return clamp(0.62 + (ORM.g - 0.66) * 0.28 + smoothstep(0.62, 0.90, ORM.b) * 0.08, 0.50, 0.86);",
-        1, ORM=(s_orm, "RGB"),
+        -420, 40, "Grid paint roughness (Track 3.1 TrackWetnessField + puddles + far floor)",
+        f"""
+float dryR = clamp(0.62 + (ORM.g - 0.66) * 0.28 + smoothstep(0.62, 0.90, ORM.b) * 0.08, 0.50, 0.86);
+float wetFilmR = lerp(0.175, {WET_PUDDLE_FAR_MIN_ROUGH}, WE.z);
+float puddleR = lerp(0.085, {WET_PUDDLE_FAR_MIN_ROUGH}, WE.z);
+float r = lerp(dryR, wetFilmR, WE.x);
+return clamp(lerp(r, puddleR, WE.y), 0.075, 0.94);
+""",
+        1, ORM=(s_orm, "RGB"), WE=gp_wet_eval,
     )
-    dry_s = b.node("Constant", -420, 180, r=0.44)
+    dry_s = b.shader(
+        -420, 180, "Grid paint wet dielectric Fresnel specular",
+        f"float s = lerp(0.44, {WET_ASPHALT_SPEC}, WE.x); return clamp(lerp(s, {WET_PUDDLE_SPEC}, WE.y), 0.14, 0.46);",
+        1, WE=gp_wet_eval,
+    )
     dry_n = b.shader(
-        -420, 320, "Grid paint aggregate micro-normal",
-        "float vis = 1.0 - smoothstep(0.06, 0.42, length(fwidth(Pos.xy) * 0.01)); return normalize(float3(Nrm.xy * (0.52 * vis), 1.0));",
-        3, Pos=wpos, Nrm=(s_nrm, "RGB"),
+        -420, 320, "Grid paint aggregate micro-normal (puddle-flattened)",
+        "float vis = (1.0 - smoothstep(0.06, 0.42, length(fwidth(Pos.xy) * 0.01))) * (1.0 - 0.72 * WE.y); return normalize(float3(Nrm.xy * (0.52 * vis), 1.0));",
+        3, Pos=wpos, Nrm=(s_nrm, "RGB"), WE=gp_wet_eval,
     )
-    b.output_wet_global_pbr(
-        dry_b, dry_s, dry_r, dry_n,
-        albedo_dark=0.58, sat_boost=1.04, min_rough=0.22, wet_spec=0.56, far_min_rough=0.34,
-    )
+    b.output(dry_b, "BASE_COLOR")
+    b.output(dry_r, "ROUGHNESS")
+    b.output(dry_s, "SPECULAR")
+    b.output(dry_n, "NORMAL")
     save_material(mat)
     return mat
 

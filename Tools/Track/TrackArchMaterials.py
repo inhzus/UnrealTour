@@ -31,7 +31,15 @@ Run headless via:
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import unreal as u
+
+_TRACK_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TRACK_TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TRACK_TOOLS_DIR)
+from TrackWetnessHelper import apply_trackside_wetness
 
 DEST = "/Game/Track/ArchKit/Materials"
 PBR = "/Game/Track/PBR"
@@ -1080,7 +1088,6 @@ def build_arch_trim_sheet_master(trim_tex: dict, t_grime, mpc):
     wpos = node(mat, "WorldPosition", -1800, 40)
     vnorm = node(mat, "VertexNormalWS", -1800, 200)
     vcol = node(mat, "VertexColor", -1800, -360)
-    wet = mpc_wetness(mat, mpc, -1800, 360)
 
     p_tint = node(mat, "VectorParameter", -1360, -440, parameter_name="TintColor", default_value=u.LinearColor(0.72, 0.72, 0.72, 1.0))
     p_metal = node(mat, "ScalarParameter", -1360, -240, parameter_name="MetallicScale", default_value=0.22)
@@ -1091,31 +1098,40 @@ def build_arch_trim_sheet_master(trim_tex: dict, t_grime, mpc):
     uv_g = custom(mat, -1480, 480, "Trim grime UV", "float3 p = Pos * 0.01; return float2((abs(N.y) >= abs(N.x) ? p.x : p.y) / 9.0, p.z / 8.0);", 2, Pos=wpos, N=vnorm)
     s_gr = tex2d(mat, t_grime, uv_g, -1120, 480, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
-    col_expr = custom(
-        mat, -540, -200, "Track 3.0 TrimSheet albedo with crevice AO, rain grime & M5 wetness",
+    dry_col = custom(
+        mat, -540, -200, "Track 3.1 TrimSheet albedo with crevice AO & rain grime",
         """
 float3 col = Base * Tint * lerp(0.62, 1.05, ORM.r) * lerp(0.64, 1.04, saturate(VCol.r));
 col *= (0.90 + 0.18 * (Grime.b - 0.5)) * (1.0 - 0.28 * Grime.r * (1.0 - abs(N.z)));
-col *= lerp(1.0, 0.56, saturate(Wet));
 return max(col, 0.0);
 """,
-        3, Base=(s_base, "RGB"), Tint=p_tint, ORM=(s_orm, "RGB"), VCol=vcol, Grime=(s_gr, "RGB"), N=vnorm, Wet=wet,
+        3, Base=(s_base, "RGB"), Tint=p_tint, ORM=(s_orm, "RGB"), VCol=vcol, Grime=(s_gr, "RGB"), N=vnorm,
     )
-    out(col_expr, "BASE_COLOR")
-    rough_expr = custom(
-        mat, -540, 40, "Track 3.0 TrimSheet roughness with M5 wetness",
-        "float r = clamp(ORM.g + Grime.r * 0.12, 0.20, 0.96); return lerp(r, max(0.24, r * 0.48), saturate(Wet));",
-        1, ORM=(s_orm, "RGB"), Grime=(s_gr, "RGB"), Wet=wet,
+    dry_rough = custom(
+        mat, -540, 40, "Track 3.1 TrimSheet dry roughness",
+        "return clamp(ORM.g + Grime.r * 0.12, 0.20, 0.96);",
+        1, ORM=(s_orm, "RGB"), Grime=(s_gr, "RGB"),
     )
-    out(rough_expr, "ROUGHNESS")
-    out(p_metal, "METALLIC")
-    out(node(mat, "Constant", -540, 260, r=0.44), "SPECULAR")
-    norm_expr = custom(
-        mat, -540, 380, "Track 3.0 TrimSheet normal",
+    dry_spec = node(mat, "Constant", -540, 260, r=0.44)
+    dry_norm = custom(
+        mat, -540, 380, "Track 3.1 TrimSheet normal",
         "float vis = 1.0 - smoothstep(0.10, 1.40, length(fwidth(Pos.xyz) * 0.01)); return normalize(float3(Nrm.xy * (0.95 * vis), 1.0));",
         3, Pos=wpos, Nrm=(s_norm, "RGB"),
     )
-    out(norm_expr, "NORMAL")
+    out(p_metal, "METALLIC")
+    if mpc is not None:
+        apply_trackside_wetness(
+            mat, mpc, dry_col, dry_rough, dry_spec, dry_norm,
+            albedo_dark=0.54, sat_boost=1.06, wet_min_rough=0.28, wet_rough_scale=0.44,
+            wet_spec=0.54, vertical_drips=True, drip_min_rough=0.18, drip_max_rough=0.28,
+            far_min_rough=0.40, dynamic_arch_classify=True, dry_metallic=p_metal,
+            connect_outputs=True,
+        )
+    else:
+        out(dry_col, "BASE_COLOR")
+        out(dry_rough, "ROUGHNESS")
+        out(dry_spec, "SPECULAR")
+        out(dry_norm, "NORMAL")
     save_mat(mat)
     return mat
 

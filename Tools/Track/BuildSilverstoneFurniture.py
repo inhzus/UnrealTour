@@ -62,6 +62,36 @@ class ObjBuilder:
         self._add_tri(mat, p0, p1, p2, uv0, uv1, uv2)
         self._add_tri(mat, p0, p2, p3, uv0, uv2, uv3)
 
+    def add_beveled_board(self, edge_mat, face_mat, cx, cy, cz, sx, sy, sz, bevel=0.9):
+        """Track 3.1 Wave 3: Beveled knockable FIA brake-distance board strictly preserving outer bounds (sx, sy, sz)."""
+        hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+        bv = min(bevel, hx * 0.4, hy * 0.2, hz * 0.2)
+        self.add_quad(face_mat, (cx - hx, cy + hy - bv, cz - hz + bv), (cx - hx, cy - hy + bv, cz - hz + bv),
+                      (cx - hx, cy - hy + bv, cz + hz - bv), (cx - hx, cy + hy - bv, cz + hz - bv),
+                      (0, 0), (1, 0), (1, 1), (0, 1))
+        self.add_quad(face_mat, (cx + hx, cy - hy + bv, cz - hz + bv), (cx + hx, cy + hy - bv, cz - hz + bv),
+                      (cx + hx, cy + hy - bv, cz + hz - bv), (cx + hx, cy - hy + bv, cz + hz - bv),
+                      (0, 0), (1, 0), (1, 1), (0, 1))
+        self.add_box(edge_mat, cx, cy, cz, sx - 2.0 * bv, sy, sz - 2.0 * bv)
+        self.add_box(edge_mat, cx, cy, cz, sx - 2.0 * bv, sy - 2.0 * bv, sz)
+        for sign_x in (-1.0, +1.0):
+            xf = cx + sign_x * hx
+            xm = cx + sign_x * (hx - bv)
+            for sign_z in (-1.0, +1.0):
+                zf = cz + sign_z * (hz - bv)
+                zm = cz + sign_z * hz
+                p = [(xf, cy - hy + bv, zf), (xf, cy + hy - bv, zf), (xm, cy + hy - bv, zm), (xm, cy - hy + bv, zm)]
+                if sign_x * sign_z < 0:
+                    p.reverse()
+                self.add_quad(edge_mat, *p)
+            for sign_y in (-1.0, +1.0):
+                yf = cy + sign_y * (hy - bv)
+                ym = cy + sign_y * hy
+                p = [(xf, yf, cz - hz + bv), (xf, yf, cz + hz - bv), (xm, ym, cz + hz - bv), (xm, ym, cz - hz + bv)]
+                if sign_x * sign_y > 0:
+                    p.reverse()
+                self.add_quad(edge_mat, *p)
+
     def add_box(self, mat, cx, cy, cz, sx, sy, sz, front_mat=None, back_mat=None, top_mat=None):
         """Axis-aligned box centered at (cx, cy, cz) with full extents (sx, sy, sz).
         -X is front face (facing oncoming traffic when yaw aligned with +X)."""
@@ -367,9 +397,8 @@ def build_brake_boards():
         # Foot plates
         b.add_box("GalvSteel", 0.0, -44.0, 1.5, 24.0, 10.0, 3.0)
         b.add_box("GalvSteel", 0.0, +44.0, 1.5, 24.0, 10.0, 3.0)
-        # Main FIA foam/correx board (124 cm wide x 72 cm tall x 6 cm thick, centered at Z=118 cm)
-        b.add_box("BoardEdge", 0.0, 0.0, 118.0, 6.0, 124.0, 72.0,
-                  front_mat=f"BoardFace_{dist}", back_mat=f"BoardFace_{dist}")
+        # Main FIA foam/correx board (124 cm wide x 72 cm tall x 6 cm thick, centered at Z=118 cm — exact outer bounds!)
+        b.add_beveled_board("BoardEdge", f"BoardFace_{dist}", 0.0, 0.0, 118.0, 6.0, 124.0, 72.0, bevel=0.9)
         b.write(OUT / f"SM_BrakeBoard_{dist}.obj")
 
 
@@ -564,6 +593,43 @@ def build_sponsor_boards():
             (0.0, v_bot), (1.0, v_bot), (1.0, v_top), (0.0, v_top),
         )
         b.write(OUT / f"{mesh_name}.obj")
+
+    # Track 3.1 Wave 1: Dedicated Monza GP sponsor board (SM_SponsorBoard_Monza + T_SponsorBoard_Monza.png)
+    # without disturbing the 6-strip UV layout of T_PBR_SponsorBoardAtlas!
+    img = Image.new("RGB", (1024, 192), (24, 28, 36))
+    dr = ImageDraw.Draw(img)
+    dr.rectangle([0, 0, 341, 20], fill=(22, 134, 50))
+    dr.rectangle([341, 0, 682, 20], fill=(235, 235, 230))
+    dr.rectangle([682, 0, 1024, 20], fill=(196, 26, 24))
+    dr.rectangle([0, 174, 1024, 192], fill=(196, 26, 24))
+    font = get_font(62)
+    txt = "MONZA GP   \u00B7   TEMPLE OF SPEED"
+    bb = dr.textbbox((0, 0), txt, font=font)
+    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    dr.text(((1024 - tw) * 0.5 - bb[0], 24 + (146 - th) * 0.5 - bb[1]), txt, fill=(242, 242, 238), font=font)
+    img.save(OUT / "T_SponsorBoard_Monza.png")
+
+    bm = ObjBuilder()
+    bm.add_box("GalvSteel", 0.0, 0.0, 107.0, 600.0, 8.0, 4.0)
+    bm.add_box("GalvSteel", 0.0, 0.0, 7.0, 600.0, 8.0, 4.0)
+    bm.add_box("GalvSteel", -298.0, 0.0, 57.0, 4.0, 8.0, 102.0)
+    bm.add_box("GalvSteel", +298.0, 0.0, 57.0, 4.0, 8.0, 102.0)
+    for px in (-240.0, 0.0, +240.0):
+        bm.add_box("GalvSteel", px, 0.0, 46.0, 5.0, 6.0, 112.0)
+    bm.add_box("DarkSteel", 0.0, 0.0, 57.0, 594.0, 4.5, 96.0)
+    bm.add_quad(
+        "SponsorMonzaFace",
+        (-296.0, -3.2, 9.0), (+296.0, -3.2, 9.0),
+        (+296.0, -3.2, 105.0), (-296.0, -3.2, 105.0),
+        (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0),
+    )
+    bm.add_quad(
+        "SponsorMonzaFace",
+        (+296.0, +3.2, 9.0), (-296.0, +3.2, 9.0),
+        (-296.0, +3.2, 105.0), (+296.0, +3.2, 105.0),
+        (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0),
+    )
+    bm.write(OUT / "SM_SponsorBoard_Monza.obj")
 
 
 def main():

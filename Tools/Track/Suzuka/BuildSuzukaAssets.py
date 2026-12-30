@@ -31,11 +31,17 @@ for Tools/Track/Suzuka/ImportSuzukaAssets.py.
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[3]
+_KIT_DIR = ROOT / "Tools" / "Track" / "Kit"
+if str(_KIT_DIR) not in sys.path:
+    sys.path.insert(0, str(_KIT_DIR))
+from ArchMeshBuilder import TRIM_BANDS
+
 OUT = ROOT / "Saved" / "SuzukaAssets"
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -90,6 +96,39 @@ class ObjBuilder:
     def add_quad(self, mat, p0, p1, p2, p3, uv0=(0, 0), uv1=(1, 0), uv2=(1, 1), uv3=(0, 1)):
         self._add_tri(mat, p0, p1, p2, uv0, uv1, uv2)
         self._add_tri(mat, p0, p2, p3, uv0, uv2, uv3)
+
+    def add_trim_quad(self, mat, p0, p1, p2, p3, band: str, u_repeat: float = 1.0):
+        v0, v1 = TRIM_BANDS[band]
+        self.add_quad(mat, p0, p1, p2, p3, (0.0, v0), (u_repeat, v0), (u_repeat, v1), (0.0, v1))
+
+    def add_beveled_board(self, edge_mat, face_mat, cx, cy, cz, sx, sy, sz, bevel=0.9):
+        hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+        bv = min(bevel, hx * 0.4, hy * 0.2, hz * 0.2)
+        self.add_quad(face_mat, (cx - hx, cy + hy - bv, cz - hz + bv), (cx - hx, cy - hy + bv, cz - hz + bv),
+                      (cx - hx, cy - hy + bv, cz + hz - bv), (cx - hx, cy + hy - bv, cz + hz - bv),
+                      (0, 0), (1, 0), (1, 1), (0, 1))
+        self.add_quad(face_mat, (cx + hx, cy - hy + bv, cz - hz + bv), (cx + hx, cy + hy - bv, cz - hz + bv),
+                      (cx + hx, cy + hy - bv, cz + hz - bv), (cx + hx, cy - hy + bv, cz + hz - bv),
+                      (0, 0), (1, 0), (1, 1), (0, 1))
+        self.add_box(edge_mat, cx, cy, cz, sx - 2.0 * bv, sy, sz - 2.0 * bv)
+        self.add_box(edge_mat, cx, cy, cz, sx - 2.0 * bv, sy - 2.0 * bv, sz)
+        for sign_x in (-1.0, +1.0):
+            xf = cx + sign_x * hx
+            xm = cx + sign_x * (hx - bv)
+            for sign_z in (-1.0, +1.0):
+                zf = cz + sign_z * (hz - bv)
+                zm = cz + sign_z * hz
+                p = [(xf, cy - hy + bv, zf), (xf, cy + hy - bv, zf), (xm, cy + hy - bv, zm), (xm, cy - hy + bv, zm)]
+                if sign_x * sign_z < 0:
+                    p.reverse()
+                self.add_quad(edge_mat, *p)
+            for sign_y in (-1.0, +1.0):
+                yf = cy + sign_y * (hy - bv)
+                ym = cy + sign_y * hy
+                p = [(xf, yf, cz - hz + bv), (xf, yf, cz + hz - bv), (xm, ym, cz + hz - bv), (xm, ym, cz - hz + bv)]
+                if sign_x * sign_y > 0:
+                    p.reverse()
+                self.add_quad(edge_mat, *p)
 
     def add_box(
         self,
@@ -983,6 +1022,12 @@ def _append_ferris_rotor(b: ObjBuilder, hub_z: float):
             # Primary radial tubular spoke (22 cm radius avoids sub-pixel aliasing at 400 m)
             b.add_beam("WhiteSteel", (c0 * r_hub, sy * 0.56, hub_z + s0 * r_hub),
                        (c0 * r_outer, sy, hub_z + s0 * r_outer), 22.0, segs=10)
+            # Track 3.1 Wave 3: Dusk-reactive radial LED light strip & outer rim accent node (0 dynamic UE lights!)
+            led_y = sy + (26.0 if sy > 0 else -26.0)
+            b.add_beam("FerrisLED", (c0 * (r_hub + 180.0), sy * 0.62 + (22.0 if sy > 0 else -22.0), hub_z + s0 * (r_hub + 180.0)),
+                       (c0 * (r_outer - 80.0), led_y, hub_z + s0 * (r_outer - 80.0)), 6.5, segs=6)
+            b.add_beam("FerrisLED", (c0 * r_outer, led_y, hub_z + s0 * r_outer),
+                       (c1 * r_outer, led_y, hub_z + s1 * r_outer), 7.5, segs=6)
             # Rim truss radial & diagonal cross-bracing struts
             b.add_beam("WhiteSteel", (c0 * r_inner, sy * 0.86, hub_z + s0 * r_inner),
                        (c1 * r_outer, sy, hub_z + s1 * r_outer), 17.5, segs=8)
@@ -1150,7 +1195,10 @@ def build_landmarks():
     b.add_comms_mast("GalvSteel", "WhiteSteel", -1650.0, +480.0, 1556.0, height=520.0)
     b.add_comms_mast("GalvSteel", "WhiteSteel", +1850.0, +480.0, 1556.0, height=480.0)
 
-    # Pit building fascia banner facing Main Straight (-Y in OBJ -> +Y in UE)
+    # Pit building fascia banner facing Main Straight (-Y in OBJ -> +Y in UE) + TrimSheet v2 soffit/fascia/louvers
+    b.add_trim_quad("TrimWeathered", (-4860.0, -1240.0, 514.0), (+4860.0, -1240.0, 514.0), (+4860.0, -680.0, 514.0), (-4860.0, -680.0, 514.0), "acoustic_soffit", 22.0)
+    b.add_trim_quad("TrimWeathered", (-4940.0, -1276.0, 1462.0), (+4940.0, -1276.0, 1462.0), (+4940.0, -1276.0, 1556.0), (-4940.0, -1276.0, 1556.0), "folded_aluminum", 22.0)
+    b.add_trim_quad("TrimWeathered", (-4280.0, -328.0, 1404.0), (+4280.0, -328.0, 1404.0), (+4280.0, -328.0, 1462.0), (-4280.0, -328.0, 1462.0), "deep_louver", 18.0)
     b.add_quad(
         "PitBanner",
         (-4400.0, -1286.0, 1468.0), (+4400.0, -1286.0, 1468.0),
@@ -1180,9 +1228,35 @@ def build_landmarks():
         for mx in (-600.0, -300.0, 0.0, +300.0, +600.0):
             b.add_box("DarkSteel", mx, -664.0, fz, 14.0, 24.0, 285.0)
             b.add_box("DarkSteel", mx, +664.0, fz, 14.0, 24.0, 285.0)
-    # Panoramic cantilevered Race Director Bridge overlooking S/F
+    # Panoramic cantilevered Race Director Bridge overlooking S/F — Track 3.1 Wave 3 curved observation deck + TrimSheet v2!
     b.add_box("DarkSteel", 0.0, -120.0, 1900.0, 1880.0, 1560.0, 68.0)
     b.add_box("ArchGlass", 0.0, -120.0, 2110.0, 1780.0, 1460.0, 360.0)
+    # 10-segment sweeping curved front panoramic glass deck nose & overhanging folded aluminum cornice
+    arc_segs = 10
+    rx_deck, ry_deck = 940.0, 260.0
+    for si in range(arc_segs):
+        t0 = si / float(arc_segs)
+        t1 = (si + 1) / float(arc_segs)
+        a0 = math.pi * (1.0 - t0)
+        a1 = math.pi * (1.0 - t1)
+        x0, y0 = rx_deck * math.cos(a0), -850.0 - ry_deck * math.sin(a0)
+        x1, y1 = rx_deck * math.cos(a1), -850.0 - ry_deck * math.sin(a1)
+        # Curved deck floor apron + curved glass wall + curved roof overhang fascia
+        b.add_quad("DarkSteel", (x0, y0, 1866.0), (x1, y1, 1866.0), (x1, y1, 1934.0), (x0, y0, 1934.0))
+        b.add_quad("ArchGlass", (x0 * 0.96, y0 + 24.0, 1934.0), (x1 * 0.96, y1 + 24.0, 1934.0),
+                   (x1 * 0.96, y1 + 24.0, 2290.0), (x0 * 0.96, y0 + 24.0, 2290.0))
+        b.add_trim_quad("TrimWeathered", (x0 * 1.04, y0 - 24.0, 2288.0), (x1 * 1.04, y1 - 24.0, 2288.0),
+                        (x1 * 1.04, y1 - 24.0, 2382.0), (x0 * 1.04, y0 - 24.0, 2382.0), "folded_aluminum", 1.0)
+        b.add_quad("SuzukaRed", (x0 * 1.05, y0 - 28.0, 2314.0), (x1 * 1.05, y1 - 28.0, 2314.0),
+                   (x1 * 1.05, y1 - 28.0, 2368.0), (x0 * 1.05, y0 - 28.0, 2368.0))
+        # Curved soffit underside & deck cap closing the curved nose watertight
+        b.add_trim_quad("TrimWeathered", (x0 * 0.96, -850.0, 1866.0), (x1 * 0.96, -850.0, 1866.0),
+                        (x1, y1, 1866.0), (x0, y0, 1866.0), "acoustic_soffit", 0.8)
+        b.add_quad("WhiteSteel", (x0 * 0.98, -850.0, 2382.0), (x1 * 0.98, -850.0, 2382.0),
+                   (x1 * 1.04, y1 - 24.0, 2382.0), (x0 * 1.04, y0 - 24.0, 2382.0))
+        if si % 2 == 0:
+            b.add_beam("WhiteSteel", (x0 * 0.97, y0 + 20.0, 1930.0), (x0 * 0.97, y0 + 20.0, 2292.0), 11.0, segs=6)
+    b.add_trim_quad("TrimWeathered", (-810.0, -650.0, 882.0), (+810.0, -650.0, 882.0), (+810.0, -650.0, 966.0), (-810.0, -650.0, 966.0), "deep_louver", 5.0)
     for mx in (-880.0, -440.0, 0.0, +440.0, +880.0):
         b.add_box("WhiteSteel", mx, -854.0, 2110.0, 24.0, 28.0, 380.0)
     # Crisp white sculptural roof crown + Suzuka crimson fascia + HVAC + perimeter safety rail + broadcast mast
@@ -1259,8 +1333,11 @@ def build_landmarks():
     for py in (-800.0, -160.0, +480.0, +1040.0):
         pz = 1712.0 + (py - 80.0) * math.tan(math.radians(-8.5))
         b.add_beam("DarkSteel", (-4420.0, py, pz), (+4420.0, py, pz), 11.0, segs=6)
-    # Iconic clean white Suzuka Main Grandstand canopy with crimson edge fascia + rooftop HVAC & comms!
+    # Iconic clean white Suzuka Main Grandstand canopy with TrimSheet v2 soffit/fascia/louvers + rooftop HVAC & comms!
     b.add_pitched_slab("WhiteSteel", 0.0, +80.0, 1765.0, 8920.0, 2500.0, 56.0, pitch_x_deg=-8.5)
+    b.add_trim_quad("TrimWeathered", (-4440.0, -1100.0, 1732.0), (+4440.0, -1100.0, 1732.0), (+4440.0, +1140.0, 1546.0), (-4440.0, +1140.0, 1546.0), "acoustic_soffit", 20.0)
+    b.add_trim_quad("TrimWeathered", (-4460.0, -1180.0, 1894.0), (+4460.0, -1180.0, 1894.0), (+4460.0, -1180.0, 1974.0), (-4460.0, -1180.0, 1974.0), "folded_aluminum", 22.0)
+    b.add_trim_quad("TrimWeathered", (-4280.0, +842.0, 946.0), (+4280.0, +842.0, 946.0), (+4280.0, +842.0, 1020.0), (-4280.0, +842.0, 1020.0), "deep_louver", 18.0)
     b.add_box("SuzukaRed", 0.0, -1165.0, 1932.0, 8920.0, 24.0, 76.0)
     for hx in (-2800.0, 0.0, +2800.0):
         b.add_hvac_unit("Cladding", "DarkSteel", hx, +1040.0, 1640.0, 380.0, 240.0, 115.0)
@@ -1292,6 +1369,8 @@ def build_landmarks():
         b.add_beveled_pillar("WhiteSteel", float(bx), +780.0, 220.0, 1275.0, 58.0, 58.0, segs=8)
         b.add_roof_truss_web("WhiteSteel", "DarkSteel", float(bx), -460.0, +880.0, 1280.0, -7.0, 58.0, 122.0, bays=5)
     b.add_pitched_slab("WhiteSteel", 0.0, +240.0, 1320.0, 6680.0, 1440.0, 42.0, pitch_x_deg=-7.0)
+    b.add_trim_quad("TrimWeathered", (-3320.0, -450.0, 1292.0), (+3320.0, -450.0, 1292.0), (+3320.0, +840.0, 1192.0), (-3320.0, +840.0, 1192.0), "acoustic_soffit", 16.0)
+    b.add_trim_quad("TrimWeathered", (-3340.0, -490.0, 1372.0), (+3340.0, -490.0, 1372.0), (+3340.0, -490.0, 1430.0), (-3340.0, -490.0, 1430.0), "folded_aluminum", 16.0)
     b.add_box("SuzukaRed", 0.0, -478.0, 1400.0, 6680.0, 18.0, 48.0)
     counts["SM_SuzukaBankGrandstand"] = b.write(OUT / "SM_SuzukaBankGrandstand.obj")
 
@@ -1324,8 +1403,11 @@ def build_landmarks():
         b.add_beam("DarkSteel", (-66.0, y0, 788.0), (+66.0, y0, 788.0), 7.5, segs=5)
         b.add_beam("DarkSteel", (-66.0, y0, 998.0), (+66.0, y0, 998.0), 7.5, segs=5)
         b.add_beam("GalvSteel", (-66.0, y0, 998.0), (+66.0, y1, 998.0), 5.5, segs=4)
-    # Recessed dark backing frame + proud unobstructed Suzuka Start/Finish banners (leaving outer lattice bays open!)
+    # Recessed dark backing frame + proud unobstructed Suzuka Start/Finish banners + TrimSheet v2 casing
     b.add_box("DarkSteel", 0.0, 0.0, 886.0, 158.0, 2480.0, 184.0)
+    b.add_trim_quad("TrimWeathered", (-79.0, -1240.0, 792.0), (-79.0, +1240.0, 792.0), (+79.0, +1240.0, 792.0), (+79.0, -1240.0, 792.0), "acoustic_soffit", 8.0)
+    b.add_trim_quad("TrimWeathered", (-79.0, -1242.0, 792.0), (+79.0, -1242.0, 792.0), (+79.0, -1242.0, 978.0), (-79.0, -1242.0, 978.0), "folded_aluminum", 1.5)
+    b.add_trim_quad("TrimWeathered", (+79.0, +1242.0, 792.0), (-79.0, +1242.0, 792.0), (-79.0, +1242.0, 978.0), (+79.0, +1242.0, 978.0), "folded_aluminum", 1.5)
     b.add_quad(
         "GantryBanner",
         (-81.0, +1225.0, 798.0), (-81.0, -1225.0, 798.0),
@@ -1377,8 +1459,11 @@ def build_landmarks():
                 b.add_beam("GalvSteel", (lx, y0, 868.0), (lx, y1, 666.0), 6.5, segs=5)
         b.add_beam("DarkSteel", (-60.0, y0, 666.0), (+60.0, y0, 666.0), 6.5, segs=5)
         b.add_beam("DarkSteel", (-60.0, y0, 868.0), (+60.0, y0, 868.0), 6.5, segs=5)
-    # Sponsor backing box + proud unobstructed Front & Rear "SUZUKA GP • UNREALTOUR" banners (outer lattice bays open!)
+    # Sponsor backing box + proud unobstructed Front & Rear "SUZUKA GP • UNREALTOUR" banners + TrimSheet v2 casing
     b.add_box("WhiteSteel", 0.0, 0.0, 764.0, 146.0, 1410.0, 178.0)
+    b.add_trim_quad("TrimWeathered", (-73.0, -705.0, 673.0), (-73.0, +705.0, 673.0), (+73.0, +705.0, 673.0), (+73.0, -705.0, 673.0), "acoustic_soffit", 6.0)
+    b.add_trim_quad("TrimWeathered", (-73.0, -707.0, 673.0), (+73.0, -707.0, 673.0), (+73.0, -707.0, 854.0), (-73.0, -707.0, 854.0), "folded_aluminum", 1.2)
+    b.add_trim_quad("TrimWeathered", (+73.0, +707.0, 673.0), (-73.0, +707.0, 673.0), (-73.0, +707.0, 854.0), (+73.0, +707.0, 854.0), "folded_aluminum", 1.2)
     b.add_quad(
         "BridgeBanner",
         (-75.0, +695.0, 678.0), (-75.0, -695.0, 678.0),
@@ -1433,8 +1518,7 @@ def build_furniture():
         b.add_box("GalvSteel", 0.0, +44.0, 42.5, 4.5, 4.5, 85.0)
         b.add_box("GalvSteel", 0.0, -44.0, 1.5, 24.0, 10.0, 3.0)
         b.add_box("GalvSteel", 0.0, +44.0, 1.5, 24.0, 10.0, 3.0)
-        b.add_box("BoardEdge", 0.0, 0.0, 118.0, 6.0, 124.0, 72.0,
-                  front_x_mat=f"BoardFace_{dist}", back_x_mat=f"BoardFace_{dist}")
+        b.add_beveled_board("BoardEdge", f"BoardFace_{dist}", 0.0, 0.0, 118.0, 6.0, 124.0, 72.0, bevel=0.9)
         counts[f"SM_SuzukaBrakeBoard_{dist}"] = b.write(OUT / f"SM_SuzukaBrakeBoard_{dist}.obj")
 
     # Wave 2A: FIA Tyre-Wall Conveyor Belt with Visible 3D Nested Tyre Stacks & Scuffed Rubber Belt!

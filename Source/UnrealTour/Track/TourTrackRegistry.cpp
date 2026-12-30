@@ -705,6 +705,7 @@ namespace
             {TEXT("06-spoon-130r"),           3680.0, -14.0, 19.0,  5000.0, 70.f, false},
             {TEXT("07-casio-ferris-wheel"),   5165.0,  20.0, 10.0,  3800.0, 68.f, false},
             {TEXT("08-pit-rear-paddock"),     5690.0, -62.0, 18.0,  9600.0, 68.f, false},
+            {TEXT("09-overview"),                0.0,   0.0, 74.0, 185000.0, 76.f, true},
         };
 
         D.BuildSurvey = []() { return TourCircuit::BuildSuzukaSurvey(); };

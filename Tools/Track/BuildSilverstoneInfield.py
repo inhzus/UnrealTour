@@ -28,15 +28,16 @@ OUT = ROOT / "Saved" / "SilverstoneInfield"
 OUT.mkdir(parents=True, exist_ok=True)
 
 MAT_SLOTS = [
-    "Cladding",   # 0: architectural light-slate aluminum/composite
-    "DarkSteel",  # 1: structural graphite steel & frames
-    "Glass",      # 2: dark reflective architectural glazing
-    "Concrete",   # 3: architectural concrete plinths & terracing
-    "Accent",     # 4: Silverstone motorsport red/amber fascia trim
-    "Seating",    # 5: deep navy-blue seating & livery panels
-    "Canopy",     # 6: tension-membrane white fabric
-    "Rubber",     # 7: dark rubber wheels & shadow recesses
-    "Screen",     # 8: subtle LED broadcast display panel
+    "Cladding",       # 0: architectural light-slate aluminum/composite
+    "DarkSteel",      # 1: structural graphite steel & frames
+    "Glass",          # 2: dark reflective architectural glazing
+    "Concrete",       # 3: architectural concrete plinths & terracing
+    "Accent",         # 4: Silverstone motorsport red/amber fascia trim
+    "Seating",        # 5: deep navy-blue seating & livery panels
+    "Canopy",         # 6: tension-membrane white fabric
+    "Rubber",         # 7: dark rubber wheels & shadow recesses
+    "Screen",         # 8: subtle LED broadcast display panel
+    "TrimWeathered",  # 9: Track 3.1 2K TrimSheet v2 architectural fascia/soffit/louver bands
 ]
 
 
@@ -49,7 +50,7 @@ class Builder:
         for f in faces:
             f.material_index = mat_idx
 
-    def box(self, cx, cy, cz, sx, sy, sz, mat_idx, rot_x=0.0, rot_y=0.0, rot_z=0.0):
+    def box(self, cx, cy, cz, sx, sy, sz, mat_idx, rot_x=0.0, rot_y=0.0, rot_z=0.0, bevel=0.0):
         mat = (
             Matrix.Translation((cx, cy, cz))
             @ Matrix.Rotation(math.radians(rot_z), 4, "Z")
@@ -59,6 +60,14 @@ class Builder:
         )
         res = bmesh.ops.create_cube(self.bm, size=1.0, matrix=mat)
         verts = set(res["verts"])
+        if bevel > 0.0:
+            edges = [e for e in self.bm.edges if all(v in verts for v in e.verts)]
+            bv = min(bevel, min(sx, sy, sz) * 0.22)
+            bres = bmesh.ops.bevel(
+                self.bm, geom=edges, offset=bv, offset_type="OFFSET",
+                segments=1, profile=0.5, affect="EDGES", clamp_overlap=True,
+            )
+            verts.update(bres.get("verts", []))
         faces = [f for f in self.bm.faces if all(v in verts for v in f.verts)]
         self._assign_mat(faces, mat_idx)
 
@@ -165,11 +174,24 @@ class Builder:
             mat = bpy.data.materials.new(mname)
             mesh.materials.append(mat)
 
-        # Box-projected world-scale UVs (1 UV unit = 2 m) for crisp micro-detail tiling
+        # Box-projected world-scale UVs (1 UV unit = 2 m), with TrimWeathered (slot 9) mapped
+        # cleanly onto Track 3.1 TrimSheet v2 folded_aluminum (V=0.75..0.825) / acoustic_soffit (V=0.67..0.745)
         uv_layer = mesh.uv_layers.new(name="UVMap")
         for poly in mesh.polygons:
             n = poly.normal
             ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+            if poly.material_index == 9:
+                v_lo, v_hi = (0.675, 0.745) if az >= 0.7 else (0.755, 0.825)
+                zs = [mesh.vertices[mesh.loops[li].vertex_index].co.z for li in poly.loop_indices]
+                ys = [mesh.vertices[mesh.loops[li].vertex_index].co.y for li in poly.loop_indices]
+                zmin, zmax = min(zs), max(zs)
+                ymin, ymax = min(ys), max(ys)
+                for li in poly.loop_indices:
+                    co = mesh.vertices[mesh.loops[li].vertex_index].co
+                    u = (co.x * 0.35) if ax < 0.7 else (co.y * 0.35)
+                    t = ((co.y - ymin) / max(1e-4, ymax - ymin)) if az >= 0.7 else ((co.z - zmin) / max(1e-4, zmax - zmin))
+                    uv_layer.data[li].uv = (u, v_lo + (v_hi - v_lo) * t)
+                continue
             for li in poly.loop_indices:
                 co = mesh.vertices[mesh.loops[li].vertex_index].co
                 if az >= ax and az >= ay:
@@ -219,10 +241,12 @@ def build_pavilion():
         b.box(x, 5.36, 4.3, 0.18, 0.24, 7.4, 1)
         if i % 2 == 0:
             b.box(x, 7.75, 2.2, 0.26, 0.26, 3.8, 1)
-    # Dramatic cantilevered Wing-style swept roof canopy
-    b.box(0, 1.4, 8.65, 41.6, 19.2, 0.55, 0, rot_x=3.5)
-    b.box(0, 10.8, 8.15, 41.8, 0.55, 0.68, 4)  # Signature crimson fascia edge
-    b.box(0, -8.0, 9.20, 41.6, 0.45, 0.55, 1)
+    # Dramatic cantilevered Wing-style swept roof canopy (beveled + TrimSheet v2 fascia & acoustic soffit)
+    b.box(0, 1.4, 8.65, 41.6, 19.2, 0.55, 0, rot_x=3.5, bevel=0.06)
+    b.box(0, 10.8, 8.15, 41.8, 0.55, 0.68, 4, bevel=0.05)  # Signature crimson fascia edge
+    b.box(0, 11.12, 8.58, 41.8, 0.14, 0.42, 9, bevel=0.03)  # TrimSheet v2 folded aluminum crown
+    b.box(0, 5.2, 8.20, 41.2, 11.2, 0.08, 9, rot_x=3.5)     # TrimSheet v2 acoustic soffit underside
+    b.box(0, -8.0, 9.20, 41.6, 0.45, 0.55, 1, bevel=0.04)
     # Angled diagonal steel V-struts supporting front roof overhang
     for x in (-15.0, -5.0, 5.0, 15.0):
         b.box(x - 0.8, 7.9, 6.8, 0.22, 0.22, 3.4, 1, rot_y=22.0, rot_x=-14.0)
@@ -250,9 +274,10 @@ def build_team_garage():
     b = Builder("SM_TeamGarage")
     b.box(0, 0, 0.15, 33.4, 14.4, 0.3, 3)
     b.box(0, -0.45, 3.1, 32.0, 11.5, 5.6, 0)
-    # Dark roof parapet & motorsport accent stripe + safety roof handrail
-    b.box(0, 0, 6.05, 32.6, 13.0, 0.42, 1)
-    b.box(0, 6.45, 5.45, 32.3, 0.18, 0.35, 4)
+    # Dark roof parapet & motorsport accent stripe + TrimSheet v2 fascia + safety roof handrail
+    b.box(0, 0, 6.05, 32.6, 13.0, 0.42, 1, bevel=0.05)
+    b.box(0, 6.52, 6.05, 32.6, 0.10, 0.40, 9, bevel=0.02)
+    b.box(0, 6.45, 5.45, 32.3, 0.18, 0.35, 4, bevel=0.03)
     b.handrail((-15.8, -6.1, 6.26), (+15.8, -6.1, 6.26), 1.0, 1, 2.4)
     # Cantilevered front pit-box awning with diagonal steel tie-rods
     b.box(0, 7.6, 4.95, 32.4, 2.8, 0.22, 1, rot_x=4.0)
@@ -376,14 +401,15 @@ def build_timing_tower():
         ang = math.radians(rot)
         b.box(math.cos(ang) * 2.08, math.sin(ang) * 2.08, 11.2, 0.14, 1.85, 14.5, 8, rot_z=rot)
         b.box(math.cos(ang) * 2.12, math.sin(ang) * 2.12, 18.8, 0.18, 2.25, 0.55, 4, rot_z=rot)
-    # Upper cantilevered Race Control / VIP glass observation deck
-    b.box(0, 0, 20.2, 7.6, 7.6, 0.55, 1)
+    # Upper cantilevered Race Control / VIP glass observation deck (beveled + TrimSheet v2 crown)
+    b.box(0, 0, 20.2, 7.6, 7.6, 0.55, 1, bevel=0.06)
     b.box(0, 0, 21.8, 7.0, 7.0, 2.75, 2)
     for px in (-3.45, 0.0, 3.45):
         for py in (-3.45, 3.45):
-            b.box(px, py, 21.8, 0.22, 0.22, 2.9, 1)
-    b.box(0, 0, 23.45, 8.2, 8.2, 0.60, 0)
-    b.box(0, 0, 23.45, 8.35, 8.35, 0.20, 4)
+            b.box(px, py, 21.8, 0.22, 0.22, 2.9, 1, bevel=0.03)
+    b.box(0, 0, 23.45, 8.2, 8.2, 0.60, 0, bevel=0.06)
+    b.box(0, 0, 23.45, 8.35, 8.35, 0.20, 4, bevel=0.03)
+    b.box(0, 0, 23.80, 8.28, 8.28, 0.24, 9, bevel=0.03)
     # Broadcast comms antenna spire
     b.cylinder(0, 0, 26.2, 0.16, 0.04, 5.2, 10, 1)
     b.cylinder(1.5, 1.2, 24.4, 0.65, 0.10, 0.45, 12, 0, rot_x=35.0)
@@ -484,9 +510,11 @@ def build_spectator_stand():
     for py in (-4.2, -0.8, +2.6, +6.0):
         pz = 11.82 + (py - 0.6) * math.tan(rad)
         b.beam((-17.6, py, pz), (+17.6, py, pz), 0.07, 6, 1)
-    # Corrugated architectural steel canopy roof + fascia + rooftop comms/HVAC
-    b.box(0, 0.6, 11.95, 37.6, 15.6, 0.26, 0, rot_x=-7.0)
-    b.box(0, 8.2, 10.95, 37.8, 0.28, 0.55, 4)
+    # Corrugated architectural steel canopy roof + TrimSheet v2 fascia/soffit + rooftop comms/HVAC
+    b.box(0, 0.6, 11.95, 37.6, 15.6, 0.26, 0, rot_x=-7.0, bevel=0.04)
+    b.box(0, 0.6, 11.78, 37.2, 15.0, 0.08, 9, rot_x=-7.0)
+    b.box(0, 8.2, 10.95, 37.8, 0.28, 0.55, 4, bevel=0.04)
+    b.box(0, 8.38, 11.24, 37.8, 0.12, 0.34, 9, bevel=0.02)
     b.hvac_unit(-11.0, -5.2, 12.6, 2.8, 1.8, 0.85, 0, 1)
     b.hvac_unit(+11.0, -5.2, 12.6, 2.8, 1.8, 0.85, 0, 1)
     b.cylinder(0.0, -5.6, 14.5, 0.06, 0.025, 3.8, 8, 1)

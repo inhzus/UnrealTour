@@ -87,7 +87,9 @@ public:
         TArray<TourTrackLiveSignals::FWindsockMount>&& InMounts);
     void RegisterLivePitExitLights(UInstancedStaticMeshComponent* InPitExitLightsISM);
     void RegisterLiveTimingTowers(UInstancedStaticMeshComponent* InTimingTowersISM);
-    bool SyncVenueDuskLighting(ETourResolvedTimeOfDay TimeOfDay);
+    bool SyncVenueDuskLighting(
+        ETourResolvedTimeOfDay TimeOfDay,
+        ETourResolvedWeatherState WeatherState = ETourResolvedWeatherState::Clear);
     UInstancedStaticMeshComponent* GetLiveMarshalPanelsISM() const { return LiveMarshalPanelsISM; }
     UInstancedStaticMeshComponent* GetLiveWindsockMastsISM() const { return LiveWindsockMastsISM; }
     UInstancedStaticMeshComponent* GetLiveWindsockConesISM() const { return LiveWindsockConesISM; }

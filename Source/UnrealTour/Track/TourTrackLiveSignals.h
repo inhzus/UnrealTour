@@ -58,12 +58,17 @@ namespace TourTrackLiveSignals
         static inline const TCHAR* DynamicTimingTowerMatPath    = TEXT("/Game/Track/ArchKit/Materials/M_TimingTowerLED_Dynamic.M_TimingTowerLED_Dynamic");
         static inline const TCHAR* TimingTowerMaterialSlotName  = TEXT("TimingTowerLED");
 
-        // --- 4-Circuit Dusk Static Emissive Venue Lighting MPC Contract (0 Dynamic Lights) ---
+        // --- 4-Circuit Dusk & Weather Static Emissive Venue Lighting MPC Contract (0 Dynamic Lights) ---
         static inline const TCHAR* VenueLightingMpcPath         = TEXT("/Game/Track/ArchKit/Materials/MPC_TrackVenueLighting.MPC_TrackVenueLighting");
         static inline const TCHAR* DuskEmissiveWeightParamName  = TEXT("DuskEmissiveWeight");
         static constexpr float DuskWeightNoon                   = 0.0f;
         static constexpr float DuskWeightMorning                = 0.15f;
         static constexpr float DuskWeightDusk                   = 1.0f;
+        static constexpr float WeatherWeightClear               = 0.0f;
+        static constexpr float WeatherWeightCloudy              = 0.0f;
+        static constexpr float WeatherWeightOvercast            = 0.35f;
+        static constexpr float WeatherWeightLightRain           = 0.50f;
+        static constexpr float WeatherWeightHeavyRain           = 0.65f;
         static constexpr float DuskWeightTolerance              = 1.e-3f;
 
         static_assert(PanelCustomDataFloats == 2, "M_MarshalLED_Dynamic requires exactly 2 custom data floats.");
@@ -207,6 +212,9 @@ namespace TourTrackLiveSignals
         const FWindsockMount& Mount,
         float WindYawDeg,
         float DroopPitchDeg);
+    UNREALTOUR_API float ResolveVenueEmissiveWeight(
+        ETourResolvedTimeOfDay TimeOfDay,
+        ETourResolvedWeatherState WeatherState);
     UNREALTOUR_API float ResolveVenueDuskEmissiveWeight(ETourResolvedTimeOfDay TimeOfDay);
     UNREALTOUR_API float ResolveEffectivePitExitBlink(
         TourCircuitSignals::EPitExitLightState State,
@@ -256,11 +264,12 @@ namespace TourTrackLiveSignals
         int32 EndCullCm,
         const TCHAR* LogContext);
 
-    // Dirty-checked ToD -> MPC_TrackVenueLighting sync (0 dynamic lights, 0 writes when unchanged).
+    // Dirty-checked ToD + Weather -> MPC_TrackVenueLighting sync (0 dynamic lights, 0 writes when unchanged).
     UNREALTOUR_API bool SyncVenueDuskLighting(
         UWorld* World,
         FRuntimeState& Runtime,
-        ETourResolvedTimeOfDay TimeOfDay);
+        ETourResolvedTimeOfDay TimeOfDay,
+        ETourResolvedWeatherState WeatherState = ETourResolvedWeatherState::Clear);
 
     // Dirty-checked per-frame sink called from ATourTrack::SyncLiveCircuitSignals.
     UNREALTOUR_API void SyncTrackLiveSignals(

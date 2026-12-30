@@ -21,6 +21,10 @@ namespace TourVramBudget
 		int32 MaxStreamingTempMemoryMB = 16;
 		int32 RenderTargetPoolMinMB = 1000;
 		int32 TargetRenderTargetPoolPeakMB = 2100;
+		// Wave 2.2C (C3): 8 GB VRAM headroom hardening caps (Nanite streaming pool + GroundMask resolution).
+		int32 MaxNaniteStreamingPoolSizeMB = 512;
+		int32 MaxNanitePendingPages = 128;
+		int32 GroundMaskMaxResolution = 2048;
 	};
 
 	struct FTourVramProbeResult
@@ -72,6 +76,9 @@ namespace TourVramBudget
 		int32 ScalabilityAtlasSize, ETourVramTier Tier);
 	UNREALTOUR_API int32 ResolveEffectiveStreamingPoolSizeMB(
 		int32 ScalabilityPoolMB, ETourVramTier Tier);
+	UNREALTOUR_API int32 ResolveEffectiveNaniteStreamingPoolSizeMB(
+		int32 BasePoolMB, ETourVramTier Tier);
+	UNREALTOUR_API int32 ResolveGroundMaskMaxResolution(ETourVramTier Tier);
 
 	// Queries DXGI hardware dedicated VRAM on Win64 (safe no-op in NullRHI / non-Windows).
 	UNREALTOUR_API bool QueryHardwareDedicatedVram(

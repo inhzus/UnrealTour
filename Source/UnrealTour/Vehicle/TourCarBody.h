@@ -71,6 +71,11 @@ public:
 	static constexpr double RivalWheelLod1ExitDistCm = 1200.0;        // 12.0 m -> restore auto LOD0 (hysteresis)
 	static constexpr double RivalCaliperHideDistCm = 3000.0;          // 30.0 m -> hide sub-pixel brake calipers
 	static constexpr double RivalCaliperShowDistCm = 2600.0;          // 26.0 m -> restore brake calipers
+	// Wave 2.2B (B2): Wheel shadow distance policy for distant non-focus rivals (shell shadow + ContactAO cover wheelwell).
+	static constexpr double RivalWheelShadowDisableDistCm = 3000.0;   // 30.0 m -> disable distant rival wheel VSM shadows
+	static constexpr double RivalWheelShadowEnableDistCm = 2600.0;    // 26.0 m -> restore wheel VSM shadows (hysteresis)
+	static constexpr int32 DedicatedShadowProxyMinTris = 10000;       // Dedicated watertight GT3 shadow proxy floor
+	static constexpr int32 DedicatedShadowProxyMaxTris = 15000;       // Dedicated watertight GT3 shadow proxy ceiling
 	static constexpr double ContactAOFadeStartDistCm = 1500.0;        // 15.0 m -> start fading moving rival ContactAO
 	static constexpr double ContactAOFadeSpanDistCm = 2000.0;         // 20.0 m fade span (15..35 m)
 	static constexpr double ContactAOFadeMinSpeedMps = 4.0;           // 4.0 m/s -> stationary/launch cars stay 1.0
@@ -93,11 +98,14 @@ public:
 	UStaticMeshComponent* GetStaticWheelComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? StaticWheels[Index].Get() : nullptr; }
 	UStaticMeshComponent* GetStaticCaliperComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? StaticCalipers[Index].Get() : nullptr; }
 	bool IsUsingTrackShadowProxies() const { return bUsingTrackShadowProxies; }
+	bool IsUsingDedicatedShadowProxyMesh() const { return bUsingDedicatedShadowProxyMesh; }
 	bool AreCalipersVisible() const { return bCalipersVisible; }
 	bool IsRivalWheelLod1Active() const { return bRivalWheelLod1Active; }
+	bool AreWheelShadowsEnabled() const { return bWheelShadowsEnabled; }
 	uint64 GetSkippedHiddenCaliperPoseWrites() const { return SkippedHiddenCaliperPoseWrites; }
-	void SetCaliperVisibilityForTest(bool bShowCalipers) { ApplyWheelAndCaliperHygiene(bWheelRayTracingEnabled, bShowCalipers, bRivalWheelLod1Active); }
-	void SetRivalWheelLod1ForTest(bool bEnableLod1) { ApplyWheelAndCaliperHygiene(bWheelRayTracingEnabled, bCalipersVisible, bEnableLod1); }
+	void SetCaliperVisibilityForTest(bool bShowCalipers) { ApplyWheelAndCaliperHygiene(bWheelRayTracingEnabled, bShowCalipers, bRivalWheelLod1Active, bWheelShadowsEnabled); }
+	void SetRivalWheelLod1ForTest(bool bEnableLod1) { ApplyWheelAndCaliperHygiene(bWheelRayTracingEnabled, bCalipersVisible, bEnableLod1, bWheelShadowsEnabled); }
+	void SetWheelShadowsEnabledForTest(bool bEnableShadows) { ApplyWheelAndCaliperHygiene(bWheelRayTracingEnabled, bCalipersVisible, bRivalWheelLod1Active, bEnableShadows); }
 
 	// Sentinel requesting the vehicle's configured static camber in SetWheelPose().
 	static constexpr float UseStaticCamber = 1.e9f;
@@ -270,6 +278,8 @@ public:
 	static bool ComputeCaliperVisible(double CameraDistanceCm, bool bCurrentVisible, bool bForceHero);
 	// P1.1-C1: Hysteresis gate for non-focus rival wheel LOD1 (>15 m LOD1, <12 m auto LOD0).
 	static bool ComputeRivalWheelLod1Active(double CameraDistanceCm, bool bCurrentLod1Active, bool bForceHero);
+	// Wave 2.2B (B2): Hysteresis gate for non-focus rival wheel VSM shadows (>30 m off, <26 m on; focus/showroom always on).
+	static bool ComputeWheelShadowEnabled(double CameraDistanceCm, bool bCurrentEnabled, bool bForceHero);
 	static int32 ResolveTrackWheelForcedLod(ERivalDetailTier Tier, bool bRivalLod1Active, int32 NumWheelLODs);
 	// Attenuates moving M_ContactAO grounding decal on fast rivals beyond 15 m where VSM + Contact Shadows
 	// already ground the car, eliminating trailing dark smudges on static-velocity asphalt.
@@ -287,7 +297,7 @@ private:
 	void EnsureRivalHeadlightSpot();
 	void EnsureRearTaillightRectLights();
 	void EnsureRivalHeadlightHalos();
-	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1);
+	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1, bool bEnableWheelShadows = true);
 	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheels[4];
@@ -331,6 +341,7 @@ private:
 	bool bWheelRayTracingEnabled = true;
 	bool bCalipersVisible = true;
 	bool bRivalWheelLod1Active = false;
+	bool bWheelShadowsEnabled = true;
 	bool bLastReportedFocusCar = false;
 	bool bHeadlightsBoostedForRain = false;
 	bool bHeadlightHalosVisible = false;
@@ -344,6 +355,7 @@ private:
 	const TourVehicleRegistry::FVehicleEntry* LoadedEntry = nullptr;
 	bool bUsingStaticMeshes = false;
 	bool bUsingTrackShadowProxies = false;
+	bool bUsingDedicatedShadowProxyMesh = false;
 	bool bShowroomHeroLOD = false;
 	bool bBraking = false;
 	float BrakeIntensity = -1.f;

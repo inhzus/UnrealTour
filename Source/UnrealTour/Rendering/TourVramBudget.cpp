@@ -111,6 +111,7 @@ namespace
 			static const IConsoleVariable* TsrHistVar = Console.FindConsoleVariable(TEXT("r.TSR.History.ScreenPercentage"));
 			static const IConsoleVariable* LumenAtlasVar = Console.FindConsoleVariable(TEXT("r.LumenScene.SurfaceCache.AtlasSize"));
 			static const IConsoleVariable* StreamPoolVar = Console.FindConsoleVariable(TEXT("r.Streaming.PoolSize"));
+			static const IConsoleVariable* NanitePoolVar = Console.FindConsoleVariable(TEXT("r.Nanite.Streaming.StreamingPoolSize"));
 
 			if (VsmPagesVar)
 				bCapDrifted |= (CanModifyScalabilityCvar(VsmPagesVar) && VsmPagesVar->GetInt() > MaxVsm);
@@ -120,6 +121,8 @@ namespace
 				bCapDrifted |= (CanModifyScalabilityCvar(LumenAtlasVar) && LumenAtlasVar->GetInt() > B.MaxLumenSurfaceCacheAtlasSize);
 			if (StreamPoolVar)
 				bCapDrifted |= (CanModifyCodeCvar(StreamPoolVar) && StreamPoolVar->GetInt() > B.MaxStreamingPoolSizeMB);
+			if (NanitePoolVar)
+				bCapDrifted |= (CanModifyCodeCvar(NanitePoolVar) && NanitePoolVar->GetInt() > B.MaxNaniteStreamingPoolSizeMB);
 		}
 
 		if (bOverrideChanged)
@@ -206,6 +209,9 @@ FTourVramTierBudget GetBudgetForTier(ETourVramTier Tier)
 		Out.MaxStreamingTempMemoryMB = 12;
 		Out.RenderTargetPoolMinMB = 512;
 		Out.TargetRenderTargetPoolPeakMB = 1550;
+		Out.MaxNaniteStreamingPoolSizeMB = 256;
+		Out.MaxNanitePendingPages = 64;
+		Out.GroundMaskMaxResolution = 1024;
 		break;
 	case ETourVramTier::Standard12GB:
 		Out.MaxTsrHistoryScreenPercentage = 125;
@@ -215,6 +221,9 @@ FTourVramTierBudget GetBudgetForTier(ETourVramTier Tier)
 		Out.MaxStreamingTempMemoryMB = 16;
 		Out.RenderTargetPoolMinMB = 768;
 		Out.TargetRenderTargetPoolPeakMB = 1850;
+		Out.MaxNaniteStreamingPoolSizeMB = 384;
+		Out.MaxNanitePendingPages = 96;
+		Out.GroundMaskMaxResolution = 2048;
 		break;
 	case ETourVramTier::High16GBPlus:
 	default:
@@ -225,6 +234,9 @@ FTourVramTierBudget GetBudgetForTier(ETourVramTier Tier)
 		Out.MaxStreamingTempMemoryMB = 16;
 		Out.RenderTargetPoolMinMB = 1000;
 		Out.TargetRenderTargetPoolPeakMB = 2100;
+		Out.MaxNaniteStreamingPoolSizeMB = 512;
+		Out.MaxNanitePendingPages = 128;
+		Out.GroundMaskMaxResolution = 2048;
 		break;
 	}
 	return Out;
@@ -344,6 +356,17 @@ int32 ResolveEffectiveStreamingPoolSizeMB(int32 ScalabilityPoolMB, ETourVramTier
 {
 	const FTourVramTierBudget Budget = GetBudgetForTier(Tier);
 	return FMath::Min(FMath::Max(256, ScalabilityPoolMB), Budget.MaxStreamingPoolSizeMB);
+}
+
+int32 ResolveEffectiveNaniteStreamingPoolSizeMB(int32 BasePoolMB, ETourVramTier Tier)
+{
+	const FTourVramTierBudget Budget = GetBudgetForTier(Tier);
+	return FMath::Min(FMath::Max(128, BasePoolMB), Budget.MaxNaniteStreamingPoolSizeMB);
+}
+
+int32 ResolveGroundMaskMaxResolution(ETourVramTier Tier)
+{
+	return GetBudgetForTier(Tier).GroundMaskMaxResolution;
 }
 
 bool QueryHardwareDedicatedVram(int32& OutDedicatedVramMB, int32& OutLocalBudgetMB, FString& OutAdapterName)
@@ -513,6 +536,31 @@ void ReapplyCurrentScalabilityCaps(bool bInShowroom, bool bDlssActive)
 			Var->Set(Budget.RenderTargetPoolMinMB, ECVF_SetByCode);
 		}
 	}
+	// Wave 2.2C (C3): Bound UE 5.9 Nanite streaming pool (512 MB default -> 256 MB on <=8 GB tier,
+	// reclaiming ~256 MB dedicated VRAM + staging pages with zero visual loss).
+	if (IConsoleVariable* Var = Console.FindConsoleVariable(TEXT("r.Nanite.Streaming.StreamingPoolSize")))
+	{
+		const int32 EffNanitePool = ResolveEffectiveNaniteStreamingPoolSizeMB(512, ActiveTier);
+		if (CanModifyCodeCvar(Var) && Var->GetInt() != EffNanitePool)
+		{
+			Var->Set(EffNanitePool, ECVF_SetByCode);
+		}
+	}
+	if (IConsoleVariable* Var = Console.FindConsoleVariable(TEXT("r.Nanite.Streaming.MaxPendingPages")))
+	{
+		if (CanModifyCodeCvar(Var) && Var->GetInt() != Budget.MaxNanitePendingPages)
+		{
+			Var->Set(Budget.MaxNanitePendingPages, ECVF_SetByCode);
+		}
+	}
+	if (IConsoleVariable* Var = Console.FindConsoleVariable(TEXT("r.Streaming.LimitPoolSizeToVRAM")))
+	{
+		const int32 WantLimit = (ActiveTier == ETourVramTier::Constrained8GB) ? 1 : 0;
+		if (CanModifyCodeCvar(Var) && Var->GetInt() != WantLimit)
+		{
+			Var->Set(WantLimit, ECVF_SetByCode);
+		}
+	}
 
 	GApplyingCaps = false;
 }
@@ -558,7 +606,7 @@ FTourVramProbeResult RefreshAndApplyActiveBudget(bool bInShowroom, bool bDlssAct
 	{
 		const FTourVramTierBudget B = GetBudgetForTier(GActiveProfile.ResolvedTier);
 		UE_LOG(LogTemp, Display,
-			TEXT("TOUR vram tier=%s detectedMB=%d effectiveMB=%d localBudgetMB=%d override=%s adapter=\"%s\" showroom=%d dlss=%d caps(vsm=%d tsrHist=%d atlas=%d stream=%d rtPoolMin=%d)"),
+			TEXT("TOUR vram tier=%s detectedMB=%d effectiveMB=%d localBudgetMB=%d override=%s adapter=\"%s\" showroom=%d dlss=%d caps(vsm=%d tsrHist=%d atlas=%d stream=%d rtPoolMin=%d nanitePool=%d groundMask=%d)"),
 			VramTierName(GActiveProfile.ResolvedTier),
 			GActiveProfile.DetectedDedicatedVramMB,
 			GActiveProfile.EffectiveVramMB,
@@ -571,7 +619,9 @@ FTourVramProbeResult RefreshAndApplyActiveBudget(bool bInShowroom, bool bDlssAct
 			ResolveEffectiveTsrHistoryScreenPercentage(B.MaxTsrHistoryScreenPercentage, GActiveProfile.ResolvedTier, bInShowroom, bDlssActive),
 			B.MaxLumenSurfaceCacheAtlasSize,
 			B.MaxStreamingPoolSizeMB,
-			B.RenderTargetPoolMinMB);
+			B.RenderTargetPoolMinMB,
+			B.MaxNaniteStreamingPoolSizeMB,
+			B.GroundMaskMaxResolution);
 	}
 
 	return GActiveProfile;

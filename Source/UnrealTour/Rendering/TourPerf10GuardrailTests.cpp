@@ -8,6 +8,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "StaticMeshResources.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/AutomationTest.h"
@@ -135,10 +136,28 @@ bool FTourPerf10GuardrailTest::RunTest(const FString&)
 						ShellShadowProxy->bVisibleInRayTracing != 0);
 					TestFalse(TEXT("P1.0-A: ShellShadowProxy excluded from DistanceFieldLighting"),
 						ShellShadowProxy->bAffectDistanceFieldLighting != 0);
-					TestEqual(TEXT("P1.0-A: ShellShadowProxy MinLOD matches HeroClose LOD1"),
-						ShellShadowProxy->MinLOD, ATourCarBody::TrackShellShadowProxyMinLodIndex);
-					TestEqual(TEXT("P1.0-A: ShellShadowProxy ForcedLodModel matches StaticShell ForcedLodModel"),
-						ShellShadowProxy->ForcedLodModel, ShellComp->ForcedLodModel);
+					if (TrackGt3->IsUsingDedicatedShadowProxyMesh())
+					{
+						UStaticMesh* ProxyMesh = ShellShadowProxy->GetStaticMesh();
+						TestTrue(TEXT("Wave 2.2B B2: Dedicated watertight shadow proxy differs from visual shell"),
+							ProxyMesh != nullptr && ProxyMesh != ShellComp->GetStaticMesh());
+						TestEqual(TEXT("Wave 2.2B B2: Dedicated shadow proxy uses single LOD0 (ForcedLodModel=1)"),
+							ShellShadowProxy->ForcedLodModel, 1);
+						if (ProxyMesh && ProxyMesh->GetRenderData() && ProxyMesh->GetRenderData()->LODResources.Num() > 0)
+						{
+							const int32 ProxyTris = ProxyMesh->GetRenderData()->LODResources[0].GetNumTriangles();
+							TestTrue(FString::Printf(TEXT("Wave 2.2B B2: Dedicated shadow proxy tris (%d) in [%d, %d]"),
+								ProxyTris, ATourCarBody::DedicatedShadowProxyMinTris, ATourCarBody::DedicatedShadowProxyMaxTris),
+								ProxyTris >= ATourCarBody::DedicatedShadowProxyMinTris && ProxyTris <= ATourCarBody::DedicatedShadowProxyMaxTris);
+						}
+					}
+					else
+					{
+						TestEqual(TEXT("P1.0-A: ShellShadowProxy MinLOD matches HeroClose LOD1"),
+							ShellShadowProxy->MinLOD, ATourCarBody::TrackShellShadowProxyMinLodIndex);
+						TestEqual(TEXT("P1.0-A: ShellShadowProxy ForcedLodModel matches StaticShell ForcedLodModel"),
+							ShellShadowProxy->ForcedLodModel, ShellComp->ForcedLodModel);
+					}
 
 					bool bAllNonTranslucentSlotsOpaqueSingleSided = true;
 					const int32 NumShellSlots = ShellShadowProxy->GetNumMaterials();

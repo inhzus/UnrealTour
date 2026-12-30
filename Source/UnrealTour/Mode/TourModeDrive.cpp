@@ -1213,10 +1213,27 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
                 Racer->PersonalityProfile, Dt, RacecraftMemory, &SoloPreview, &Racer->DriverDNA);
             Racer->SetRacecraftInput(SoloDecision.DriverInput);
         }
-        Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
-        Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
-            Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
-            Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive, Position.Z);
+        if (PrecomputedAiDrive.bValid
+            && PrecomputedAiDrive.FrameCounter == GFrameCounter
+            && PrecomputedAiDrive.Dt == Dt
+            && PrecomputedAiDrive.RoadEdge == Road.Edge
+            && PrecomputedAiDrive.Limit == Limit
+            && PrecomputedAiDrive.bShiftActive == bShiftActive)
+        {
+            Input = PrecomputedAiDrive.Input;
+            Pedal = PrecomputedAiDrive.Pedal;
+            Brake = PrecomputedAiDrive.Brake;
+            TargetSpeed = PrecomputedAiDrive.TargetSpeed;
+            PrecomputedAiDrive.bValid = false;
+        }
+        else
+        {
+            PrecomputedAiDrive.bValid = false;
+            Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
+            Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
+                Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
+                Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive, Position.Z);
+        }
         if (PrimaryAiRecOut.bOverrideControls)
         {
             Input = PrimaryAiRecOut.SteerNorm;

@@ -36,6 +36,60 @@ namespace TourSlateInvalidation
             || bRenderingOffScreen
             || (ElapsedWallClockSec >= TargetIntervalSec);
     }
+
+    // Wave 2.2C (C1): Non-conflicting tiered HUD panel invalidation cadence helpers
+    // (ready for post-HUD-Track-B1 adoption without touching TourDisplayMfd/TourDisplayBroadcast).
+    enum class ETourHudCadenceTier : uint8
+    {
+        Dynamic60Hz = 0, // RPM, speed, pedals, proximity radar, live delta bar
+        Medium5Hz   = 1, // Standings tower, MFD text values
+        Slow2Hz     = 2, // Weather/Wind footer strip, session timer
+        StaticOnly  = 3, // Minimap circuit polyline (dirty only on track/layout change)
+    };
+
+    inline constexpr double ResolveCadenceIntervalSec(ETourHudCadenceTier Tier)
+    {
+        switch (Tier)
+        {
+        case ETourHudCadenceTier::Medium5Hz:  return 0.20;
+        case ETourHudCadenceTier::Slow2Hz:    return 0.50;
+        case ETourHudCadenceTier::StaticOnly: return 1.0e9;
+        case ETourHudCadenceTier::Dynamic60Hz:
+        default:                              return 1.0 / 60.0;
+        }
+    }
+
+    struct FTourHudPanelCadenceGate
+    {
+        ETourHudCadenceTier Tier = ETourHudCadenceTier::Medium5Hz;
+        double LastRefreshTimeSec = -1.0;
+        uint64 LastDataHash = 0;
+        bool bInitialized = false;
+
+        bool ShouldRefresh(double NowSec, uint64 DataHash, bool bForceEveryFrame = false)
+        {
+            if (bForceEveryFrame || !bInitialized || DataHash != LastDataHash)
+            {
+                bInitialized = true;
+                LastRefreshTimeSec = NowSec;
+                LastDataHash = DataHash;
+                return true;
+            }
+            if ((NowSec - LastRefreshTimeSec) >= ResolveCadenceIntervalSec(Tier))
+            {
+                LastRefreshTimeSec = NowSec;
+                return true;
+            }
+            return false;
+        }
+
+        void Reset()
+        {
+            LastRefreshTimeSec = -1.0;
+            LastDataHash = 0;
+            bInitialized = false;
+        }
+    };
 }
 
 class STourInvalidationPanel final : public SInvalidationPanel

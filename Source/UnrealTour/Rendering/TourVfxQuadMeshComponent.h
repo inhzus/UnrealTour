@@ -19,15 +19,20 @@ namespace TourVfxQuadMeshConstants
 	inline constexpr int8 TangentBasisSignPos     = 127;
 	inline constexpr uint8 DefaultWhiteChannel    = 255;
 	inline constexpr bool DefaultUnlitCompactVertexUpdate = true; // P1.2-B1: default true for Unlit dynamic VFX quad meshes
+	// Wave 2.2B (B1): Local-bounds hysteresis padding so moving VFX packs do not dirty RenderTransform every frame.
+	inline constexpr double BoundsHysteresisPadXYCm = 2500.0; // cm (25 m) XY padding on dynamic bounds growth
+	inline constexpr double BoundsHysteresisPadZCm  = 600.0;  // cm (6 m) Z padding on dynamic bounds growth
 }
 
-/** Diagnostic counters for P1.2-B1 Unlit compact vertex update verification. */
+/** Diagnostic counters for P1.2-B1 / Wave 2.2B Unlit compact vertex update verification. */
 struct FTourVfxQuadUpdateStats
 {
 	uint64 TotalUpdateCount = 0;
 	uint64 TangentBufferLockCount = 0;
 	uint64 PositionBufferLockCount = 0;
 	uint64 TexCoordBufferLockCount = 0;
+	uint64 TransformDirtyCount = 0;
+	uint64 PooledUploadReuseCount = 0;
 	int32 LastUploadedVertexCount = 0;
 	int32 LastActiveQuadCount = 0;
 	int32 LastTotalVertexCount = 0;
@@ -88,7 +93,8 @@ public:
 		const TArray<FVector2D>& UV0,
 		const TArray<FVector2D>& UV1,
 		const TArray<FLinearColor>& VertexColors,
-		bool bSRGBConversion = false);
+		bool bSRGBConversion = false,
+		int32 ActiveQuadCount = INDEX_NONE);
 
 	void UpdateMeshSection_LinearColor(
 		int32 SectionIndex,
@@ -140,9 +146,12 @@ public:
 private:
 	friend class FTourVfxQuadMeshSceneProxy;
 
-	void UpdateLocalBounds();
+	void UpdateLocalBounds(bool bForceTransformDirty = false);
 
 	TArray<FTourVfxQuadSection> Sections;
 	FBoxSphereBounds LocalBounds = FBoxSphereBounds(FVector::ZeroVector, FVector::ZeroVector, 0.0f);
+	FBox RegisteredLocalBox = FBox(ForceInit);
+	bool bHasRegisteredBounds = false;
+	TSharedPtr<struct FTourVfxQuadUploadPool, ESPMode::ThreadSafe> UploadPool;
 	FTourVfxQuadUpdateStats UpdateStats;
 };

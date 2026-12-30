@@ -1569,13 +1569,17 @@ void ATourCarBody::BeginPlay()
 				StaticShell->SetMaterialByName(FName(TEXT("BRAKELIGHT")), BrakeMID);
 				TailBrakeLights = BrakeMID;
 			}
-			// P1.0-A: Decoupled opaque Depth-Only shadow proxy on track GT3 shells (eliminates BLEND_MASKED +
-			// two-sided shadow PS while matching StaticShell's active LOD1/2/3 step for 0.00 mm self-shadow error).
-			// Preserves StaticShell LOD1 main pass, painted MID, HWRT BLAS, ContactShadow, and M_Gt3Mirror 100% untouched.
-			// Wheels already use opaque TIRE/WHEEL materials, so keeping them shadow-direct avoids +32 extra
-			// dynamic scene instances & BeginOcclusionTests draw calls per frame.
-			const bool bActivateTrackShadowProxies = !bShowroomHeroLOD && (GT3Shell->GetNumLODs() > 1);
+			// P1.0-A + Wave 2.2B (B2): Decoupled opaque Depth-Only shadow proxy on track GT3 shells.
+			// Prefer the dedicated watertight ~10-15k-tri single-slot SM_<Prefix>_ShadowProxy (zero BLAS,
+			// 1 VSM draw call, 8-12x fewer shadow tris than LOD1 visual shell) and fall back cleanly to
+			// LOD-matched GT3Shell if the dedicated proxy asset is absent. Preserves StaticShell LOD1/2/3,
+			// painted MID, HWRT BLAS, ContactShadow, and M_Gt3Mirror 100% untouched.
+			UStaticMesh* DedicatedShadowProxy = !bShowroomHeroLOD
+				? LoadObject<UStaticMesh>(nullptr, *CarEntry.AssetPath(TEXT("SM"), TEXT("ShadowProxy")))
+				: nullptr;
+			const bool bActivateTrackShadowProxies = !bShowroomHeroLOD && ((DedicatedShadowProxy != nullptr) || (GT3Shell->GetNumLODs() > 1));
 			bUsingTrackShadowProxies = bActivateTrackShadowProxies;
+			bUsingDedicatedShadowProxyMesh = (bActivateTrackShadowProxies && DedicatedShadowProxy != nullptr);
 			if (bActivateTrackShadowProxies && StaticShellShadowProxy)
 			{
 				StaticShell->SetCastShadow(false);
@@ -1584,13 +1588,25 @@ void ATourCarBody::BeginPlay()
 				StaticShell->bCastContactShadow = true;
 				StaticShell->MarkRenderStateDirty();
 
-				const int32 ShellProxyLodIdx = FMath::Min(TrackShellShadowProxyMinLodIndex, GT3Shell->GetNumLODs() - 1);
-				StaticShellShadowProxy->SetStaticMesh(GT3Shell);
-				StaticShellShadowProxy->SetRelativeTransform(FTransform::Identity);
-				StaticShellShadowProxy->bOverrideMinLOD = true;
-				StaticShellShadowProxy->MinLOD = ShellProxyLodIdx;
-				StaticShellShadowProxy->SetForcedLodModel(ShellProxyLodIdx + 1);
-				ApplyOpaqueShadowOnlyMaterials(StaticShellShadowProxy, StaticShell);
+				if (bUsingDedicatedShadowProxyMesh)
+				{
+					StaticShellShadowProxy->SetStaticMesh(DedicatedShadowProxy);
+					StaticShellShadowProxy->SetRelativeTransform(FTransform::Identity);
+					StaticShellShadowProxy->bOverrideMinLOD = false;
+					StaticShellShadowProxy->MinLOD = 0;
+					StaticShellShadowProxy->SetForcedLodModel(1);
+					ApplyOpaqueShadowOnlyMaterials(StaticShellShadowProxy, StaticShellShadowProxy);
+				}
+				else
+				{
+					const int32 ShellProxyLodIdx = FMath::Min(TrackShellShadowProxyMinLodIndex, GT3Shell->GetNumLODs() - 1);
+					StaticShellShadowProxy->SetStaticMesh(GT3Shell);
+					StaticShellShadowProxy->SetRelativeTransform(FTransform::Identity);
+					StaticShellShadowProxy->bOverrideMinLOD = true;
+					StaticShellShadowProxy->MinLOD = ShellProxyLodIdx;
+					StaticShellShadowProxy->SetForcedLodModel(ShellProxyLodIdx + 1);
+					ApplyOpaqueShadowOnlyMaterials(StaticShellShadowProxy, StaticShell);
+				}
 				StaticShellShadowProxy->SetRenderInMainPass(false);
 				StaticShellShadowProxy->SetRenderInDepthPass(false);
 				StaticShellShadowProxy->bUseAsOccluder = false;
@@ -1929,6 +1945,17 @@ bool ATourCarBody::ComputeRivalWheelLod1Active(double CameraDistanceCm, bool bCu
 	}
 	// P1.1-C1: Step non-focus rival wheels to LOD1 beyond 15 m; restore auto LOD0 below 12 m.
 	return bCurrentLod1Active ? (CameraDistanceCm >= RivalWheelLod1ExitDistCm) : (CameraDistanceCm > RivalWheelLod1DistCm);
+}
+
+bool ATourCarBody::ComputeWheelShadowEnabled(double CameraDistanceCm, bool bCurrentEnabled, bool bForceHero)
+{
+	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm < 0.0)
+	{
+		return true;
+	}
+	// Wave 2.2B (B2): Disable distant non-focus rival wheel VSM shadows beyond 30 m where the
+	// watertight shell shadow proxy + ContactAO cover the wheelwell; restore cleanly below 26 m.
+	return bCurrentEnabled ? (CameraDistanceCm <= RivalWheelShadowDisableDistCm) : (CameraDistanceCm < RivalWheelShadowEnableDistCm);
 }
 
 int32 ATourCarBody::ResolveTrackWheelForcedLod(ERivalDetailTier Tier, bool bRivalLod1Active, int32 NumWheelLODs)
@@ -2781,8 +2808,9 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 				StaticShell->SetForcedLodModel(TargetForcedLod);
 				bProxyDirty = true;
 			}
-			// Keep StaticShellShadowProxy locked to the exact same LOD as StaticShell (0.00 mm self-shadow match).
-			if (bUsingTrackShadowProxies && StaticShellShadowProxy && StaticShellShadowProxy->ForcedLodModel != TargetForcedLod)
+			// Keep fallback shell shadow proxy locked to StaticShell LOD; dedicated 1-LOD watertight
+			// shadow proxy (~12.5k tris) stays fixed on LOD0 with zero mid-race proxy rebuilds.
+			if (bUsingTrackShadowProxies && !bUsingDedicatedShadowProxyMesh && StaticShellShadowProxy && StaticShellShadowProxy->ForcedLodModel != TargetForcedLod)
 			{
 				StaticShellShadowProxy->SetForcedLodModel(TargetForcedLod);
 			}
@@ -2841,13 +2869,16 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 	}
 }
 
-void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1)
+void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1, bool bEnableWheelShadows)
 {
 	if (bShowroomHeroLOD || !bUsingStaticMeshes)
 	{
 		return;
 	}
-	if (bWheelRayTracingEnabled == bEnableWheelRT && bCalipersVisible == bShowCalipers && bRivalWheelLod1Active == bEnableRivalWheelLod1)
+	if (bWheelRayTracingEnabled == bEnableWheelRT
+		&& bCalipersVisible == bShowCalipers
+		&& bRivalWheelLod1Active == bEnableRivalWheelLod1
+		&& bWheelShadowsEnabled == bEnableWheelShadows)
 	{
 		return;
 	}
@@ -2855,6 +2886,7 @@ void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCa
 	bWheelRayTracingEnabled = bEnableWheelRT;
 	bCalipersVisible = bShowCalipers;
 	bRivalWheelLod1Active = bEnableRivalWheelLod1;
+	bWheelShadowsEnabled = bEnableWheelShadows;
 
 	for (int32 I = 0; I < 4; ++I)
 	{
@@ -2871,13 +2903,21 @@ void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCa
 					bWheelProxyDirty = true;
 				}
 			}
+			bool bWheelStateChanged = false;
 			if (bool(StaticWheels[I]->bVisibleInRayTracing) != bEnableWheelRT)
 			{
 				StaticWheels[I]->bVisibleInRayTracing = bEnableWheelRT;
-				if (!bWheelProxyDirty)
-				{
-					StaticWheels[I]->MarkRenderStateDirty();
-				}
+				bWheelStateChanged = true;
+			}
+			if (bool(StaticWheels[I]->CastShadow) != bEnableWheelShadows)
+			{
+				StaticWheels[I]->CastShadow = bEnableWheelShadows;
+				StaticWheels[I]->bCastDynamicShadow = bEnableWheelShadows;
+				bWheelStateChanged = true;
+			}
+			if (bWheelStateChanged && !bWheelProxyDirty)
+			{
+				StaticWheels[I]->MarkRenderStateDirty();
 			}
 		}
 		if (StaticCalipers[I] && StaticCalipers[I]->GetStaticMesh())
@@ -2955,9 +2995,13 @@ void ATourCarBody::Tick(float DeltaSeconds)
 	const bool bNextWheelRT = ComputeWheelRayTracingEnabled(DistCm, bWheelRayTracingEnabled, bShowroomHeroLOD);
 	const bool bNextCalipersVis = ComputeCaliperVisible(EffectiveDistCm, bCalipersVisible, bShowroomHeroLOD);
 	const bool bNextWheelLod1 = ComputeRivalWheelLod1Active(EffectiveDistCm, bRivalWheelLod1Active, bShowroomHeroLOD || bIsFocusCar);
-	if (bNextWheelRT != bWheelRayTracingEnabled || bNextCalipersVis != bCalipersVisible || bNextWheelLod1 != bRivalWheelLod1Active)
+	const bool bNextWheelShadows = ComputeWheelShadowEnabled(EffectiveDistCm, bWheelShadowsEnabled, bShowroomHeroLOD || bIsFocusCar);
+	if (bNextWheelRT != bWheelRayTracingEnabled
+		|| bNextCalipersVis != bCalipersVisible
+		|| bNextWheelLod1 != bRivalWheelLod1Active
+		|| bNextWheelShadows != bWheelShadowsEnabled)
 	{
-		ApplyWheelAndCaliperHygiene(bNextWheelRT, bNextCalipersVis, bNextWheelLod1);
+		ApplyWheelAndCaliperHygiene(bNextWheelRT, bNextCalipersVis, bNextWheelLod1, bNextWheelShadows);
 	}
 	UpdateContactAOStrength(DistCm, DeltaSeconds);
 

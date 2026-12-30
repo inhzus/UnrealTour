@@ -819,7 +819,7 @@ void FTourSmokePlumePool::Initialize()
 	bMeshSectionVisible = false;
 	ActivePuffBudget = MaxSmokePuffs;
 	ActivePuffCount = 0;
-	NextRecycleCursor = 0;
+	DensePuffCount = 0;
 	TotalPuffsSpawned = 0;
 	SimTimeS = 0.0;
 	LastSpawnedRubberPeakAlpha = 0.f;
@@ -846,7 +846,7 @@ void FTourSmokePlumePool::Reset()
 	}
 
 	ActivePuffCount = 0;
-	NextRecycleCursor = 0;
+	DensePuffCount = 0;
 	TotalPuffsSpawned = 0;
 	SimTimeS = 0.0;
 	LastSpawnedRubberPeakAlpha = 0.f;
@@ -872,10 +872,11 @@ void FTourSmokePlumePool::SetActivePuffBudget(int32 PuffBudget)
 {
 	using namespace TourTireEffects::Constants;
 	ActivePuffBudget = FMath::Clamp(PuffBudget, 32, MaxSmokePuffs);
-	for (int32 I = ActivePuffBudget; I < MaxSmokePuffs; ++I)
+	for (int32 I = ActivePuffBudget; I < DensePuffCount; ++I)
 	{
 		Puffs[I].bAlive = false;
 	}
+	DensePuffCount = FMath::Min(DensePuffCount, ActivePuffBudget);
 }
 
 float FTourSmokePlumePool::NextRand01(uint32& State)
@@ -929,13 +930,14 @@ int32 FTourSmokePlumePool::AcquirePuffSlot(uint32 CarId, bool bIsFocusCar)
 {
 	using namespace TourTireEffects::Constants;
 	const int32 Budget = ActivePuffBudget;
+	const int32 ScanLimit = FMath::Min(DensePuffCount, Budget);
 
-	// Enforce per-car puff quota so no single car starves the shared pool.
+	// Enforce per-car puff quota over the densely compacted active prefix [0 .. ScanLimit).
 	int32 CarAliveCount = 0;
 	int32 OldestSameCarIdx = INDEX_NONE;
 	float OldestSameCarAgeNorm = -1.f;
 
-	for (int32 I = 0; I < Budget; ++I)
+	for (int32 I = 0; I < ScanLimit; ++I)
 	{
 		if (Puffs[I].bAlive && Puffs[I].OwnerCarId == CarId)
 		{
@@ -957,15 +959,10 @@ int32 FTourSmokePlumePool::AcquirePuffSlot(uint32 CarId, bool bIsFocusCar)
 		return OldestSameCarIdx;
 	}
 
-	// Find first dead slot inside active budget.
-	for (int32 Step = 0; Step < Budget; ++Step)
+	// O(1) append to dense active prefix when below budget.
+	if (DensePuffCount < Budget)
 	{
-		const int32 Idx = (NextRecycleCursor + Step) % Budget;
-		if (!Puffs[Idx].bAlive)
-		{
-			NextRecycleCursor = (Idx + 1) % Budget;
-			return Idx;
-		}
+		return DensePuffCount++;
 	}
 
 	// Pool full: recycle the oldest puff (preferring rival puffs if the focus car needs a slot).
@@ -1338,12 +1335,10 @@ void FTourSmokePlumePool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mes
 	FVector CamForward = CamMat.GetScaledAxis(EAxis::X).GetSafeNormal(1e-4, FVector::ForwardVector);
 	const FVector SafeCamPos = TourTireEffects::IsFiniteVec(CameraPosCm) ? CameraPosCm : FVector::ZeroVector;
 
-	ActivePuffCount = 0;
-	FVector CollapseAnchor = FVector::ZeroVector;
-	bool bHasAnchor = false;
-
-	// First pass: advance alive puffs and determine tight collapse anchor for inactive slots.
-	for (int32 I = 0; I < MaxSmokePuffs; ++I)
+	// First pass: advance alive puffs and stably compact active slots into [0 .. WriteIdx).
+	const int32 PrevDenseCount = FMath::Clamp(DensePuffCount, 0, MaxSmokePuffs);
+	int32 WriteIdx = 0;
+	for (int32 I = 0; I < PrevDenseCount; ++I)
 	{
 		FPuff& Puff = Puffs[I];
 		if (!Puff.bAlive)
@@ -1351,7 +1346,7 @@ void FTourSmokePlumePool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mes
 			continue;
 		}
 		Puff.AgeS += SafeDt;
-		if (Puff.AgeS >= Puff.LifetimeS || I >= ActivePuffBudget)
+		if (Puff.AgeS >= Puff.LifetimeS || WriteIdx >= ActivePuffBudget)
 		{
 			Puff.bAlive = false;
 			continue;
@@ -1368,34 +1363,29 @@ void FTourSmokePlumePool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mes
 			continue;
 		}
 
-		if (!bHasAnchor)
+		if (WriteIdx != I)
 		{
-			CollapseAnchor = Puff.PosCm;
-			bHasAnchor = true;
+			Puffs[WriteIdx] = Puff;
 		}
-		++ActivePuffCount;
+		++WriteIdx;
 	}
+	for (int32 I = WriteIdx; I < PrevDenseCount; ++I)
+	{
+		Puffs[I].bAlive = false;
+	}
+	DensePuffCount = WriteIdx;
+	ActivePuffCount = WriteIdx;
 
 	const bool bWantVisible = bVisible && (ActivePuffCount > 0);
 	if (bWantVisible)
 	{
-		// Second pass: write billboard quads in-place (0 heap allocations).
-		for (int32 I = 0; I < MaxSmokePuffs; ++I)
+		const bool bWriteNormals = !bSectionCreated || (Mesh && !Mesh->IsUnlitCompactVertexUpdate());
+		const FVector BillNormal = -CamForward;
+		// Second pass: write densely compacted active billboard quads [0 .. ActivePuffCount) in-place (0 dead holes).
+		for (int32 I = 0; I < ActivePuffCount; ++I)
 		{
 			const int32 BaseV = I * 4;
 			const FPuff& Puff = Puffs[I];
-			if (!Puff.bAlive)
-			{
-				Vertices[BaseV + 0] = CollapseAnchor;
-				Vertices[BaseV + 1] = CollapseAnchor;
-				Vertices[BaseV + 2] = CollapseAnchor;
-				Vertices[BaseV + 3] = CollapseAnchor;
-				Colors[BaseV + 0].A = 0.f;
-				Colors[BaseV + 1].A = 0.f;
-				Colors[BaseV + 2].A = 0.f;
-				Colors[BaseV + 3].A = 0.f;
-				continue;
-			}
 
 			const float U = FMath::Clamp(Puff.AgeS / FMath::Max(Puff.LifetimeS, 0.05f), 0.f, 1.f);
 			// Smooth expansion curve (rapid initial puff growth, tapering off as it drifts).
@@ -1424,11 +1414,13 @@ void FTourSmokePlumePool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mes
 			Vertices[BaseV + 2] = Puff.PosCm + RVec + UVec;
 			Vertices[BaseV + 3] = Puff.PosCm - RVec + UVec;
 
-			const FVector BillNormal = -CamForward;
-			Normals[BaseV + 0] = BillNormal;
-			Normals[BaseV + 1] = BillNormal;
-			Normals[BaseV + 2] = BillNormal;
-			Normals[BaseV + 3] = BillNormal;
+			if (bWriteNormals)
+			{
+				Normals[BaseV + 0] = BillNormal;
+				Normals[BaseV + 1] = BillNormal;
+				Normals[BaseV + 2] = BillNormal;
+				Normals[BaseV + 3] = BillNormal;
+			}
 
 			const FVector2D PuffMeta(Puff.SeedPhase, U);
 			UV1[BaseV + 0] = PuffMeta;
@@ -1459,7 +1451,8 @@ void FTourSmokePlumePool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mes
 					UV0,
 					UV1,
 					Colors,
-					true);
+					true,
+					ActivePuffCount);
 				bSectionCreated = true;
 				bMeshSectionVisible = true;
 			}
@@ -1472,7 +1465,8 @@ void FTourSmokePlumePool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mes
 					UV0,
 					UV1,
 					Colors,
-					true);
+					true,
+					ActivePuffCount);
 				if (!bMeshSectionVisible)
 				{
 					Mesh->SetMeshSectionVisible(0, true);
@@ -1627,7 +1621,7 @@ void FTourWetSprayPool::Initialize()
 	ActivePuffBudget = MaxWetSprayPuffs;
 	AdaptivePackPoolCap = MaxWetSprayPuffs;
 	ActivePuffCount = 0;
-	NextRecycleCursor = 0;
+	DensePuffCount = 0;
 	TotalPuffsSpawned = 0;
 	for (uint64& Cnt : SpawnedByLayer) { Cnt = 0; }
 	SimTimeS = 0.0;
@@ -1644,7 +1638,7 @@ void FTourWetSprayPool::Reset()
 	}
 	AdaptivePackPoolCap = TourTireEffects::Constants::MaxWetSprayPuffs;
 	ActivePuffCount = 0;
-	NextRecycleCursor = 0;
+	DensePuffCount = 0;
 	TotalPuffsSpawned = 0;
 	for (uint64& Cnt : SpawnedByLayer) { Cnt = 0; }
 	SimTimeS = 0.0;
@@ -1714,11 +1708,12 @@ int32 FTourWetSprayPool::AcquirePuffSlot(uint32 CarId, bool bIsFocusCar)
 	const int32 PerCarCap = bIsFocusCar
 		? FMath::Min(FocusCarWetSprayBudget, Budget)
 		: FMath::Min(RivalPerCarWetSprayBudget, FMath::Max(12, Budget / 8));
+	const int32 ScanLimit = FMath::Min(DensePuffCount, Budget);
 
 	int32 OwnedCount = 0;
 	int32 OldestOwnedIdx = INDEX_NONE;
 	float OldestOwnedAge = -1.f;
-	for (int32 I = 0; I < Budget; ++I)
+	for (int32 I = 0; I < ScanLimit; ++I)
 	{
 		if (Puffs[I].bAlive && Puffs[I].OwnerCarId == CarId)
 		{
@@ -1735,14 +1730,10 @@ int32 FTourWetSprayPool::AcquirePuffSlot(uint32 CarId, bool bIsFocusCar)
 		return OldestOwnedIdx;
 	}
 
-	for (int32 Offset = 0; Offset < Budget; ++Offset)
+	// Wave 2.2B (B1): O(1) append into densely compacted prefix [0 .. DensePuffCount).
+	if (DensePuffCount < Budget)
 	{
-		const int32 Idx = (NextRecycleCursor + Offset) % Budget;
-		if (!Puffs[Idx].bAlive)
-		{
-			NextRecycleCursor = (Idx + 1) % Budget;
-			return Idx;
-		}
+		return DensePuffCount++;
 	}
 
 	// Pool full: recycle oldest rival puff first when focus car needs a slot.
@@ -2063,12 +2054,12 @@ void FTourWetSprayPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh,
 	const FVector CamForward = CamMat.GetScaledAxis(EAxis::X).GetSafeNormal(1e-4, FVector::ForwardVector);
 	const FVector SafeCamPos = TourTireEffects::IsFiniteVec(CameraPosCm) ? CameraPosCm : FVector::ZeroVector;
 
-	ActivePuffCount = 0;
-	FVector CollapseAnchor = FVector::ZeroVector;
-	bool bHasAnchor = false;
-
+	// Wave 2.2B (B1): Advance alive puffs and stably compact into dense prefix [0 .. WriteIdx)
+	// so UTourVfxQuadMeshComponent uploads & draws ONLY ActivePuffCount quads (zero dead holes).
 	const int32 EffectiveBudget = FMath::Clamp(FMath::Min(ActivePuffBudget, AdaptivePackPoolCap), 1, MaxWetSprayPuffs);
-	for (int32 I = 0; I < MaxWetSprayPuffs; ++I)
+	const int32 PrevDenseCount = FMath::Clamp(DensePuffCount, 0, MaxWetSprayPuffs);
+	int32 WriteIdx = 0;
+	for (int32 I = 0; I < PrevDenseCount; ++I)
 	{
 		FSprayPuff& Puff = Puffs[I];
 		if (!Puff.bAlive)
@@ -2076,7 +2067,7 @@ void FTourWetSprayPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh,
 			continue;
 		}
 		Puff.AgeS += SafeDt;
-		if (Puff.AgeS >= Puff.LifetimeS || I >= EffectiveBudget)
+		if (Puff.AgeS >= Puff.LifetimeS || WriteIdx >= EffectiveBudget)
 		{
 			Puff.bAlive = false;
 			continue;
@@ -2106,33 +2097,28 @@ void FTourWetSprayPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh,
 			Puff.bAlive = false;
 			continue;
 		}
-		if (!bHasAnchor)
+		if (WriteIdx != I)
 		{
-			CollapseAnchor = Puff.PosCm;
-			bHasAnchor = true;
+			Puffs[WriteIdx] = Puff;
 		}
-		++ActivePuffCount;
+		++WriteIdx;
 	}
+	for (int32 I = WriteIdx; I < PrevDenseCount; ++I)
+	{
+		Puffs[I].bAlive = false;
+	}
+	DensePuffCount = WriteIdx;
+	ActivePuffCount = WriteIdx;
 
 	const bool bWantVisible = bVisible && (ActivePuffCount > 0);
 	if (bWantVisible)
 	{
-		for (int32 I = 0; I < MaxWetSprayPuffs; ++I)
+		const bool bWriteNormals = !bSectionCreated || (Mesh && !Mesh->IsUnlitCompactVertexUpdate());
+		const FVector BillNormal = -CamForward;
+		for (int32 I = 0; I < ActivePuffCount; ++I)
 		{
 			const int32 BaseV = I * 4;
 			const FSprayPuff& Puff = Puffs[I];
-			if (!Puff.bAlive)
-			{
-				Vertices[BaseV + 0] = CollapseAnchor;
-				Vertices[BaseV + 1] = CollapseAnchor;
-				Vertices[BaseV + 2] = CollapseAnchor;
-				Vertices[BaseV + 3] = CollapseAnchor;
-				Colors[BaseV + 0].A = 0.f;
-				Colors[BaseV + 1].A = 0.f;
-				Colors[BaseV + 2].A = 0.f;
-				Colors[BaseV + 3].A = 0.f;
-				continue;
-			}
 
 			const float U = FMath::Clamp(Puff.AgeS / FMath::Max(Puff.LifetimeS, 0.05f), 0.f, 1.f);
 			const float ExpandT = 1.f - FMath::Pow(1.f - U, 1.55f);
@@ -2160,11 +2146,13 @@ void FTourWetSprayPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh,
 			Vertices[BaseV + 2] = Puff.PosCm + RVec + UVec;
 			Vertices[BaseV + 3] = Puff.PosCm - RVec + UVec;
 
-			const FVector BillNormal = -CamForward;
-			Normals[BaseV + 0] = BillNormal;
-			Normals[BaseV + 1] = BillNormal;
-			Normals[BaseV + 2] = BillNormal;
-			Normals[BaseV + 3] = BillNormal;
+			if (bWriteNormals)
+			{
+				Normals[BaseV + 0] = BillNormal;
+				Normals[BaseV + 1] = BillNormal;
+				Normals[BaseV + 2] = BillNormal;
+				Normals[BaseV + 3] = BillNormal;
+			}
 
 			// Pack layer index in integer part of UV1.x (0=ContactSplash, 1=RoosterTail, 2=DiffuserVortex) + seed in frac
 			const float PackedLayerSeed = static_cast<float>(static_cast<uint8>(Puff.Layer)) + FMath::Clamp(Puff.SeedPhase, 0.0f, 0.98f);
@@ -2197,7 +2185,8 @@ void FTourWetSprayPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh,
 					UV0,
 					UV1,
 					Colors,
-					true);
+					true,
+					ActivePuffCount);
 				bSectionCreated = true;
 				bMeshSectionVisible = true;
 			}
@@ -2210,7 +2199,8 @@ void FTourWetSprayPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh,
 					UV0,
 					UV1,
 					Colors,
-					true);
+					true,
+					ActivePuffCount);
 				if (!bMeshSectionVisible)
 				{
 					Mesh->SetMeshSectionVisible(0, true);
@@ -2821,19 +2811,58 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 			float WheelDryLine[4] = { 0.f, 0.f, 0.f, 0.f };
 			if (bHasWetSnap && bHasRoute)
 			{
-				for (int32 C = 0; C < 4; ++C)
+				// Wave 2.2B (B1): Eliminate 32x/tick redundant Route.Project3D() + HalfWidthAtStationCm()
+				// calls by reusing the car's already-projected Frenet frame from CarTrackStates (0 projections
+				// in multi-car races, 1 car-center projection in solo mode) and offsetting each wheel locally.
+				const FVector CarPos = D->GetActorLocation();
+				const TourDrive::FRoute& RouteRef = PrimaryDriver->Route;
+				const TArray<TourRace::FCarTrackState>& States = PrimaryDriver->GetCarTrackStates();
+				const int32 CarIdx = D->GetDriverIdentity().CarIndex;
+				double CarAlongCm = 0.0;
+				double CarAcrossCm = 0.0;
+				FVector2D RoadTan(1.0, 0.0);
+				double HalfWCm = 750.0;
+				bool bHaveCarFrame = false;
+
+				if (States.IsValidIndex(CarIdx)
+					&& States[CarIdx].CarIndex == CarIdx
+					&& RouteRef.Points.IsValidIndex(D->LastRoadEdge)
+					&& RouteRef.Points.IsValidIndex(D->LastRoadEdge + 1))
 				{
-					const FVector WPos(D->WheelSlipState[C].ContactPointCm);
-					if (D->WheelSlipState[C].bSupported != 0 && TourTireEffects::IsFiniteVec(WPos))
+					CarAlongCm = States[CarIdx].StationM * 100.0;
+					CarAcrossCm = States[CarIdx].LateralM * 100.0;
+					const FVector2D RawTan = (RouteRef.Points[D->LastRoadEdge + 1] - RouteRef.Points[D->LastRoadEdge]).GetSafeNormal(1.e-6);
+					RoadTan = RawTan.IsNearlyZero() ? FVector2D(1.0, 0.0) : RawTan;
+					HalfWCm = RouteRef.HalfWidthAtEdge(D->LastRoadEdge);
+					bHaveCarFrame = true;
+				}
+				else if (TourTireEffects::IsFiniteVec(CarPos))
+				{
+					const TourDrive::FProjection CarProj = RouteRef.Project3D(CarPos, D->LastRoadEdge);
+					RoadTan = CarProj.Tangent;
+					const FVector2D Right2D(-RoadTan.Y, RoadTan.X);
+					CarAlongCm = CarProj.Along;
+					CarAcrossCm = FVector2D::DotProduct(FVector2D(CarPos.X, CarPos.Y) - CarProj.Point, Right2D);
+					HalfWCm = RouteRef.HalfWidthAtEdge(CarProj.Edge);
+					bHaveCarFrame = true;
+				}
+
+				if (bHaveCarFrame)
+				{
+					const FVector2D Right2D(-RoadTan.Y, RoadTan.X);
+					for (int32 C = 0; C < 4; ++C)
 					{
-						const TourDrive::FProjection Proj = PrimaryDriver->Route.Project3D(WPos, D->LastRoadEdge);
-						const FVector2D Right2D(-Proj.Tangent.Y, Proj.Tangent.X);
-						const double AcrossCm = FVector2D::DotProduct(FVector2D(WPos.X, WPos.Y) - Proj.Point, Right2D);
-						const double HalfWCm = Survey.IsValid() ? Survey->HalfWidthAtStationCm(Proj.Along) : 750.0;
-						const TourWetness::FTourWetnessSnapshot::FSample S = WetSnap->SampleFast(Proj.Along, AcrossCm, HalfWCm);
-						WheelWet[C] = S.SurfaceWetness;
-						WheelPuddle[C] = FMath::Clamp(S.WaterDepthMm / TourWetness::MaxWaterDepthMm, 0.f, 1.f);
-						WheelDryLine[C] = S.DryLineClearance;
+						const FVector WPos(D->WheelSlipState[C].ContactPointCm);
+						if (D->WheelSlipState[C].bSupported != 0 && TourTireEffects::IsFiniteVec(WPos))
+						{
+							const FVector2D DeltaW(WPos.X - CarPos.X, WPos.Y - CarPos.Y);
+							const double WheelAlongCm = CarAlongCm + FVector2D::DotProduct(DeltaW, RoadTan);
+							const double WheelAcrossCm = CarAcrossCm + FVector2D::DotProduct(DeltaW, Right2D);
+							const TourWetness::FTourWetnessSnapshot::FSample S = WetSnap->SampleFast(WheelAlongCm, WheelAcrossCm, HalfWCm);
+							WheelWet[C] = S.SurfaceWetness;
+							WheelPuddle[C] = FMath::Clamp(S.WaterDepthMm / TourWetness::MaxWaterDepthMm, 0.f, 1.f);
+							WheelDryLine[C] = S.DryLineClearance;
+						}
 					}
 				}
 			}

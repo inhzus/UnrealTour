@@ -11,11 +11,13 @@
 #include "../Vehicle/Physics/TourAero.h"
 #include "../Vehicle/Physics/TourContactSim.h"
 #include "../Vehicle/Physics/TourSteering.h"
+#include "Async/ParallelFor.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
@@ -23,6 +25,14 @@
 
 namespace TourModeRaceDetail
 {
+    // Wave 2.2C (C2): Deterministic ParallelFor AI toggle (1 = parallel EvaluateRacecraft + FRacingDriver::Drive,
+    // 0 = single-threaded reference; bit-for-bit identical 64-bit DeterminismDigest across both paths).
+    TAutoConsoleVariable<int32> CVarTourPerfParallelAi(
+        TEXT("tour.Perf.ParallelAi"),
+        1,
+        TEXT("Enable deterministic ParallelFor evaluation of multi-car AI racecraft and FRacingDriver::Drive (0=sequential, 1=parallel)."),
+        ECVF_Default);
+
     // [Real] m, minimum plausible CG-to-bumper overhang guard for AI multi-car spacing.
     inline constexpr double MinCarOverhangM = 1.20; // m
 
@@ -547,7 +557,7 @@ void ATourDriver::CycleFocusCar(int32 Delta)
     SetFocusCar(FocusCarIndex + Delta);
 }
 
-void ATourDriver::UpdateRaceSession(float Dt)
+void ATourDriver::UpdateRaceSession(float Dt, bool bAllowParallelDrivePrecompute)
 {
     if (RaceCars.Num() <= 1 || Route.Length <= 0.) return;
     const double TrackLengthM = Route.Length * .01;
@@ -675,10 +685,28 @@ void ATourDriver::UpdateRaceSession(float Dt)
     }
 
     const double AiEvalStartS = FPlatformTime::Seconds();
-    for (int32 I = 0; I < RaceCars.Num(); ++I)
+    const int32 NumRaceCars = RaceCars.Num();
+    const bool bUseParallelAi = (TourModeRaceDetail::CVarTourPerfParallelAi.GetValueOnGameThread() != 0) && (NumRaceCars > 1);
+
+    // Stage A: Snapshot read-only CarTrackStates + RaceWetView -> ParallelFor EvaluateRacecraft
+    // (each worker mutates only its own RacecraftMemory and writes to EvalOut[I]) -> sequential apply.
+    struct FRacecraftEvalOut
+    {
+        bool bEvaluated = false;
+        TourRace::FRacecraftDecision Decision;
+        bool bHasCloseRearThreat = false;
+        bool bHasCloseRival25m = false;
+        double RearThreatLatM = 0.0;
+        bool bStraightApproach = false;
+    };
+    TArray<FRacecraftEvalOut, TInlineAllocator<16>> EvalOuts;
+    EvalOuts.SetNum(NumRaceCars);
+
+    for (int32 I = 0; I < NumRaceCars; ++I)
     {
         ATourDriver* Car = RaceCars[I].Get();
         if (!IsValid(Car) || !Car->Racer) continue;
+        Car->PrecomputedAiDrive.bValid = false;
         Car->Racer->SetWetnessField(RaceWetView);
         if (bStartHold)
         {
@@ -686,70 +714,273 @@ void ATourDriver::UpdateRaceSession(float Dt)
             Car->RacecraftMemory = {};
             Car->CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
             CarTrackStates[I].RacecraftState = TourRace::ERacecraftState::FreeAir;
-            continue;
         }
-        const int32 Edge = CarEdges[I];
-        const double PlanLatM = Car->Racer->SamplePlannedLateralOffsetM(Edge);
-        const double HalfWM = Car->Racer->SampleHalfWidthM(Edge);
-        // Look ahead across 0..85 m (extending to 125 m above 180 km/h) so high-speed S-chicanes
-        // like Maggotts-Becketts or Eau Rouge are anticipated before committing a late pass.
-        double UpcomingK = 0.;
-        for (double DistM : {0., 25., 55., 85.})
-        {
-            const double K = Car->Racer->SampleSignedCurvatureAhead(Edge, DistM);
-            if (FMath::Abs(K) > FMath::Abs(UpcomingK)) UpcomingK = K;
-        }
-        if (CarTrackStates[I].SpeedMps > 50.0)
-        {
-            const double KFar = Car->Racer->SampleSignedCurvatureAhead(Edge, 125.);
-            if (FMath::Abs(KFar) > FMath::Abs(UpcomingK)) UpcomingK = KFar;
-        }
-        if (CarTrackStates[I].SpeedMps > 58.0)
-        {
-            const double KFast = Car->Racer->SampleSignedCurvatureAhead(Edge, 165.);
-            if (FMath::Abs(KFast) > FMath::Abs(UpcomingK)) UpcomingK = KFast;
-        }
-        const TourAI::FTrackPreviewView Preview = Car->Racer->BuildTrackPreviewView(
-            TrackLengthM, HalfWM, PlanLatM, UpcomingK, CarTrackStates[I].SpeedMps);
-        const TourRace::FRacecraftDecision Decision = TourRace::EvaluateRacecraft(
-            CarTrackStates[I], CarTrackStates, TrackLengthM, HalfWM, PlanLatM, UpcomingK,
-            Car->Racer->PersonalityProfile, Dt, Car->RacecraftMemory, &Preview, &Car->Racer->DriverDNA);
-        Car->Racer->SetRacecraftInput(Decision.DriverInput);
-        Car->CurrentRacecraftState = Decision.State;
-        CarTrackStates[I].RacecraftState = Decision.State;
+    }
 
-        bool bHasCloseRearThreat = false;
-        bool bHasCloseRival25m = false;
-        double RearThreatLatM = CarTrackStates[I].LateralM;
-        double BestRearGapM = 20.0;
-        for (int32 J = 0; J < CarTrackStates.Num(); ++J)
+    if (!bStartHold)
+    {
+        auto EvalCarRacecraft = [&](int32 I)
         {
-            if (J == I) continue;
-            const double Ds = TourRace::WrapStationDeltaM(CarTrackStates[I].StationM, CarTrackStates[J].StationM, TrackLengthM);
-            const double CombLenM = TourAI::CombinedLongitudinalExtentM(
-                CarTrackStates[I].EffectiveFrontOverhangM(), CarTrackStates[I].EffectiveRearOverhangM(),
-                CarTrackStates[J].EffectiveFrontOverhangM(), CarTrackStates[J].EffectiveRearOverhangM(), Ds);
-            const double GapM = FMath::Abs(Ds) - CombLenM;
-            if (GapM <= 25.0)
+            ATourDriver* Car = RaceCars[I].Get();
+            if (!IsValid(Car) || !Car->Racer) return;
+            const int32 Edge = CarEdges[I];
+            const double PlanLatM = Car->Racer->SamplePlannedLateralOffsetM(Edge);
+            const double HalfWM = Car->Racer->SampleHalfWidthM(Edge);
+            // Look ahead across 0..85 m (extending to 125 m above 180 km/h) so high-speed S-chicanes
+            // like Maggotts-Becketts or Eau Rouge are anticipated before committing a late pass.
+            double UpcomingK = 0.;
+            for (double DistM : {0., 25., 55., 85.})
             {
-                bHasCloseRival25m = true;
+                const double K = Car->Racer->SampleSignedCurvatureAhead(Edge, DistM);
+                if (FMath::Abs(K) > FMath::Abs(UpcomingK)) UpcomingK = K;
             }
-            if (Ds < 0.0)
+            if (CarTrackStates[I].SpeedMps > 50.0)
             {
-                if (GapM >= 0.0 && GapM < BestRearGapM)
+                const double KFar = Car->Racer->SampleSignedCurvatureAhead(Edge, 125.);
+                if (FMath::Abs(KFar) > FMath::Abs(UpcomingK)) UpcomingK = KFar;
+            }
+            if (CarTrackStates[I].SpeedMps > 58.0)
+            {
+                const double KFast = Car->Racer->SampleSignedCurvatureAhead(Edge, 165.);
+                if (FMath::Abs(KFast) > FMath::Abs(UpcomingK)) UpcomingK = KFast;
+            }
+            const TourAI::FTrackPreviewView Preview = Car->Racer->BuildTrackPreviewView(
+                TrackLengthM, HalfWM, PlanLatM, UpcomingK, CarTrackStates[I].SpeedMps);
+            FRacecraftEvalOut& Out = EvalOuts[I];
+            Out.Decision = TourRace::EvaluateRacecraft(
+                CarTrackStates[I], CarTrackStates, TrackLengthM, HalfWM, PlanLatM, UpcomingK,
+                Car->Racer->PersonalityProfile, Dt, Car->RacecraftMemory, &Preview, &Car->Racer->DriverDNA);
+
+            bool bHasCloseRearThreat = false;
+            bool bHasCloseRival25m = false;
+            double RearThreatLatM = CarTrackStates[I].LateralM;
+            double BestRearGapM = 20.0;
+            for (int32 J = 0; J < CarTrackStates.Num(); ++J)
+            {
+                if (J == I) continue;
+                const double Ds = TourRace::WrapStationDeltaM(CarTrackStates[I].StationM, CarTrackStates[J].StationM, TrackLengthM);
+                const double CombLenM = TourAI::CombinedLongitudinalExtentM(
+                    CarTrackStates[I].EffectiveFrontOverhangM(), CarTrackStates[I].EffectiveRearOverhangM(),
+                    CarTrackStates[J].EffectiveFrontOverhangM(), CarTrackStates[J].EffectiveRearOverhangM(), Ds);
+                const double GapM = FMath::Abs(Ds) - CombLenM;
+                if (GapM <= 25.0)
                 {
-                    BestRearGapM = GapM;
-                    bHasCloseRearThreat = true;
-                    RearThreatLatM = CarTrackStates[J].LateralM;
+                    bHasCloseRival25m = true;
+                }
+                if (Ds < 0.0)
+                {
+                    if (GapM >= 0.0 && GapM < BestRearGapM)
+                    {
+                        BestRearGapM = GapM;
+                        bHasCloseRearThreat = true;
+                        RearThreatLatM = CarTrackStates[J].LateralM;
+                    }
+                }
+            }
+            Out.bHasCloseRearThreat = bHasCloseRearThreat;
+            Out.bHasCloseRival25m = bHasCloseRival25m;
+            Out.RearThreatLatM = RearThreatLatM;
+            Out.bStraightApproach = FMath::Abs(Car->Racer->SampleSignedCurvatureAhead(Edge, 0.0)) < 0.0055
+                && FMath::Abs(Car->Racer->SampleSignedCurvatureAhead(Edge, 35.0)) < 0.0085;
+            Out.bEvaluated = true;
+        };
+
+        if (bUseParallelAi)
+        {
+            ParallelFor(NumRaceCars, EvalCarRacecraft, EParallelForFlags::Unbalanced);
+        }
+        else
+        {
+            for (int32 I = 0; I < NumRaceCars; ++I)
+            {
+                EvalCarRacecraft(I);
+            }
+        }
+
+        // Sequential deterministic apply in exact CarIndex order.
+        for (int32 I = 0; I < NumRaceCars; ++I)
+        {
+            if (!EvalOuts[I].bEvaluated) continue;
+            ATourDriver* Car = RaceCars[I].Get();
+            const FRacecraftEvalOut& Out = EvalOuts[I];
+            Car->Racer->SetRacecraftInput(Out.Decision.DriverInput);
+            Car->CurrentRacecraftState = Out.Decision.State;
+            CarTrackStates[I].RacecraftState = Out.Decision.State;
+            Car->RaceStats.RecordRacecraftDecision(Dt, Out.Decision, GetCarRank(I), CarTrackStates[I].TotalProgressM,
+                CarTrackStates[I].LateralM, CarTrackStates[I].AccelMps2, Out.bHasCloseRearThreat, Out.RearThreatLatM,
+                &Car->RacecraftMemory.PressureState, &CarTrackStates[I].Thermal,
+                Out.bHasCloseRival25m, Out.bStraightApproach);
+        }
+
+        // Stage B (Wave 2.2C C2): Pre-evaluate pure value-type FRacingDriver::Drive() in ParallelFor
+        // across all eligible AI cars (using exact read-only snapshots identical to TickParticipantCar /
+        // StepPrimaryVehicleDrive; consumed sequentially in CarIndex order with 0-ULP DeterminismDigest parity).
+        if (bAllowParallelDrivePrecompute && bUseParallelAi && Dt > 0.f)
+        {
+            struct FAiDriveJob
+            {
+                bool bRun = false;
+                ATourDriver* Car = nullptr;
+                int32 RoadEdge = INDEX_NONE;
+                FVector Position = FVector::ZeroVector;
+                FVector Forward = FVector::ForwardVector;
+                FVector Velocity = FVector::ZeroVector;
+                double YawRate = 0.0;
+                double PreviousSlip = 0.0;
+                double Rear = 0.0;
+                double Wheelbase = 0.0;
+                float Limit = 0.0f;
+                bool bShiftActive = false;
+                float OutInput = 0.f;
+                float OutPedal = 0.f;
+                float OutBrake = 0.f;
+                double OutTargetSpeed = 0.0;
+            };
+
+            TArray<FAiDriveJob, TInlineAllocator<16>> DriveJobs;
+            DriveJobs.SetNum(NumRaceCars);
+            int32 EligibleJobs = 0;
+
+            const TourStart::FTourStartSequenceState& StartStateRef = GetStartSequence();
+            for (int32 I = 0; I < NumRaceCars; ++I)
+            {
+                ATourDriver* Car = RaceCars[I].Get();
+                if (!IsValid(Car) || !Car->Body || !Car->Chassis || !Car->Racer) continue;
+                if (I == 0)
+                {
+                    if (!bAutoDrive || bStraight || bTest || bProbe || bLapTest || bPhoto) continue;
+                }
+                else
+                {
+                    if (Car->bRecovering || !Car->Lap.bValid || FMath::Abs(CarTrackStates[I].LateralM) > 18.0) continue;
+                }
+
+                double PlayerGapAheadM = 0.0;
+                if (I > 0 && Car->ActiveGridSlot.ReleaseDelayS > 0.0 && Route.Length > 100.0)
+                {
+                    const double PlayerTotalM = double(Lap.Count) * TrackLengthM + Lap.Progress * 0.01;
+                    const double MyTotalM = double(Car->Lap.Count) * TrackLengthM + Car->Lap.Progress * 0.01;
+                    PlayerGapAheadM = FMath::Max(0.0, PlayerTotalM - MyTotalM);
+                }
+                const bool bCarStaggeredHold = TourRace::IsCarStaggeredLaunchHoldActive(
+                    StartStateRef.IsHoldActive(),
+                    StartStateRef.bEnabled,
+                    StartStateRef.RaceElapsedS,
+                    I == 0 ? 0.0 : Car->ActiveGridSlot.ReleaseDelayS,
+                    PlayerGapAheadM,
+                    I == 0 ? bAutoDrive : true,
+                    true,
+                    Car->Racer->Difficulty,
+                    Car->DriverIdentity.CarIndex,
+                    Car->DriverIdentity.DriverDNA);
+                if (bCarStaggeredHold) continue;
+
+                const FTransform CarXf = Car->GetActorTransform();
+                const FVector CarPos = CarXf.GetLocation();
+                const FVector CarFwd = Car->GetActorForwardVector();
+                const FVector CarVel = Car->Chassis->GetPhysicsLinearVelocity() * .01;
+                const double CarYawRate = Car->Chassis->GetPhysicsAngularVelocityInRadians().Z;
+                const double CarSpeedKph = CarVel.Size2D() * 3.6;
+                const auto& CarSpec = Car->Vehicle();
+                const double MaxLockDeg = CarSpec.SteerMaxLockDeg;
+                const double PeakAlphaDeg = FMath::RadiansToDegrees(Car->TireState.Params.PeakSlipAngle);
+                const double EstMaxLatMps2 = CarSpec.EstMaxLatG * 9.81;
+                float CarLimit = 33.f;
+                if (I == 0 && Car->bGT3 && Car->bUltra && !Car->bPhysicsCompat && !bProbe)
+                {
+                    // Match Physics 2.1 StepPrimaryVehicleDrive live-grip steering envelope for Car 0 (0-ULP parity).
+                    const double SteerSideslipRad = FMath::Atan2(CarVel | Car->GetActorRightVector(),
+                        FMath::Max(1., FMath::Abs(CarVel | CarFwd.GetSafeNormal2D())));
+                    TourSteering::FLiveSteerEnvelopeInput EnvIn;
+                    EnvIn.SpeedMps = CarVel.Size2D();
+                    EnvIn.WheelbaseM = Car->TireState.Profile.WheelbaseM;
+                    EnvIn.MaxLockDeg = MaxLockDeg;
+                    EnvIn.PeakSlipAngleDeg = PeakAlphaDeg;
+                    const double LiveSurfMuScale = FMath::Clamp(double(Car->GripScale), 0.35, 1.15);
+                    const double FrontWet = 0.5 * (
+                        (Car->TireState.BrakeSurfaceState.LastUsedWet[0].bValid ? Car->TireState.BrakeSurfaceState.LastUsedWet[0].SurfaceWetness : 0.0) +
+                        (Car->TireState.BrakeSurfaceState.LastUsedWet[1].bValid ? Car->TireState.BrakeSurfaceState.LastUsedWet[1].SurfaceWetness : 0.0));
+                    const double WetMuScale = 1.0 - 0.32 * FMath::Clamp(FrontWet, 0.0, 1.0);
+                    EnvIn.EffectiveMu = TourSteering::LiveEnvelopeConstants::DefaultDryEffectiveMu * LiveSurfMuScale * WetMuScale;
+                    EnvIn.MassKg = Car->TireState.Profile.MassKg;
+                    EnvIn.AirDensityKgM3 = (Car->TireState.AeroAirDensityKgM3 > 0.2)
+                        ? Car->TireState.AeroAirDensityKgM3
+                        : TourUltra::FSpec::AirDensity;
+                    EnvIn.AeroClA = CarSpec.BaseClA;
+                    EnvIn.Demand = double(Car->SteeringInput);
+                    EnvIn.YawRateRadS = CarYawRate;
+                    EnvIn.SideslipRad = SteerSideslipRad;
+                    CarLimit = float(TourSteering::LiveGripSteerEnvelopeDeg(EnvIn));
+                }
+                else
+                {
+                    CarLimit = (Car->bUltra && !Car->bPhysicsCompat && !(I == 0 && bProbe))
+                        ? float(TourSteering::PhysicalSteerLimitDeg(CarVel.Size2D(),
+                            Car->bGT3 ? Car->TireState.Profile.WheelbaseM : 3.0, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2))
+                        : FMath::Clamp(33.0 / (1.f + .00053f * CarSpeedKph * CarSpeedKph), Car->bUltra ? .35 : 3., 33.0);
+                }
+
+                if (Car->bUltra && !Car->bGT3)
+                {
+                    Car->Racer->Car.AvailableDCWatts = Car->Battery.AvailableW(Dt);
+                    Car->Racer->SetPowerBudget(Car->Battery.AvailableW(1.0));
+                }
+                double CarGravelFrac = 0.0;
+                if (Car->ContactSim)
+                {
+                    for (int32 W = 0; W < 4; ++W)
+                        CarGravelFrac = FMath::Max(CarGravelFrac, Car->ContactSim->PatchInfo[W].GravelFraction);
+                }
+                Car->Racer->SetSurfaceFeedback(CarGravelFrac, Car->Powertrain.MaxTireDebris);
+
+                const auto& CarLayout = Car->Body->Layout();
+                FAiDriveJob& Job = DriveJobs[I];
+                Job.bRun = true;
+                Job.Car = Car;
+                Job.RoadEdge = CarEdges[I];
+                Job.Position = CarPos;
+                Job.Forward = CarFwd;
+                Job.Velocity = CarVel;
+                Job.YawRate = CarYawRate;
+                Job.PreviousSlip = Car->PreviousSlip;
+                Job.Rear = CarLayout.Rear;
+                Job.Wheelbase = CarLayout.Base();
+                Job.Limit = CarLimit;
+                Job.bShiftActive = Car->bGT3 && (Car->TireState.ShiftBlipTimer > 0. || Car->TireState.ShiftEngageTimer > 0.);
+                ++EligibleJobs;
+            }
+
+            if (EligibleJobs > 1)
+            {
+                ParallelFor(NumRaceCars, [&](int32 I)
+                {
+                    FAiDriveJob& Job = DriveJobs[I];
+                    if (!Job.bRun) return;
+                    Job.Car->Racer->Drive(
+                        Dt, Job.RoadEdge, FVector2D(Job.Position), FVector2D(Job.Forward), FVector2D(Job.Velocity),
+                        Job.YawRate, Job.PreviousSlip, Job.Rear, Job.Wheelbase, Job.Limit,
+                        Job.OutInput, Job.OutPedal, Job.OutBrake, Job.OutTargetSpeed, Job.bShiftActive, Job.Position.Z);
+                }, EParallelForFlags::Unbalanced);
+
+                const uint64 CurFrame = GFrameCounter;
+                for (int32 I = 0; I < NumRaceCars; ++I)
+                {
+                    const FAiDriveJob& Job = DriveJobs[I];
+                    if (!Job.bRun) continue;
+                    FPrecomputedAiDrive& Out = Job.Car->PrecomputedAiDrive;
+                    Out.bValid = true;
+                    Out.FrameCounter = CurFrame;
+                    Out.Dt = Dt;
+                    Out.RoadEdge = Job.RoadEdge;
+                    Out.Limit = Job.Limit;
+                    Out.bShiftActive = Job.bShiftActive;
+                    Out.Input = Job.OutInput;
+                    Out.Pedal = Job.OutPedal;
+                    Out.Brake = Job.OutBrake;
+                    Out.TargetSpeed = Job.OutTargetSpeed;
                 }
             }
         }
-        const bool bStraightApproach = FMath::Abs(Car->Racer->SampleSignedCurvatureAhead(Edge, 0.0)) < 0.0055
-            && FMath::Abs(Car->Racer->SampleSignedCurvatureAhead(Edge, 35.0)) < 0.0085;
-        Car->RaceStats.RecordRacecraftDecision(Dt, Decision, GetCarRank(I), CarTrackStates[I].TotalProgressM,
-            CarTrackStates[I].LateralM, CarTrackStates[I].AccelMps2, bHasCloseRearThreat, RearThreatLatM,
-            &Car->RacecraftMemory.PressureState, &CarTrackStates[I].Thermal,
-            bHasCloseRival25m, bStraightApproach);
     }
     const double AiEvalElapsedMs = (FPlatformTime::Seconds() - AiEvalStartS) * 1000.0;
     if (!bStartHold)
@@ -1407,13 +1638,31 @@ void ATourDriver::TickParticipantCar(float Dt)
         AiRecOut = StepAiTrackRecovery(Dt, Position, Forward, Velocity, Road, CarGravelFrac);
         if (AiRecOut.bRequestSafeTeleport)
         {
+            PrecomputedAiDrive.bValid = false;
             RecoverAiCarToTrack();
             return;
         }
-        Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
-        Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
-            Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
-            Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive, Position.Z);
+        if (PrecomputedAiDrive.bValid
+            && PrecomputedAiDrive.FrameCounter == GFrameCounter
+            && PrecomputedAiDrive.Dt == Dt
+            && PrecomputedAiDrive.RoadEdge == Road.Edge
+            && PrecomputedAiDrive.Limit == Limit
+            && PrecomputedAiDrive.bShiftActive == bShiftActive)
+        {
+            Input = PrecomputedAiDrive.Input;
+            Pedal = PrecomputedAiDrive.Pedal;
+            Brake = PrecomputedAiDrive.Brake;
+            TargetSpeed = PrecomputedAiDrive.TargetSpeed;
+            PrecomputedAiDrive.bValid = false;
+        }
+        else
+        {
+            PrecomputedAiDrive.bValid = false;
+            Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
+            Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
+                Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
+                Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive, Position.Z);
+        }
         if (AiRecOut.bOverrideControls)
         {
             Input = AiRecOut.SteerNorm;

@@ -329,6 +329,7 @@ public:
     void CycleFocusCar(int32 Delta);
     void SetFocusCar(int32 Index, bool bManualOverride = true);
     const TArray<TourRace::FCarStanding>& GetStandings() const { return Standings; }
+    const TArray<TourRace::FCarTrackState>& GetCarTrackStates() const { return CarTrackStates; }
     const TourRace::FDriverIdentity& GetDriverIdentity() const { return DriverIdentity; }
     int32 GetCarRank(int32 CarIndex) const;
     // --- Spectate Broadcast TV Director Camera (Item 365 Wave 1 + Item 366 Wave 2) ---
@@ -600,7 +601,7 @@ private:
     void FinalizeParticipantAiPlan();
     void SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& Grid);
     void DestroyGridParticipants();
-    void UpdateRaceSession(float Dt);
+    void UpdateRaceSession(float Dt, bool bAllowParallelDrivePrecompute = false);
     void UpdateRaceFinishState(float Dt);
     void OpenRaceResultsOverlay();
     void ResetFinishPresentationState(bool bRestoreCameraView);
@@ -748,6 +749,20 @@ private:
     TourCircuitSignals::FEvaluatorState LiveCircuitSignalState;
 
     // --- AI, Recording & Settings Runtime State ---
+    struct FPrecomputedAiDrive
+    {
+        bool bValid = false;
+        uint64 FrameCounter = MAX_uint64;
+        float Dt = 0.f;
+        int32 RoadEdge = INDEX_NONE;
+        float Limit = 0.f;
+        bool bShiftActive = false;
+        float Input = 0.f;
+        float Pedal = 0.f;
+        float Brake = 0.f;
+        double TargetSpeed = 0.0;
+    };
+    FPrecomputedAiDrive PrecomputedAiDrive;
     TOptional<TourDrive::FRacingDriver> Racer;
     TourBrakePlanner::FRouteBrakePlan SharedHighBrakePlan;
     double PreviousSlip = 0.;

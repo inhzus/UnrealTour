@@ -301,6 +301,9 @@ struct FPanel
         const float StepD = (EndD - StartD) / float(Steps);
         const float Thickness = StepD * 1.45f;
         const FPaintGeometry PaintGeo = Geo.ToPaintGeometry();
+        // Wave 2.2C (C1): Reuse static GameThread scratch buffer (eliminates 9 heap TArray allocs/call).
+        static TArray<FVector2D> SegScratch;
+        SegScratch.SetNumUninitialized(2, EAllowShrinking::No);
         for (int32 I = 0; I <= Steps; ++I)
         {
             const float D = StartD + float(I) * StepD;
@@ -310,11 +313,9 @@ struct FPanel
             const float MidY = CenterY + ShiftY + D * InvSqrt2;
             const float Dx = TrimH * InvSqrt2;
             const float Dy = -TrimH * InvSqrt2;
-            TArray<FVector2D> Seg = {
-                FVector2D(MidX - Dx, MidY - Dy),
-                FVector2D(MidX + Dx, MidY + Dy),
-            };
-            FSlateDrawElement::MakeLines(List, Z + Depth, PaintGeo, Seg, ESlateDrawEffect::None, FinalCol, true, Thickness);
+            SegScratch[0] = FVector2D(MidX - Dx, MidY - Dy);
+            SegScratch[1] = FVector2D(MidX + Dx, MidY + Dy);
+            FSlateDrawElement::MakeLines(List, Z + Depth, PaintGeo, SegScratch, ESlateDrawEffect::None, FinalCol, true, Thickness);
         }
     }
 
@@ -563,13 +564,14 @@ struct FPanel
                 UnitPts[I] = FVector2f(FMath::Cos(A), FMath::Sin(A));
             }
         }
-        TArray<V> Pts;
-        Pts.SetNumUninitialized(Segments + 1);
+        // Wave 2.2C (C1): Reuse static GameThread scratch buffer (zero per-call heap TArray allocs).
+        static TArray<V> CircleScratch;
+        CircleScratch.SetNumUninitialized(Segments + 1, EAllowShrinking::No);
         for (int I = 0; I <= Segments; ++I)
         {
-            Pts[I] = V(Cx + R * UnitPts[I].X, Cy + R * UnitPts[I].Y);
+            CircleScratch[I] = V(Cx + R * UnitPts[I].X, Cy + R * UnitPts[I].Y);
         }
-        Path(MoveTemp(Pts), Color, Width, Depth);
+        Path(CircleScratch, Color, Width, Depth);
     }
 
     void CircleFill(float Cx, float Cy, float R, C Color, int Depth = 1) const
@@ -651,7 +653,12 @@ struct FPanel
 
     void Arrow(float X, float Y, int Dir, C Color = Paper) const
     {
-        Path({{X - 4 * Dir, Y - 7}, {X + 3 * Dir, Y}, {X - 4 * Dir, Y + 7}}, Color, 2);
+        static TArray<V> ArrowScratch;
+        ArrowScratch.SetNumUninitialized(3, EAllowShrinking::No);
+        ArrowScratch[0] = V(X - 4 * Dir, Y - 7);
+        ArrowScratch[1] = V(X + 3 * Dir, Y);
+        ArrowScratch[2] = V(X - 4 * Dir, Y + 7);
+        Path(ArrowScratch, Color, 2);
     }
 
     void Map(float X, float Y, float W, double Progress = 0., const TArray<double>* Others = nullptr,

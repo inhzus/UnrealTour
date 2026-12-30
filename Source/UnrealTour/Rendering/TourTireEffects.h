@@ -334,7 +334,7 @@ private:
 	bool bMeshSectionVisible = false;
 	int32 ActivePuffBudget = TourTireEffects::Constants::MaxSmokePuffs;
 	int32 ActivePuffCount = 0;
-	int32 NextRecycleCursor = 0;
+	int32 DensePuffCount = 0;
 	uint64 TotalPuffsSpawned = 0;
 	uint64 SpawnedByKind[5] = {};
 	double SimTimeS = 0.0;
@@ -444,7 +444,7 @@ private:
 	int32 ActivePuffBudget = TourTireEffects::Constants::MaxWetSprayPuffs;
 	int32 AdaptivePackPoolCap = TourTireEffects::Constants::MaxWetSprayPuffs;
 	int32 ActivePuffCount = 0;
-	int32 NextRecycleCursor = 0;
+	int32 DensePuffCount = 0;
 	uint64 TotalPuffsSpawned = 0;
 	uint64 SpawnedByLayer[3] = {};
 	double SimTimeS = 0.0;

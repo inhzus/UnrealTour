@@ -2100,7 +2100,7 @@ void ATourDriver::Tick(float Dt)
         OnStartSequenceEvent(StartEv);
     if (IsValid(Circuit))
         Circuit->SyncStartLights(StartSequence, /*bInMenuShowcase=*/false, /*bAllowInstantGreenPulse=*/!bStraight);
-    if (RaceCars.Num() > 1) UpdateRaceSession(Dt);
+    if (RaceCars.Num() > 1) UpdateRaceSession(Dt, /*bAllowParallelDrivePrecompute=*/!bMenuBlocking);
     if (SettingsStatusUntil > 0.f && SettingsInputClock > double(SettingsStatusUntil))
     {
         SettingsStatus.Reset();

@@ -1,4 +1,5 @@
 #include "TourTrackCache.h"
+#include "../Rendering/TourVramBudget.h"
 #include "Engine/Texture2D.h"
 #include "HAL/CriticalSection.h"
 #include "HAL/FileManager.h"
@@ -365,7 +366,43 @@ UTexture2D* CreateGroundMaskTextureFromPixels(UObject* Outer, const TCHAR* Name,
     {
         return nullptr;
     }
-    UTexture2D* Tex = UTexture2D::CreateTransient(Size, Size, PF_B8G8R8A8, Name);
+
+    // Wave 2.2C (C3): On <= 8 GB VRAM tier, 2x2 box-filter GroundMask (smoothstep distance field)
+    // from 2048x2048 (16 MB uncompressed non-streaming VRAM) -> 1024x1024 (4 MB, saving 12 MB VRAM)
+    // while keeping full 2048x2048 on 12 GB / 16 GB+ GPUs and automation tests.
+    int32 TargetSize = Size;
+    TArray<FColor> DownsampledPixels;
+    const FColor* UploadSrc = Pixels.GetData();
+    const int32 MaxRes = TourVramBudget::ResolveGroundMaskMaxResolution(TourVramBudget::GetActiveProfile().ResolvedTier);
+    if (MaxRes > 0 && Size >= MaxRes * 2 && (Size % 2) == 0)
+    {
+        TargetSize = Size / 2;
+        DownsampledPixels.SetNumUninitialized(TargetSize * TargetSize);
+        for (int32 Y = 0; Y < TargetSize; ++Y)
+        {
+            const int32 SY0 = Y * 2;
+            const int32 SY1 = SY0 + 1;
+            const FColor* Row0 = Pixels.GetData() + SY0 * Size;
+            const FColor* Row1 = Pixels.GetData() + SY1 * Size;
+            FColor* DstRow = DownsampledPixels.GetData() + Y * TargetSize;
+            for (int32 X = 0; X < TargetSize; ++X)
+            {
+                const int32 SX0 = X * 2;
+                const FColor& P00 = Row0[SX0];
+                const FColor& P10 = Row0[SX0 + 1];
+                const FColor& P01 = Row1[SX0];
+                const FColor& P11 = Row1[SX0 + 1];
+                DstRow[X] = FColor(
+                    static_cast<uint8>((uint32(P00.R) + P10.R + P01.R + P11.R + 2u) >> 2),
+                    static_cast<uint8>((uint32(P00.G) + P10.G + P01.G + P11.G + 2u) >> 2),
+                    static_cast<uint8>((uint32(P00.B) + P10.B + P01.B + P11.B + 2u) >> 2),
+                    static_cast<uint8>((uint32(P00.A) + P10.A + P01.A + P11.A + 2u) >> 2));
+            }
+        }
+        UploadSrc = DownsampledPixels.GetData();
+    }
+
+    UTexture2D* Tex = UTexture2D::CreateTransient(TargetSize, TargetSize, PF_B8G8R8A8, Name);
     if (!Tex) return nullptr;
     if (Outer && Tex->GetOuter() != Outer)
     {
@@ -385,7 +422,7 @@ UTexture2D* CreateGroundMaskTextureFromPixels(UObject* Outer, const TCHAR* Name,
     FTexture2DMipMap& Mip = PlatformData->Mips[0];
     void* Dst = Mip.BulkData.Lock(LOCK_READ_WRITE);
     if (!Dst) return nullptr;
-    FMemory::Memcpy(Dst, Pixels.GetData(), int64(Pixels.Num()) * int64(sizeof(FColor)));
+    FMemory::Memcpy(Dst, UploadSrc, int64(TargetSize) * int64(TargetSize) * int64(sizeof(FColor)));
     Mip.BulkData.Unlock();
     Tex->UpdateResource();
     return Tex;

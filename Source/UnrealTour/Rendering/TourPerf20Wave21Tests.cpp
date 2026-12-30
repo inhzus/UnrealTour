@@ -18,13 +18,18 @@
 
 #include "TourLookDev.h"
 #include "TourPerfOverlay.h"
+#include "TourVfxQuadMeshComponent.h"
 #include "TourVramBudget.h"
 #include "TourWeatherSubsystem.h"
+#include "../HUD/TourSlateInvalidation.h"
 #include "../TourSettings.h"
+#include "../Vehicle/TourCarBody.h"
+#include "Engine/StaticMesh.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
+#include "StaticMeshResources.h"
 
 namespace TourPerf20Wave21TestHelpers
 {
@@ -436,6 +441,101 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 
 		TestTrue(TEXT("Wave 2.2A (A3): ShowroomMaxRoughnessToTraceReflections == 0.28f"),
 			FMath::IsNearlyEqual(FTourLookDev::ShowroomMaxRoughnessToTraceReflections, 0.28f, 1.e-4f));
+	}
+
+	// =========================================================================
+	// 5. Performance 2.2 Wave 2.2B + 2.2C Guardrails (Item 587):
+	//    - B1: UTourVfxQuadMeshComponent bounds hysteresis suppresses per-frame MarkRenderTransformDirty
+	//    - B2: Dedicated watertight 10-15k-tri GT3 shadow proxies (1 slot, 0 HWRT) & wheel shadow hysteresis
+	//    - C3: <= 8 GB VRAM Nanite streaming pool (256 MB) & GroundMask resolution (1024) caps
+	//    - C1: Non-conflicting FTourHudPanelCadenceGate dirty-on-change & cadence throttle
+	// =========================================================================
+	{
+		// B1: Bounds hysteresis on UTourVfxQuadMeshComponent
+		UTourVfxQuadMeshComponent* VfxComp = NewObject<UTourVfxQuadMeshComponent>(GetTransientPackage());
+		if (TestNotNull(TEXT("Wave 2.2B (B1): UTourVfxQuadMeshComponent constructed"), VfxComp))
+		{
+			TArray<FVector> Verts = {
+				FVector(-10.0, -10.0, 0.0), FVector(10.0, -10.0, 0.0),
+				FVector(10.0,  10.0, 0.0), FVector(-10.0,  10.0, 0.0),
+			};
+			TArray<int32> Tris = { 0, 1, 2, 0, 2, 3 };
+			TArray<FVector> Normals = { FVector::UpVector, FVector::UpVector, FVector::UpVector, FVector::UpVector };
+			TArray<FVector2D> UV0 = { FVector2D(0, 0), FVector2D(1, 0), FVector2D(1, 1), FVector2D(0, 1) };
+			TArray<FVector2D> UV1 = { FVector2D(0, 0), FVector2D(0, 0), FVector2D(0, 0), FVector2D(0, 0) };
+			TArray<FLinearColor> Cols = { FLinearColor::White, FLinearColor::White, FLinearColor::White, FLinearColor::White };
+			VfxComp->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UV0, UV1, Cols, true, 1);
+			VfxComp->ResetUpdateStats();
+			// First dynamic move outside exact create bounds triggers one padded bounds update;
+			// subsequent moves within the 25 m XY hysteresis pad trigger 0 additional transform dirties.
+			for (int32 Step = 1; Step <= 6; ++Step)
+			{
+				const double Shift = double(Step) * 100.0; // +1 m per step (well inside 25 m pad)
+				for (FVector& V : Verts) { V.X += 100.0; }
+				VfxComp->UpdateMeshSection_LinearColor(0, Verts, Normals, UV0, UV1, Cols, true, 1);
+				(void)Shift;
+			}
+			TestEqual(TEXT("Wave 2.2B (B1): 6 consecutive 1 m moves dirty RenderTransform only once (bounds hysteresis)"),
+				VfxComp->GetLastUpdateStats().TransformDirtyCount, uint64(1));
+		}
+
+		// B2: Dedicated watertight GT3 shadow proxy meshes + wheel shadow distance hysteresis
+		const TCHAR* ShadowProxyPaths[] = {
+			TEXT("/Game/Vehicle/GT3/SM_GT3_ShadowProxy.SM_GT3_ShadowProxy"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/SM_Porsche992GT3R_ShadowProxy.SM_Porsche992GT3R_ShadowProxy"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/SM_MercedesAmgGT3Evo_ShadowProxy.SM_MercedesAmgGT3Evo_ShadowProxy"),
+			TEXT("/Game/Vehicle/BmwM4GT3/SM_BmwM4GT3_ShadowProxy.SM_BmwM4GT3_ShadowProxy"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/SM_McLaren720SGT3_ShadowProxy.SM_McLaren720SGT3_ShadowProxy"),
+		};
+		for (const TCHAR* ProxyPath : ShadowProxyPaths)
+		{
+			UStaticMesh* ProxyMesh = LoadObject<UStaticMesh>(nullptr, ProxyPath);
+			if (TestNotNull(FString::Printf(TEXT("Wave 2.2B (B2): Load %s"), ProxyPath), ProxyMesh))
+			{
+				TestFalse(FString::Printf(TEXT("Wave 2.2B (B2): %s disables HWRT BLAS"), *ProxyMesh->GetName()),
+					ProxyMesh->bSupportRayTracing);
+				TestEqual(FString::Printf(TEXT("Wave 2.2B (B2): %s has 1 material slot"), *ProxyMesh->GetName()),
+					ProxyMesh->GetStaticMaterials().Num(), 1);
+				if (ProxyMesh->GetRenderData() && ProxyMesh->GetRenderData()->LODResources.Num() > 0)
+				{
+					const int32 Tris = ProxyMesh->GetRenderData()->LODResources[0].GetNumTriangles();
+					TestTrue(FString::Printf(TEXT("Wave 2.2B (B2): %s tris (%d) in [10k, 15k]"), *ProxyMesh->GetName(), Tris),
+						Tris >= ATourCarBody::DedicatedShadowProxyMinTris && Tris <= ATourCarBody::DedicatedShadowProxyMaxTris);
+				}
+			}
+		}
+		TestTrue(TEXT("Wave 2.2B (B2): Wheel shadow stays ON for focus/showroom at 50 m"),
+			ATourCarBody::ComputeWheelShadowEnabled(5000.0, false, true));
+		TestTrue(TEXT("Wave 2.2B (B2): Wheel shadow ON at 20 m"),
+			ATourCarBody::ComputeWheelShadowEnabled(2000.0, true, false));
+		TestTrue(TEXT("Wave 2.2B (B2): Wheel shadow hysteresis stays ON at 28 m when moving away"),
+			ATourCarBody::ComputeWheelShadowEnabled(2800.0, true, false));
+		TestFalse(TEXT("Wave 2.2B (B2): Wheel shadow disables beyond 30 m (35 m)"),
+			ATourCarBody::ComputeWheelShadowEnabled(3500.0, true, false));
+		TestFalse(TEXT("Wave 2.2B (B2): Wheel shadow hysteresis stays OFF at 28 m when approaching"),
+			ATourCarBody::ComputeWheelShadowEnabled(2800.0, false, false));
+		TestTrue(TEXT("Wave 2.2B (B2): Wheel shadow restores below 26 m (24 m)"),
+			ATourCarBody::ComputeWheelShadowEnabled(2400.0, false, false));
+
+		// C3: 8 GB VRAM Nanite streaming pool & GroundMask resolution caps
+		TestEqual(TEXT("Wave 2.2C (C3): <=8GB caps Nanite streaming pool to 256 MB"),
+			ResolveEffectiveNaniteStreamingPoolSizeMB(512, ETourVramTier::Constrained8GB), 256);
+		TestEqual(TEXT("Wave 2.2C (C3): 12GB caps Nanite streaming pool to 384 MB"),
+			ResolveEffectiveNaniteStreamingPoolSizeMB(512, ETourVramTier::Standard12GB), 384);
+		TestEqual(TEXT("Wave 2.2C (C3): 16GB+ preserves Nanite streaming pool 512 MB"),
+			ResolveEffectiveNaniteStreamingPoolSizeMB(512, ETourVramTier::High16GBPlus), 512);
+		TestEqual(TEXT("Wave 2.2C (C3): <=8GB GroundMask max resolution == 1024"),
+			ResolveGroundMaskMaxResolution(ETourVramTier::Constrained8GB), 1024);
+		TestEqual(TEXT("Wave 2.2C (C3): 16GB+ GroundMask max resolution == 2048"),
+			ResolveGroundMaskMaxResolution(ETourVramTier::High16GBPlus), 2048);
+
+		// C1: Non-conflicting tiered HUD invalidation cadence gate
+		TourSlateInvalidation::FTourHudPanelCadenceGate Gate;
+		Gate.Tier = TourSlateInvalidation::ETourHudCadenceTier::Medium5Hz;
+		TestTrue(TEXT("Wave 2.2C (C1): Cadence gate refreshes on first tick"), Gate.ShouldRefresh(0.0, 100u));
+		TestFalse(TEXT("Wave 2.2C (C1): Cadence gate throttles unchanged data at +50 ms"), Gate.ShouldRefresh(0.05, 100u));
+		TestTrue(TEXT("Wave 2.2C (C1): Cadence gate refreshes immediately on data hash change"), Gate.ShouldRefresh(0.06, 101u));
+		TestTrue(TEXT("Wave 2.2C (C1): Cadence gate refreshes after 200 ms interval"), Gate.ShouldRefresh(0.27, 101u));
 	}
 
 	return !HasAnyErrors();

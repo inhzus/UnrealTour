@@ -4,6 +4,7 @@
 #include "CircuitVerge.h"
 #include "TourTrackCache.h"
 #include "TourTrackSceneryCommon.h"
+#include "TourTrackWetness.h"
 #include "Async/Async.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -154,7 +155,8 @@ namespace TourCircuit
 bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
                FBatch& GlassBatch, TArray<FVector>& TreeSites, TArray<int32>* GroundSections,
                UProceduralMeshComponent* Structures, const FVenueCollisionSink* CollisionSink,
-               FVenueGroundMask* GroundMask, FVenueNaniteResult* NaniteResult)
+               FVenueGroundMask* GroundMask, FVenueNaniteResult* NaniteResult,
+               const FTourCircuitSurvey* Survey)
 {
     if (NaniteResult) *NaniteResult = FVenueNaniteResult{};
 
@@ -629,6 +631,13 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             {
                 NaniteLayerMaterials.Add(Id, CreateLayerMat(Id, Style, Texture, Structures));
                 if (VenueCacheRecord) VenueCacheRecord->NaniteLayerMats.Add({Id, Style});
+            }
+
+            if (bGround && Survey != nullptr && (Id == 44 || Id == 52 || Id == 55 || Id == 56))
+            {
+                // Track 3.2A Silverstone parity: populate Frenet UV2 on runoff & pit apron layers
+                // so M_SilverstoneRunoff samples live TrackWetnessField seamlessly across road borders.
+                TourWetness::PopulateBatchFrenetUV2(*Survey, Batch);
             }
 
             if (VenueCacheRecord)

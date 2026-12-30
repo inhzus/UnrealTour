@@ -22,6 +22,13 @@ if _TRACK_TOOLS_DIR not in sys.path:
 from TrackWetnessHelper import apply_trackside_wetness
 from Materials.TrackMaterialCore import (
     GravelProfile,
+    WET_ASPHALT_SPEC,
+    WET_PUDDLE_DIST_RAMP_END_CM,
+    WET_PUDDLE_DIST_RAMP_START_CM,
+    WET_PUDDLE_FAR_MIN_ROUGH,
+    WET_PUDDLE_MASK_HI,
+    WET_PUDDLE_MASK_LO,
+    WET_PUDDLE_SPEC,
     build_gravel_material,
     load_core_assets,
 )
@@ -566,15 +573,94 @@ return normalize(float3(lerp(nAsp, nSoil, Rim.x * 0.80), 1.0));
 """,
     3, Pos=wpos, AspN=(r_norm1, "RGB"), AspN2=(r_norm2, "RGB"), SoilN=(r_soil_n, "RGB"), Rim=runoff_rim,
 )
-# Track 3.0 Wave 0 parity: wire M5 trackside wetness into Silverstone M_SilverstoneRunoff
-# (213k m^2 L55 runoff + L52 pit lane now darken and get glossy in rain identically to Spa/Suzuka/Monza!).
+# Track 3.2A parity: Bind live TrackWetnessField (UV2) inner-band wetness & puddles onto
+# Silverstone M_SilverstoneRunoff (L55 213k m^2 runoff + L52/L44/L56 pit aprons), mirroring
+# TrackMaterialCore.py build_runoff_material (Spa/Suzuka/Monza) and respecting Visuals 3.2A
+# WET_PUDDLE_FAR_MIN_ROUGH = 0.40 so zero wet/dry seam jump occurs at road-to-runoff borders.
 weather_mpc_r = editor.load_asset("/Game/Rendering/MPC_TourWeather")
-if weather_mpc_r is not None:
-    apply_trackside_wetness(
-        mat, weather_mpc_r, color, rough, spec_expr, normal_expr,
-        albedo_dark=0.50, sat_boost=1.08, wet_min_rough=0.28, wet_rough_scale=0.40,
-        wet_spec=0.52, grazing_sheen=0.05, far_min_rough=0.38, connect_outputs=True,
+t_wet_default = editor.load_asset("/Game/Rendering/T_TrackWetness_Default")
+if weather_mpc_r is not None and t_wet_default is not None:
+    uv2_r = node(u.MaterialExpressionTextureCoordinate, -1040, -640, coordinate_index=2)
+    wet_tex_r = node(
+        u.MaterialExpressionTextureSampleParameter2D, -760, -640,
+        texture=t_wet_default,
+        parameter_name="TrackWetnessField",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+        sampler_source=u.SamplerSourceMode.SSM_FROM_TEXTURE_ASSET,
     )
+    assert lib.connect_material_expressions(uv2_r, "", wet_tex_r, "UVs")
+    wet_mpc_g = node(u.MaterialExpressionCollectionParameter, -760, -480, collection=weather_mpc_r, parameter_name="GlobalWetness")
+    wet_mpc_s = node(u.MaterialExpressionCollectionParameter, -760, -380, collection=weather_mpc_r, parameter_name="ShowroomMask")
+    cpos_r = node(u.MaterialExpressionCameraPositionWS, -760, -280)
+
+    runoff_wet_eval = custom(
+        -40, -520, "M_SilverstoneRunoff Track 3.2A inner-band TrackWetnessField + global wetness",
+        f"""
+float outdoor = saturate(Showroom);
+float gWet = saturate(GlobalWet) * outdoor;
+float edgeBand = smoothstep(0.005, 0.06, UV2.y) * (1.0 - smoothstep(0.94, 0.995, UV2.y));
+float fieldWet = saturate(WetTex.r) * outdoor;
+float fieldPuddle = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, saturate(WetTex.g) * outdoor) * edgeBand * (1.0 - max(Rim.x, Rim.y));
+float effWet = max(gWet, fieldWet * edgeBand);
+float camDistCm = length(WPos - CamPos);
+float farFade = smoothstep({WET_PUDDLE_DIST_RAMP_START_CM}, {WET_PUDDLE_DIST_RAMP_END_CM}, camDistCm);
+return float4(effWet, fieldPuddle, farFade, 1.0 - max(Rim.x, Rim.y));
+""",
+        4,
+        UV2=uv2_r, WetTex=(wet_tex_r, "RGB"), GlobalWet=wet_mpc_g,
+        Showroom=wet_mpc_s, Rim=runoff_rim, WPos=wpos, CamPos=cpos_r,
+    )
+
+    runoff_out_base = custom(
+        260, -260, "M_SilverstoneRunoff wet albedo + inner-band puddle submersion",
+        """
+float3 col = DryB;
+float w = WE.x;
+float p = WE.y;
+col *= lerp(1.0, 0.48, w);
+col *= lerp(1.0, 0.85, p);
+return max(col, 0.0);
+""",
+        3, DryB=color, WE=runoff_wet_eval,
+    )
+    runoff_out_rough = custom(
+        260, 80, "M_SilverstoneRunoff wet roughness + inner-band puddles + Visuals 3.2A far floor",
+        f"""
+float w = WE.x;
+float p = WE.y;
+float farFade = WE.z;
+float tarmacMask = WE.w;
+float wetFilmR = lerp(0.42, 0.21, tarmacMask);
+float wetR = lerp(DryR, wetFilmR, w);
+float puddleR = lerp(0.105, {WET_PUDDLE_FAR_MIN_ROUGH}, farFade);
+wetR = lerp(wetR, min(wetR, puddleR), p);
+float farFloor = lerp(0.21, 0.34, farFade);
+return clamp(max(wetR, lerp(0.0, farFloor, w * (1.0 - p * (1.0 - farFade)))), 0.075, 0.96);
+""",
+        1, DryR=rough, WE=runoff_wet_eval,
+    )
+    runoff_out_spec = custom(
+        260, 220, "M_SilverstoneRunoff wet dielectric Fresnel specular",
+        f"""
+float w = WE.x;
+float p = WE.y;
+float s = lerp(DryS, {WET_ASPHALT_SPEC}, w);
+return clamp(lerp(s, {WET_PUDDLE_SPEC}, p), 0.14, 0.42);
+""",
+        1, DryS=spec_expr, WE=runoff_wet_eval,
+    )
+    runoff_out_norm = custom(
+        260, 380, "M_SilverstoneRunoff wet puddle normal flattening",
+        """
+float p = WE.y;
+return normalize(lerp(DryN, float3(0.0, 0.0, 1.0), p * 0.68));
+""",
+        3, DryN=normal_expr, WE=runoff_wet_eval,
+    )
+    assert lib.connect_material_property(runoff_out_base, "", u.MaterialProperty.MP_BASE_COLOR)
+    assert lib.connect_material_property(runoff_out_rough, "", u.MaterialProperty.MP_ROUGHNESS)
+    assert lib.connect_material_property(runoff_out_spec, "", u.MaterialProperty.MP_SPECULAR)
+    assert lib.connect_material_property(runoff_out_norm, "", u.MaterialProperty.MP_NORMAL)
 else:
     assert lib.connect_material_property(normal_expr, "", u.MaterialProperty.MP_NORMAL)
 lib.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)

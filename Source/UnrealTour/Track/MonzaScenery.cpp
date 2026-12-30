@@ -436,47 +436,79 @@ void BuildMonzaScenery(
     // 4. FIA Micro-Furniture & High-Speed Straight Catch Fencing (EndCullCm >= 135000!)
     // -----------------------------------------------------------------------
     {
-        // Track 3.1 Wave 2: Replace legacy SM_MonzaPitWallStand with beveled ArchKit Pit Wall Command Shelters
-        // + race engineers, pit crews, tyre-warmer trolleys, nitrogen carts & overhead pit-box numbers 01-20!
+        // Track 3.1 / 3.2A: Beveled ArchKit Pit Wall Command Shelters + 2-stance multi-livery engineers,
+        // pit crews, overhead air-hose gantry booms, tyre trolleys, nitrogen carts & pit-box numbers 01-20!
+        constexpr double MonzaShelterWallOffCm = 280.0;
+        constexpr double MonzaApronWallOffCm   = 1320.0;
+        constexpr double MonzaFirstBoxStationM = 5580.0;
+        constexpr double MonzaBoxPitchM        = 18.0;
+        constexpr double MonzaShelterPitchM    = 44.0;
+        int32 MonzaShelterSeq = 0;
         auto AddMonzaPitShelter = [&](double StM)
         {
             const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
-            const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, Survey.Wall(Row, 1) + 280.0, 0.0);
+            const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, Survey.Wall(Row, 1) + MonzaShelterWallOffCm, 0.0);
             Wave3.PitWallShelters.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos, FVector::OneVector);
             const FVector Fwd = Survey.Along2D(Row);
-            Wave3.PitEngineers.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos + Fwd * 95.0, FVector::OneVector);
-            Wave3.PitEngineers.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos - Fwd * 95.0, FVector::OneVector);
+            const int32 TeamIdx = MonzaShelterSeq % TrackSceneryMetrics::NumTeamLiveryPalettes;
+            Wave3.AddPitEngineer(
+                FTransform(FRotator(0.0, Yaw + 180.0, 0.0), Pos + Fwd * TrackSceneryMetrics::PitEngineerPairOffsetCm, FVector::OneVector),
+                TeamIdx, (MonzaShelterSeq % 2) == 1);
+            Wave3.AddPitEngineer(
+                FTransform(FRotator(0.0, Yaw + 180.0, 0.0), Pos - Fwd * TrackSceneryMetrics::PitEngineerPairOffsetCm, FVector::OneVector),
+                TeamIdx, (MonzaShelterSeq % 2) == 0);
+            ++MonzaShelterSeq;
         };
-        for (double StM = 5560.0; StM <= 5780.0; StM += 44.0) AddMonzaPitShelter(StM);
-        for (double StM = 20.0; StM <= 180.0; StM += 44.0) AddMonzaPitShelter(StM);
+        for (double StM = 5560.0; StM <= 5780.0; StM += MonzaShelterPitchM) AddMonzaPitShelter(StM);
+        for (double StM = 20.0; StM <= 180.0; StM += MonzaShelterPitchM) AddMonzaPitShelter(StM);
 
-        for (int32 Box = 1; Box <= 20; ++Box)
+        for (int32 Box = 1; Box <= TrackSceneryMetrics::StandardPitBoxCount; ++Box)
         {
-            const double StM = 5580.0 + double(Box - 1) * 18.0;
+            const double StM = MonzaFirstBoxStationM + double(Box - 1) * MonzaBoxPitchM;
             const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
             const double Wall = Survey.Wall(Row, 1);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
-            const FVector ApronPos = MonzaRoadOffsetSurface(Survey, Row, Wall + 1320.0, 0.0);
+            const FVector ApronPos = MonzaRoadOffsetSurface(Survey, Row, Wall + MonzaApronWallOffCm, 0.0);
             const double GZ = EvalMonzaTerrainZCm(Survey, TerrainEval, ApronPos.X, ApronPos.Y, ApronPos.Z);
             const FVector GroundPos(ApronPos.X, ApronPos.Y, FMath::Max(ApronPos.Z, GZ));
-            Wave3.AddPitNumberBoard(
-                FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + FVector(0.0, 0.0, 410.0), FVector::OneVector),
-                Box);
             const FVector Fwd = Survey.Along2D(Row);
+            const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+            const int32 TeamIdx = (Box - 1) % TrackSceneryMetrics::NumTeamLiveryPalettes;
+            Wave3.AddPitNumberBoard(
+                FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + FVector(0.0, 0.0, TrackSceneryMetrics::PitNumberBoardHeightCm), FVector::OneVector),
+                Box);
+            // Track 3.2A: Overhead FIA twin-hose pit gantry boom strictly along twin Monza PitBuilding facades
+            // (skipping open pit-entry apron < 5614 m and Race Control Tower gap 5746..5780 m!)
+            const double WrappedBoxM = WrapStationCm(StM) * 0.01;
+            if ((WrappedBoxM >= 5614.0 && WrappedBoxM <= 5746.0) || (WrappedBoxM >= 5780.0 || WrappedBoxM <= 116.0))
+            {
+                Wave3.PitGantryBooms.Emplace(
+                    FRotator(0.0, Yaw + 180.0, 0.0),
+                    GroundPos + Right * TrackSceneryMetrics::PitGantryBoomBackOffsetCm,
+                    FVector::OneVector);
+            }
             if ((Box % 2) == 1)
             {
-                Wave3.PitCrews.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos - Fwd * 180.0, FVector::OneVector);
-                Wave3.TyreTrolleys.Emplace(FRotator(0.0, Yaw + 90.0, 0.0), GroundPos + Fwd * 170.0, FVector::OneVector);
+                Wave3.AddPitCrew(
+                    FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos - Fwd * TrackSceneryMetrics::PitCrewAlongOffsetCm, FVector::OneVector),
+                    TeamIdx, false);
+                Wave3.AddPitCrew(
+                    FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos - Fwd * TrackSceneryMetrics::PitCrewSecondaryOffsetCm - Right * 24.0, FVector::OneVector),
+                    TeamIdx, true);
+                Wave3.TyreTrolleys.Emplace(FRotator(0.0, Yaw + 90.0, 0.0), GroundPos + Fwd * TrackSceneryMetrics::PitTyreTrolleyOffsetCm, FVector::OneVector);
             }
             else
             {
-                Wave3.NitrogenCarts.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + Fwd * 150.0, FVector::OneVector);
+                Wave3.AddPitCrew(
+                    FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos - Fwd * TrackSceneryMetrics::PitCrewSecondaryOffsetCm - Right * 16.0, FVector::OneVector),
+                    TeamIdx, true);
+                Wave3.NitrogenCarts.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + Fwd * TrackSceneryMetrics::PitNitrogenCartOffsetCm, FVector::OneVector);
             }
         }
 
-        // Track 3.1 Wave 2 & 3: Flag marshals, telephoto photographers, straight-line stormwater catch basins,
-        // Parco di Monza wrought-iron estate railings + leaf litter & Lombardy brick estate archways (Ascari/Paddock)!
+        // Track 3.1 / 3.2A: Flag marshals (2 stances), telephoto photographers (2 stances),
+        // stormwater catch basins, Parco di Monza railings & Lombardy brick estate archways!
         for (int32 Bi = 0; Bi < Survey.Bends.Num(); ++Bi)
         {
             const FBendSpec& B = Survey.Bends[Bi];
@@ -486,12 +518,23 @@ void BuildMonzaScenery(
             const double Wall = Survey.Wall(Row, OuterSide > 0 ? 1 : 0);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
             const double FaceTrackYaw = Yaw + (OuterSide > 0 ? 180.0 : 0.0);
-            FVector Pos = MonzaRoadOffsetSurface(Survey, Row, double(OuterSide) * (Wall + ((Bi % 2) == 0 ? 250.0 : 175.0)), 0.0);
+            const double BackOffCm = ((Bi % 2) == 0)
+                ? TrackSceneryMetrics::MarshalBackWallOffsetCm
+                : TrackSceneryMetrics::PhotographerBackWallOffsetCm;
+            FVector Pos = MonzaRoadOffsetSurface(Survey, Row, double(OuterSide) * (Wall + BackOffCm), 0.0);
             Pos.Z = FMath::Max(Pos.Z, EvalMonzaTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z));
             if ((Bi % 2) == 0)
-                Wave3.FlagMarshals.Emplace(FRotator(0.0, FaceTrackYaw, 0.0), Pos, FVector::OneVector);
+            {
+                const FTransform MXf(FRotator(0.0, FaceTrackYaw, 0.0), Pos, FVector::OneVector);
+                if (((Bi / 2) % 2) == 0) Wave3.FlagMarshals.Add(MXf);
+                else Wave3.FlagMarshalsB.Add(MXf);
+            }
             else
-                Wave3.Photographers.Emplace(FRotator(0.0, FaceTrackYaw + double(OuterSide) * 16.0, 0.0), Pos, FVector::OneVector);
+            {
+                const FTransform PXf(FRotator(0.0, FaceTrackYaw + double(OuterSide) * 16.0, 0.0), Pos, FVector::OneVector);
+                if (((Bi / 2) % 2) == 0) Wave3.Photographers.Add(PXf);
+                else Wave3.PhotographersB.Add(PXf);
+            }
         }
         for (double BasinStM : { 180.0, 1140.0, 1520.0, 2720.0, 3120.0, 4120.0, 4480.0, 5240.0, 5620.0 })
         {

@@ -301,23 +301,13 @@ class ObjBuilder:
             self.add_box("DarkSteel", sx, ty - 2.0, tz + 6.0, 9.0, 12.0, 24.0)
 
     def add_open_garage_interior(self, gx, front_y, depth_y, width_x, clear_h, accent_mat):
-        """Wave 2 TrackArchKit: True 6.0 m deep open pit garage interior with half-open shutter,
-        illuminated ceiling LED troughs, rear tool cabinets/workbench, tyre rack & overhead wheel-gun boom!
-        """
-        shutter_h = 74.0
-        self.add_box("DarkSteel", gx, front_y + 18.0, clear_h - shutter_h * 0.5, width_x - 16.0, 12.0, shutter_h)
-        for rs in range(3):
-            self.add_box("GalvSteel", gx, front_y + 11.0, clear_h - 14.0 - rs * 22.0, width_x - 22.0, 4.0, 6.0)
-        self.add_box("GalvSteel", gx - width_x * 0.5 + 8.0, front_y + 12.0, clear_h * 0.5, 10.0, 14.0, clear_h)
-        self.add_box("GalvSteel", gx + width_x * 0.5 - 8.0, front_y + 12.0, clear_h * 0.5, 10.0, 14.0, clear_h)
-        self.add_box("Cladding", gx - width_x * 0.5 - 6.0, front_y + depth_y * 0.5, clear_h * 0.55, 14.0, depth_y, clear_h * 1.1, world_uv=True)
-        for ly in (front_y + depth_y * 0.28, front_y + depth_y * 0.58, front_y + depth_y * 0.84):
-            self.add_box("CeilingLight", gx, ly, clear_h + 10.0, width_x * 0.72, 26.0, 7.0)
-        self.add_box(accent_mat, gx - width_x * 0.22, front_y + depth_y - 54.0, 56.0, width_x * 0.36, 68.0, 104.0)
-        self.add_box("DarkSteel", gx + width_x * 0.20, front_y + depth_y - 52.0, 50.0, width_x * 0.38, 64.0, 94.0)
-        self.add_box("DarkSteel", gx - width_x * 0.42, front_y + depth_y * 0.52, 86.0, 46.0, 185.0, 164.0)
-        self.add_beam("DarkSteel", (gx, front_y, clear_h + 20.0), (gx, front_y - 310.0, clear_h + 16.0), 7.5, segs=6)
-        self.add_beam(accent_mat, (gx, front_y - 255.0, clear_h + 16.0), (gx, front_y - 255.0, clear_h - 58.0), 2.5, segs=5)
+        """Wave 2 TrackArchKit: delegates to shared Tools/Track/Kit/GarageInteriorHelper.py."""
+        import sys as _sys
+        _kit = str(Path(__file__).resolve().parents[1] / "Kit")
+        if _kit not in _sys.path:
+            _sys.path.insert(0, _kit)
+        from GarageInteriorHelper import append_open_garage_interior
+        append_open_garage_interior(self, gx, front_y, depth_y, width_x, clear_h, accent_mat)
 
     def add_roof_truss_web(self, chord_mat, web_mat, x, y_front, y_back, z_mid, pitch_deg, depth_front, depth_back, bays=7):
         """True 3D open diagonal steel Warren roof truss under cantilevered grandstand canopies."""

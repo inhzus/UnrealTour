@@ -8,6 +8,7 @@ class UStaticMeshComponent;
 
 namespace TourCircuit
 {
+struct FTourCircuitSurvey;
 struct FVenueGroundMask;
 
 struct FVenueNaniteResult
@@ -47,7 +48,8 @@ bool LoadVenue(UProceduralMeshComponent* Scene, UProceduralMeshComponent* Walls,
                UProceduralMeshComponent* Structures = nullptr,
                const FVenueCollisionSink* CollisionSink = nullptr,
                FVenueGroundMask* GroundMask = nullptr,
-               FVenueNaniteResult* NaniteResult = nullptr);
+               FVenueNaniteResult* NaniteResult = nullptr,
+               const FTourCircuitSurvey* Survey = nullptr);
 constexpr double FieldHeight = -5.;
 
 // Shared terrain grid coordinate mapping & near-field corridor predicate used identically
@@ -74,4 +76,13 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
                  FVenueGroundMask* GroundMask = nullptr,
                  bool bHasNaniteNearTerrain = false,
                  FBatch* OutTerrainCollision = nullptr);
+
+/**
+ * Track 3.2A Silverstone parity: Pure-visual NoCollision +/-4.5 km procedural outer
+ * Northamptonshire farmland horizon terrain skirt stitched watertight onto Terrain()'s
+ * outer perimeter (bCastShadow=false, bVisibleInRayTracing=false, zero collision/AI impact).
+ */
+void BuildSilverstoneHorizonTerrainSkirt(const FLayout& Course,
+                                         const FVenueGroundMask* GroundMask,
+                                         FBatch& OutSkirt);
 }

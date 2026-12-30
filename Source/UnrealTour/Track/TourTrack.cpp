@@ -1,8 +1,10 @@
 #include "TourTrack.h"
 #include "TourTrackCache.h"
+#include "TourTrackFiaMarkings.h"
 #include "TourTrackSceneryCommon.h"
 #include "TourTrackWetness.h"
 #include "../Rendering/TourLookDev.h"
+#include "../Rendering/TourVramBudget.h"
 #include "../Rendering/TourWeatherSubsystem.h"
 #include "Async/Async.h"
 #include "Engine/World.h"
@@ -63,6 +65,66 @@ namespace TourTrackPerf10
     constexpr int32 FerrisMaxGondolasPerBucket = 12;                 // inline stack capacity (>= max 11 gondolas in bucket 0)
     constexpr int32 FerrisColorPatternLength = 10;
     constexpr int32 FerrisColorPattern[FerrisColorPatternLength] = { 0, 1, 0, 2, 0, 1, 3, 0, 4, 1 };
+
+    // Track 3.2A: Consistent VRAM-tier GroundMask resolution query (eliminates hardcoded TexSize == 2048 checks).
+    int32 ResolveActiveGroundMaskTargetResolution()
+    {
+        return TourVramBudget::ResolveGroundMaskMaxResolution(TourVramBudget::GetActiveProfile().ResolvedTier);
+    }
+
+    bool IsCachedGroundMaskResolutionCompatible(const TourTrackCache::FCachedGroundMaskBundle& Bundle)
+    {
+        const int32 TargetRes = ResolveActiveGroundMaskTargetResolution();
+        return Bundle.TexSize >= TargetRes
+            && Bundle.TexSize > 0
+            && Bundle.TexPixels.Num() == Bundle.TexSize * Bundle.TexSize;
+    }
+
+    int32 InferSquarePixelDim(const TArray<FColor>& Pixels)
+    {
+        const int32 Dim = FMath::RoundToInt(FMath::Sqrt(double(Pixels.Num())));
+        return (Dim > 0 && Dim * Dim == Pixels.Num()) ? Dim : 0;
+    }
+
+    // Track 3.2A: Publish batched zero-collision FIA painted tarmac markings (M_TrackFiaMarkings + TrackWetnessField UV2).
+    void PublishFiaTarmacMarkingsComponent(
+        AActor& Owner,
+        USceneComponent* Parent,
+        const TCHAR* ComponentName,
+        const TourCircuit::FTourCircuitSurvey& Survey,
+        TourCircuit::FBatch& MarkingsBatch,
+        UTexture2D* WetnessFieldTexture)
+    {
+        if (!Parent || MarkingsBatch.Indices.IsEmpty()) return;
+        TourWetness::PopulateBatchFrenetUV2(Survey, MarkingsBatch);
+        auto* Comp = NewObject<UProceduralMeshComponent>(&Owner, ComponentName);
+        Comp->SetMobility(EComponentMobility::Static);
+        Comp->SetupAttachment(Parent);
+        Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Comp->SetGenerateOverlapEvents(false);
+        Comp->SetCanEverAffectNavigation(false);
+        Comp->SetCastShadow(false);
+        Comp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+        Comp->bVisibleInRayTracing = false;
+        Comp->bAffectDistanceFieldLighting = false;
+        Comp->SetCachedMaxDrawDistance(110000.0f);
+        MarkingsBatch.Publish(Comp, false, 0);
+        if (auto* BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_TrackFiaMarkings.M_TrackFiaMarkings")))
+        {
+            if (WetnessFieldTexture)
+            {
+                auto* MID = UMaterialInstanceDynamic::Create(BaseMat, &Owner);
+                MID->SetTextureParameterValue(TEXT("TrackWetnessField"), WetnessFieldTexture);
+                Comp->SetMaterial(0, MID);
+            }
+            else
+            {
+                Comp->SetMaterial(0, BaseMat);
+            }
+        }
+        Comp->RegisterComponent();
+        UE_LOG(LogTemp, Display, TEXT("TOUR %s built: tris=%d"), ComponentName, MarkingsBatch.Indices.Num() / 3);
+    }
     constexpr double FerrisFullRateMaxDistCm = 40000.0;              // <= 400 m: update every frame
     constexpr double FerrisThrottledMaxDistCm = 90000.0;             // 400..900 m: 15 Hz throttled update; >900 m paused
     constexpr double FerrisThrottledUpdateIntervalSec = 1.0 / 15.0;  // s (15 Hz beyond 400 m)
@@ -815,7 +877,7 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Su
     }
     FVenueCollisionSink VenueCollision{TyreBarriers, TrackStructures, KnockablePropPhysMat, &KnockableProps};
     FVenueNaniteResult NaniteResult;
-    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections,VenueStructures,&VenueCollision,&GroundMask,&NaniteResult))
+    if (!LoadVenue(LandscapeMesh,Guardrails,Windows,TreeSites,&GroundSections,VenueStructures,&VenueCollision,&GroundMask,&NaniteResult,&Survey))
         UE_LOG(LogTemp,Error,TEXT("Cannot load Silverstone venue"));
     VenueGlass = NaniteResult.GlassComponent;
     bGuardrailsUsingNanite = NaniteResult.bLoadedGuardrails;
@@ -828,30 +890,36 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Su
     FBatch TerrainCollision;
     Countryside(Course,LandscapeMesh,TreeSites,Verge,InfieldPaving,&SceneryCollision,&GroundMask,
                 NaniteResult.bLoadedNearTerrain,&TerrainCollision);
-    if (bLoadedGroundMaskFromCache && CachedMaskBundle.IsValid() && CachedMaskBundle->TexSize == 2048)
+    if (bLoadedGroundMaskFromCache && CachedMaskBundle.IsValid()
+        && TourTrackPerf10::IsCachedGroundMaskResolutionCompatible(*CachedMaskBundle))
     {
         GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
             this, TEXT("T_SilverstoneGroundMask"), CachedMaskBundle->TexSize, CachedMaskBundle->TexPixels);
         GroundSurfaceGrid = MakeShared<FGroundSurfaceGrid>(CachedMaskBundle->SurfaceGrid);
-        UE_LOG(LogTemp, Display, TEXT("TOUR GroundMask distance texture (cache hit) %dx%d BGRA8"),
-            CachedMaskBundle->TexSize, CachedMaskBundle->TexSize);
+        UE_LOG(LogTemp, Display, TEXT("TOUR GroundMask distance texture (cache hit) src=%dx%d active=%dx%d BGRA8"),
+            CachedMaskBundle->TexSize, CachedMaskBundle->TexSize,
+            GroundMaskTexture ? GroundMaskTexture->GetSizeX() : 0,
+            GroundMaskTexture ? GroundMaskTexture->GetSizeY() : 0);
     }
     else
     {
         TArray<FColor> MaskPixels;
         GroundMask.BuildDistanceTexturePixels(MaskPixels);
+        const int32 BuiltMaskDim = TourTrackPerf10::InferSquarePixelDim(MaskPixels);
         GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
-            this, TEXT("T_SilverstoneGroundMask"), 2048, MaskPixels);
+            this, TEXT("T_SilverstoneGroundMask"), BuiltMaskDim, MaskPixels);
         if (GroundMaskTexture)
         {
-            UE_LOG(LogTemp, Display, TEXT("TOUR GroundMask distance texture built 2048x2048 BGRA8"));
+            UE_LOG(LogTemp, Display, TEXT("TOUR GroundMask distance texture built %dx%d BGRA8 (target=%d)"),
+                GroundMaskTexture->GetSizeX(), GroundMaskTexture->GetSizeY(),
+                TourTrackPerf10::ResolveActiveGroundMaskTargetResolution());
         }
         GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
             FVenueGroundMask::MinX, FVenueGroundMask::MinY, FVenueGroundMask::CellCm,
             FVenueGroundMask::NX, FVenueGroundMask::NY, GroundMask.Flags,
             FVenueGroundMask::FlagPaved, FVenueGroundMask::FlagGravel);
 
-        if (!TourTrackCache::IsCacheDisabled() && GroundMask.bBuilt && MaskPixels.Num() == 2048 * 2048)
+        if (!TourTrackCache::IsCacheDisabled() && GroundMask.bBuilt && BuiltMaskDim > 0)
         {
             TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> SaveBundle =
                 MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
@@ -869,7 +937,7 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Su
             SaveBundle->DistGravel = GroundMask.DistGravel;
             SaveBundle->DistGrass = GroundMask.DistGrass;
             if (GroundSurfaceGrid.IsValid()) SaveBundle->SurfaceGrid = *GroundSurfaceGrid;
-            SaveBundle->TexSize = 2048;
+            SaveBundle->TexSize = BuiltMaskDim;
             SaveBundle->TexPixels = MoveTemp(MaskPixels);
             TourTrackCache::StoreInMemoryGroundMaskBundle(
                 TourTrackRegistry::ETourCircuitId::SilverstoneGP, MaskHash, SaveBundle);
@@ -898,6 +966,10 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Su
             {
                 MID->SetTextureParameterValue(TEXT("GroundMask"), GroundMaskTexture);
                 MID->SetVectorParameterValue(TEXT("GroundMaskBounds"), MaskBounds);
+                if (WetnessFieldTexture)
+                {
+                    MID->SetTextureParameterValue(TEXT("TrackWetnessField"), WetnessFieldTexture);
+                }
             }
         }
     }
@@ -966,6 +1038,29 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Su
         auto* PavingMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/M_InfieldPaving.M_InfieldPaving"));
         LandscapeMesh->SetMaterial(3,PavingMat ? BindGroundMask(PavingMat, this) : Surface);
     }
+    // Track 3.2A Silverstone Parity: Pure-visual NoCollision +/-4.5 km outer Northamptonshire farmland
+    // horizon terrain skirt stitched watertight onto Terrain()'s outer perimeter (0 shadow, 0 RT/DF).
+    {
+        FBatch SilvHorizonSkirt;
+        BuildSilverstoneHorizonTerrainSkirt(Course, &GroundMask, SilvHorizonSkirt);
+        if (!SilvHorizonSkirt.Indices.IsEmpty())
+        {
+            auto* HorizonComp = NewObject<UProceduralMeshComponent>(this, TEXT("SilverstoneHorizonTerrainSkirt"));
+            HorizonComp->SetMobility(EComponentMobility::Static);
+            HorizonComp->SetupAttachment(LandscapeMesh);
+            HorizonComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            HorizonComp->SetGenerateOverlapEvents(false);
+            HorizonComp->SetCanEverAffectNavigation(false);
+            HorizonComp->SetCastShadow(false);
+            HorizonComp->bVisibleInRayTracing = false;
+            HorizonComp->bAffectDistanceFieldLighting = false;
+            SilvHorizonSkirt.Publish(HorizonComp, false, 0);
+            HorizonComp->SetMaterial(0, GrassMat);
+            HorizonComp->RegisterComponent();
+            UE_LOG(LogTemp, Display, TEXT("TOUR Silverstone horizon terrain skirt built: tris=%d"),
+                   SilvHorizonSkirt.Indices.Num() / 3);
+        }
+    }
     // P1.1: Publish batched zero-collision surface weathering & FIA runoff decals to Section 2.
     // (TourGroundCheck inspects Sections 4, 6, and >= 8 only, so Section 2 has zero physics overhead.)
     FBatch Weathering;
@@ -976,6 +1071,13 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Su
         Weathering.Publish(LandscapeMesh, false, 2);
         auto* WeatherMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering"));
         LandscapeMesh->SetMaterial(2, WeatherMat ? WeatherMat : Surface);
+    }
+    // Track 3.2A: Batched zero-collision FIA painted tarmac markings (DRS, SC, pit blend, track-limit & Wing pit boxes).
+    {
+        FBatch SilverstoneMarkings;
+        BuildSilverstoneFiaMarkings(Course, SilverstoneMarkings);
+        TourTrackPerf10::PublishFiaTarmacMarkingsComponent(
+            *this, LandscapeMesh, TEXT("SilverstoneFiaTarmacMarkings"), Survey, SilverstoneMarkings, WetnessFieldTexture);
     }
     // P2.1/P2.2: Hidden off-track 3D terrain collision mesh in Section 5 so Chaos,
     // TraceGround, and 960 Hz FTourTiles feel exact 3D elevation & ditches off-track
@@ -1107,7 +1209,7 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         }
         TourTrackCache::FCachedSpaGeometryBundle CachedGeo;
         if (CachedSpaMask.IsValid()
-            && CachedSpaMask->TexSize == 2048
+            && TourTrackPerf10::IsCachedGroundMaskResolutionCompatible(*CachedSpaMask)
             && TourTrackCache::LoadSpaGeometryBundle(SpaGeoHash, CachedGeo)
             && !CachedGeo.Road.Indices.IsEmpty())
         {
@@ -1148,19 +1250,20 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         BuildSpaGeometry(Survey, Geo, &SpaMask, &TerrainEval, bNeedVisualFallback);
         TArray<FColor> SpaPixels;
         SpaMask.BuildDistanceTexturePixels(SpaPixels);
+        const int32 BuiltSpaMaskDim = TourTrackPerf10::InferSquarePixelDim(SpaPixels);
         GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
-            this, TEXT("T_SpaGroundMask"), 2048, SpaPixels);
+            this, TEXT("T_SpaGroundMask"), BuiltSpaMaskDim, SpaPixels);
         if (GroundMaskTexture)
         {
-            UE_LOG(LogTemp, Display, TEXT("TOUR Spa GroundMask distance texture built 2048x2048 BGRA8 (grid=%dx%d)"),
-                SpaMask.NX, SpaMask.NY);
+            UE_LOG(LogTemp, Display, TEXT("TOUR Spa GroundMask distance texture built %dx%d BGRA8 (grid=%dx%d)"),
+                GroundMaskTexture->GetSizeX(), GroundMaskTexture->GetSizeY(), SpaMask.NX, SpaMask.NY);
         }
         GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
             SpaMask.MinX, SpaMask.MinY, FSpaGroundMask::CellCm,
             SpaMask.NX, SpaMask.NY, SpaMask.Flags,
             FSpaGroundMask::FlagPaved, FSpaGroundMask::FlagGravel);
 
-        if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled() && SpaMask.bBuilt && SpaPixels.Num() == 2048 * 2048)
+        if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled() && SpaMask.bBuilt && BuiltSpaMaskDim > 0)
         {
             TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> SaveMask =
                 MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
@@ -1176,7 +1279,7 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SaveMask->DistGravel = SpaMask.DistGravel;
             SaveMask->DistGrass = SpaMask.DistGrass;
             if (GroundSurfaceGrid.IsValid()) SaveMask->SurfaceGrid = *GroundSurfaceGrid;
-            SaveMask->TexSize = 2048;
+            SaveMask->TexSize = BuiltSpaMaskDim;
             SaveMask->TexPixels = MoveTemp(SpaPixels);
             TourTrackCache::StoreInMemoryGroundMaskBundle(
                 TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, SpaMaskHash, SaveMask);
@@ -1290,6 +1393,13 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         UMaterialInterface* SpaWeatherMat = LoadObject<UMaterialInterface>(
             nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaWeathering.M_SpaWeathering"));
         LandscapeMesh->SetMaterial(2, SpaWeatherMat ? SpaWeatherMat : Surface);
+    }
+    // Track 3.2A: Batched zero-collision FIA painted tarmac markings (DRS, SC, pit blend, track-limit & F1 pit boxes).
+    {
+        FBatch SpaMarkings;
+        BuildSpaFiaMarkings(Survey, SpaMarkings);
+        TourTrackPerf10::PublishFiaTarmacMarkingsComponent(
+            *this, LandscapeMesh, TEXT("SpaFiaTarmacMarkings"), Survey, SpaMarkings, WetnessFieldTexture);
     }
 
     // Spa P1.2 & P1.3 (+ P2 terrain seating): Knockable FIA brake boards, Nanite ISM micro-furniture,
@@ -1533,7 +1643,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         }
         TourTrackCache::FCachedCircuitGeometryBundle CachedGeo;
         if (CachedMask.IsValid()
-            && CachedMask->TexSize == 2048
+            && TourTrackPerf10::IsCachedGroundMaskResolutionCompatible(*CachedMask)
             && TourTrackCache::LoadCircuitGeometryBundle(TourTrackRegistry::ETourCircuitId::SuzukaGP, GeoHash, CachedGeo)
             && !CachedGeo.Road.Indices.IsEmpty())
         {
@@ -1574,14 +1684,15 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         BuildSuzukaGeometry(Survey, Geo, &SuzukaMask, &TerrainEval, bNeedVisualFallback);
         TArray<FColor> MaskPixels;
         SuzukaMask.BuildDistanceTexturePixels(MaskPixels);
+        const int32 BuiltSuzMaskDim = TourTrackPerf10::InferSquarePixelDim(MaskPixels);
         GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
-            this, TEXT("T_SuzukaGroundMask"), 2048, MaskPixels);
+            this, TEXT("T_SuzukaGroundMask"), BuiltSuzMaskDim, MaskPixels);
         GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
             SuzukaMask.MinX, SuzukaMask.MinY, FSuzukaGroundMask::CellCm,
             SuzukaMask.NX, SuzukaMask.NY, SuzukaMask.Flags,
             FSuzukaGroundMask::FlagPaved, FSuzukaGroundMask::FlagGravel);
 
-        if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled() && SuzukaMask.bBuilt && MaskPixels.Num() == 2048 * 2048)
+        if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled() && SuzukaMask.bBuilt && BuiltSuzMaskDim > 0)
         {
             TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> SaveMask =
                 MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
@@ -1597,7 +1708,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SaveMask->DistGravel = SuzukaMask.DistGravel;
             SaveMask->DistGrass = SuzukaMask.DistGrass;
             if (GroundSurfaceGrid.IsValid()) SaveMask->SurfaceGrid = *GroundSurfaceGrid;
-            SaveMask->TexSize = 2048;
+            SaveMask->TexSize = BuiltSuzMaskDim;
             SaveMask->TexPixels = MoveTemp(MaskPixels);
             TourTrackCache::StoreInMemoryGroundMaskBundle(
                 TourTrackRegistry::ETourCircuitId::SuzukaGP, MaskHash, SaveMask);
@@ -1713,6 +1824,13 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         UMaterialInterface* WeatherMat = LoadObject<UMaterialInterface>(
             nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaWeathering.M_SuzukaWeathering"));
         LandscapeMesh->SetMaterial(2, WeatherMat ? WeatherMat : Surface);
+    }
+    // Track 3.2A: Batched zero-collision FIA painted tarmac markings (DRS, SC, pit blend, track-limit & pit boxes).
+    {
+        FBatch SuzukaMarkings;
+        BuildSuzukaFiaMarkings(Survey, SuzukaMarkings);
+        TourTrackPerf10::PublishFiaTarmacMarkingsComponent(
+            *this, LandscapeMesh, TEXT("SuzukaFiaTarmacMarkings"), Survey, SuzukaMarkings, WetnessFieldTexture);
     }
 
     // Suzuka Wave 2: Hero Static Nanite Ferris Wheel, FIA Pit Building, Race Control Tower,
@@ -1956,7 +2074,7 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         }
         TourTrackCache::FCachedCircuitGeometryBundle CachedGeo;
         if (CachedMask.IsValid()
-            && CachedMask->TexSize == 2048
+            && TourTrackPerf10::IsCachedGroundMaskResolutionCompatible(*CachedMask)
             && TourTrackCache::LoadCircuitGeometryBundle(TourTrackRegistry::ETourCircuitId::MonzaGP, GeoHash, CachedGeo)
             && !CachedGeo.Road.Indices.IsEmpty())
         {
@@ -1997,14 +2115,15 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         BuildMonzaGeometry(Survey, Geo, &MonzaMask, &TerrainEval, bNeedVisualFallback);
         TArray<FColor> MaskPixels;
         MonzaMask.BuildDistanceTexturePixels(MaskPixels);
+        const int32 BuiltMonzaMaskDim = TourTrackPerf10::InferSquarePixelDim(MaskPixels);
         GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
-            this, TEXT("T_MonzaGroundMask"), 2048, MaskPixels);
+            this, TEXT("T_MonzaGroundMask"), BuiltMonzaMaskDim, MaskPixels);
         GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
             MonzaMask.MinX, MonzaMask.MinY, FMonzaGroundMask::CellCm,
             MonzaMask.NX, MonzaMask.NY, MonzaMask.Flags,
             FMonzaGroundMask::FlagPaved, FMonzaGroundMask::FlagGravel);
 
-        if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled() && MonzaMask.bBuilt && MaskPixels.Num() == 2048 * 2048)
+        if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled() && MonzaMask.bBuilt && BuiltMonzaMaskDim > 0)
         {
             TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> SaveMask =
                 MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
@@ -2020,7 +2139,7 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SaveMask->DistGravel = MonzaMask.DistGravel;
             SaveMask->DistGrass = MonzaMask.DistGrass;
             if (GroundSurfaceGrid.IsValid()) SaveMask->SurfaceGrid = *GroundSurfaceGrid;
-            SaveMask->TexSize = 2048;
+            SaveMask->TexSize = BuiltMonzaMaskDim;
             SaveMask->TexPixels = MoveTemp(MaskPixels);
             TourTrackCache::StoreInMemoryGroundMaskBundle(
                 TourTrackRegistry::ETourCircuitId::MonzaGP, MaskHash, SaveMask);
@@ -2128,6 +2247,13 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaWeathering.M_MonzaWeathering"));
         LandscapeMesh->SetMaterial(2, WeatherMat ? WeatherMat : Surface);
     }
+    // Track 3.2A: Batched zero-collision FIA painted tarmac markings (DRS, SC, pit blend, T1 slalom & pit boxes).
+    {
+        FBatch MonzaMarkings;
+        BuildMonzaFiaMarkings(Survey, MonzaMarkings);
+        TourTrackPerf10::PublishFiaTarmacMarkingsComponent(
+            *this, LandscapeMesh, TEXT("MonzaFiaTarmacMarkings"), Survey, MonzaMarkings, WetnessFieldTexture);
+    }
 
     FMonzaSceneryStats SceneryStats;
     BuildMonzaScenery(*this, Survey, MonzaMask, TerrainEval, VenueStructures, KnockablePropPhysMat, KnockableProps, SceneryStats);
@@ -2165,6 +2291,42 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         Geo.RunoffGravel.Publish(LandscapeMesh, false, 9);
         LandscapeMesh->SetMaterial(9, GravelBoundMat);
         GroundSections.Add(9);
+    }
+
+    // Track 3.2A Monza Parity: Pure-visual NoCollision outer stretched horizon terrain skirt (+/-4.5 km) stitched
+    // watertight to Monza/TerrainFallback.bin perimeter (eliminates square outer aerial cutoff; TerrainFallback.bin untouched!).
+    {
+        FElevationFallbackGrid MonzaGrid;
+        if (LoadCircuitTerrainFallbackBin(FPaths::ProjectContentDir() / TEXT("Monza/TerrainFallback.bin"), MonzaGrid))
+        {
+            FHorizonTerrainSkirtConfig SkirtCfg;
+            SkirtCfg.OuterHalfExtentCm = TrackSceneryMetrics::HorizonSkirtHalfExtentCm;
+            SkirtCfg.RadialRings = TrackSceneryMetrics::HorizonSkirtRadialRings;
+            SkirtCfg.RidgeAmpCm = 1150.0;   // Gentle Lombardy plain rolling woodland undulation
+            SkirtCfg.EastSlopeCm = 420.0;
+            SkirtCfg.WestSlopeCm = 380.0;
+            SkirtCfg.NorthSlopeCm = 1850.0; // Subtle rise toward Brianza foothills north of Monza
+            SkirtCfg.SouthSlopeCm = -240.0; // Flat Po Valley plain south toward Milan
+            SkirtCfg.OuterColor = TrackPalette::MonzaTerrainWoodland;
+            FBatch HorizonSkirt;
+            BuildHorizonTerrainSkirt(MonzaGrid, SkirtCfg, HorizonSkirt);
+            if (!HorizonSkirt.Indices.IsEmpty())
+            {
+                auto* HorizonComp = NewObject<UProceduralMeshComponent>(this, TEXT("MonzaHorizonTerrainSkirt"));
+                HorizonComp->SetMobility(EComponentMobility::Static);
+                HorizonComp->SetupAttachment(LandscapeMesh);
+                HorizonComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                HorizonComp->SetGenerateOverlapEvents(false);
+                HorizonComp->SetCanEverAffectNavigation(false);
+                HorizonComp->SetCastShadow(false);
+                HorizonComp->bVisibleInRayTracing = false;
+                HorizonComp->bAffectDistanceFieldLighting = false;
+                HorizonSkirt.Publish(HorizonComp, false, 0);
+                HorizonComp->SetMaterial(0, TerrainBoundMat);
+                HorizonComp->RegisterComponent();
+                UE_LOG(LogTemp, Display, TEXT("TOUR Monza horizon terrain skirt built: tris=%d"), HorizonSkirt.Indices.Num() / 3);
+            }
+        }
     }
 
     // Track 3.1 Wave 1: Feathered M_VergeSkirt transition strips along Monza runoff/gravel-to-grass seams (NoCollision).

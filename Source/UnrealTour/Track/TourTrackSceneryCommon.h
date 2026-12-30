@@ -36,7 +36,32 @@ namespace TrackCullBounds
     inline constexpr int32 BiomeMicroPropEndCm      =  76000; //  760 m
     inline constexpr int32 ArmcoWBeamStartCm        = 105000; // 1050 m
     inline constexpr int32 ArmcoWBeamEndCm          = 145000; // 1450 m
+    inline constexpr int32 PitGantryBoomStartCm     =  52000; //  520 m
+    inline constexpr int32 PitGantryBoomEndCm       =  86000; //  860 m
 } // namespace TrackCullBounds
+
+// ============================================================================
+// Declarative Scenery & Pit-Lane Layout Constants (Track 3.2A anti-magic-number)
+// ============================================================================
+namespace TrackSceneryMetrics
+{
+    inline constexpr int32  NumTeamLiveryPalettes        = 8;      // Matches M_TrackTeamLivery PerInstanceCustomData[0] 0..7
+    inline constexpr int32  StandardPitBoxCount          = 20;     // FIA boxes 01..20
+    inline constexpr double PitEngineerPairOffsetCm      = 95.0;   // +/- along-pit offset beside each pit shelter
+    inline constexpr double SilverstoneEngineerOffsetCm  = 110.0;
+    inline constexpr double PitCrewAlongOffsetCm         = 180.0;  // Crew stand offset relative to pit box center
+    inline constexpr double PitCrewSecondaryOffsetCm     = 65.0;   // Kneeling wheelgunner offset opposite primary crew
+    inline constexpr double PitTyreTrolleyOffsetCm       = 170.0;
+    inline constexpr double PitNitrogenCartOffsetCm      = 150.0;
+    inline constexpr double PitNumberBoardHeightCm       = 410.0;
+    inline constexpr double PitGantryBoomBackOffsetCm    = 65.0;   // Anchored cleanly at garage lintel plane
+    inline constexpr double MarshalBackWallOffsetCm      = 250.0;
+    inline constexpr double PhotographerBackWallOffsetCm = 175.0;
+    inline constexpr double ArmcoWBeamWallOffsetCm       = 6.5;    // Front rail (OBJ Y=-8.5 = UE +8.5 cm) sits 2 cm proud of backing wall
+    inline constexpr double ArmcoWBeamMaxPitchDeg        = 8.0;
+    inline constexpr double HorizonSkirtHalfExtentCm     = 450000.0; // +/- 4.5 km pure-visual horizon extension
+    inline constexpr int32  HorizonSkirtRadialRings      = 10;
+} // namespace TrackSceneryMetrics
 
 // ============================================================================
 // Named FIA Visual Palette Constants (eliminates scattered FLinearColor magic numbers)
@@ -322,13 +347,21 @@ struct FWave3TrackDetails
     TArray<FTransform> SkylineTechParks;
     TArray<FTransform> SkylineBrianzaRidges;
 
-    // Track 3.1 Wave 2 & 3: Operational Human Presence, Pit-Lane Micro-Equipment, Shelters,
-    // Stormwater Catch Basins, Biome Micro-Breakup & Pure-Visual Architectural Trim Overlays
-    // (strictly fixed-function zero-WPO Nanite, 0 dynamic lights, NoCollision!)
+    // Track 3.1 / 3.2A: Operational Human Presence (2 static stances per role + 8-team PerInstanceCustomData
+    // livery palettes, 0 WPO, 0 skeletal animation, 0 extra draw calls), Pit Gantry Booms, Shelters & Micro-Equipment
     TArray<FTransform> FlagMarshals;
+    TArray<FTransform> FlagMarshalsB;
     TArray<FTransform> Photographers;
+    TArray<FTransform> PhotographersB;
     TArray<FTransform> PitEngineers;
+    TArray<float>      PitEngineerLiveryIndices;
+    TArray<FTransform> PitEngineersB;
+    TArray<float>      PitEngineerBLiveryIndices;
     TArray<FTransform> PitCrews;
+    TArray<float>      PitCrewLiveryIndices;
+    TArray<FTransform> PitCrewsB;
+    TArray<float>      PitCrewBLiveryIndices;
+    TArray<FTransform> PitGantryBooms;
     TArray<FTransform> TyreTrolleys;
     TArray<FTransform> NitrogenCarts;
     TArray<FTransform> PitNumberBoardXforms;
@@ -354,6 +387,36 @@ struct FWave3TrackDetails
     {
         PitNumberBoardXforms.Add(Xf);
         PitNumberBoardIndices.Add(float(FMath::Clamp(BoxNumber1Based - 1, 0, 19)));
+    }
+
+    void AddPitEngineer(const FTransform& Xf, int32 TeamPaletteIndex, bool bStanceB = false)
+    {
+        const float Livery = float(FMath::Abs(TeamPaletteIndex) % TrackSceneryMetrics::NumTeamLiveryPalettes);
+        if (bStanceB)
+        {
+            PitEngineersB.Add(Xf);
+            PitEngineerBLiveryIndices.Add(Livery);
+        }
+        else
+        {
+            PitEngineers.Add(Xf);
+            PitEngineerLiveryIndices.Add(Livery);
+        }
+    }
+
+    void AddPitCrew(const FTransform& Xf, int32 TeamPaletteIndex, bool bStanceB = false)
+    {
+        const float Livery = float(FMath::Abs(TeamPaletteIndex) % TrackSceneryMetrics::NumTeamLiveryPalettes);
+        if (bStanceB)
+        {
+            PitCrewsB.Add(Xf);
+            PitCrewBLiveryIndices.Add(Livery);
+        }
+        else
+        {
+            PitCrews.Add(Xf);
+            PitCrewLiveryIndices.Add(Livery);
+        }
     }
 };
 

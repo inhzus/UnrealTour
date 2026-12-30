@@ -570,10 +570,10 @@ void BuildVenueEdgeTransitionSkirts(const UProceduralMeshComponent* LandscapeMes
             const FVector OA(OutA2.X, OutA2.Y, Elev.GroundElevationCm(OutA2.X, OutA2.Y) + FieldHeight + 0.22);
             const FVector OB(OutB2.X, OutB2.Y, Elev.GroundElevationCm(OutB2.X, OutB2.Y) + FieldHeight + 0.22);
 
-            // Ensure upward-facing triangle winding
+            // Ensure UE left-handed front-facing upward (+Z) winding (matching FBatch::Quad N = (D-A)^(B-A) = +Z)
             const FVector Cross = (IB - IA) ^ (OB - IA);
             const int32 Base = OutSkirt.Points.Num();
-            if (Cross.Z >= 0.0)
+            if (Cross.Z <= 0.0)
             {
                 OutSkirt.Quad(IA, IB, OB, OA, InnerCol);
                 OutSkirt.Colors[Base + 2] = OuterCol;

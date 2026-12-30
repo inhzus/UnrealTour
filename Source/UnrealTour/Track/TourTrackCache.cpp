@@ -21,11 +21,11 @@ namespace
     constexpr uint32 FlagCompressedLZ4 = 1u << 0;
 
     // Bump builder version constants whenever any procedural generator formula changes.
-    constexpr uint32 SilverstoneVenueBuilderVer = 1u;
+    constexpr uint32 SilverstoneVenueBuilderVer = 2u;    // Track 3.2A: Frenet UV2 on L44/L52/L55/L56 for TrackWetnessField parity
     constexpr uint32 SilverstoneGroundMaskBuilderVer = 1u;
     constexpr uint32 SpaGroundMaskBuilderVer = 2u;       // Wave 1: 75 cm GroundMask pitch
     constexpr uint32 CircuitGroundMaskBuilderVer = 3u;   // Wave 1: 75 cm GroundMask pitch
-    constexpr uint32 CircuitGeometryBuilderVer = 9u;     // Track 3.0 Waves 0-3: weathering decal atlas, grid paint, SSOT gravel splits
+    constexpr uint32 CircuitGeometryBuilderVer = 10u;    // Track 3.2A: parity markings, Spa exit rubber & horizon skirts
     constexpr uint32 MonzaTerrainCollisionVer = 3u;      // Perf 1.4-A3: Monza TerrainCollision corridor filter (32 m bit-identical inner + outer buffer ring)
     constexpr uint32 DrainageFieldBuilderVer = 1u;       // Wave 1A: 2048x64 static drainage & rain-exposure bake
 

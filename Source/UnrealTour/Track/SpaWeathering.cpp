@@ -150,6 +150,27 @@ void BuildSpaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeathering)
                              0.42, 0.0, 1.0, RubberTint, Z.Alpha);
     }
 
+    // ------------------------------------------------------------------ 1b. Track 3.2A Corner-Exit Traction Rubber Bands (Type 0)
+    // Authentic rear-tyre acceleration rubber laid down exiting Spa's slow/medium traction corners
+    // (parity with Silverstone CircuitWeathering.cpp & SuzukaWeathering.cpp!).
+    static constexpr FSpaBrakingSkid TractionExits[] = {
+        { 295.0,  395.0, -235.0, 265.0, 0.44f}, // T1 La Source exit onto downhill run to Eau Rouge
+        { 975.0, 1085.0, -220.0, 255.0, 0.36f}, // T3-T4 Raidillon crest acceleration onto Kemmel Straight
+        {2280.0, 2375.0, -210.0, 250.0, 0.40f}, // T5-T6 Les Combes exit toward Malmedy
+        {2485.0, 2575.0, -225.0, 245.0, 0.38f}, // T7 Malmedy exit toward Bruxelles
+        {2925.0, 3045.0, -240.0, 260.0, 0.44f}, // T8 Bruxelles / Rivage hairpin traction exit
+        {3865.0, 3995.0, +235.0, 275.0, 0.40f}, // T10-T11 Pouhon double-left high-load exit
+        {4470.0, 4565.0, +210.0, 245.0, 0.38f}, // T13 Fagnes right-hander exit
+        {5050.0, 5190.0, -235.0, 265.0, 0.42f}, // T15 Stavelot 2 full-throttle exit toward Blanchimont
+        {6715.0, 6825.0, -230.0, 270.0, 0.48f}, // T19 Bus Stop Chicane heavy acceleration onto Start/Finish
+    };
+    for (const FSpaBrakingSkid& Z : TractionExits)
+    {
+        AppendSpaSplineStrip(OutWeathering, Survey, Z.StartM, Z.EndM,
+                             Z.CenterLatCm - Z.WidthCm * 0.5, Z.CenterLatCm + Z.WidthCm * 0.5,
+                             0.42, 0.0, 1.0, RubberTint, Z.Alpha);
+    }
+
     // ------------------------------------------------------------------ 2. Apex Kerb Diagonal Black Rubber Tyre-Scuff Marks (Type 1)
     // Across ALL 19 iconic Spa corners (La Source, Eau Rouge/Raidillon, Les Combes, Bruxelles, Pouhon, Stavelot, Blanchimont, Bus Stop).
     for (const FBendSpec& B : Survey.Bends)

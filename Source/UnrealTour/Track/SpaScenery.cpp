@@ -289,46 +289,74 @@ void BuildSpaScenery(
             FiaTimingTowers.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
         }
 
-        // Track 3.1 Wave 2: Replace legacy SM_SpaPitWallStand with beveled ArchKit Pit Wall Command Shelters
-        // + race engineers, pit crews, tyre-warmer trolleys, nitrogen carts & overhead pit-box numbers 01-20!
+        // Track 3.1 / 3.2A: Beveled ArchKit Pit Wall Command Shelters + 2-stance multi-livery engineers,
+        // pit crews, overhead air-hose gantry booms, tyre trolleys, nitrogen carts & pit-box numbers 01-20!
+        constexpr double SpaShelterWallOffCm = 335.0;
+        constexpr double SpaApronWallOffCm   = 1280.0;
+        constexpr double SpaFirstBoxStationM = 6835.0;
+        constexpr double SpaBoxPitchM        = 14.5;
         static constexpr double PitStandStationsM[] = {6845.0, 6885.0, 6925.0, 6965.0, 4.0, 52.0, 100.0};
-        for (double StM : PitStandStationsM)
+        for (int32 Si = 0; Si < UE_ARRAY_COUNT(PitStandStationsM); ++Si)
         {
+            const double StM = PitStandStationsM[Si];
             const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
             const double Wall = Survey.Wall(Row, 1);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
-            const FVector Pos = SpaRoadOffsetSurface(Survey, Row, Wall + 335.0, -8.0);
+            const FVector Pos = SpaRoadOffsetSurface(Survey, Row, Wall + SpaShelterWallOffCm, -8.0);
             Wave3.PitWallShelters.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos, FVector::OneVector);
             const FVector Fwd = Survey.Along2D(Row);
-            Wave3.PitEngineers.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos + Fwd * 95.0 + FVector(0.0, 0.0, 8.0), FVector::OneVector);
-            Wave3.PitEngineers.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), Pos - Fwd * 95.0 + FVector(0.0, 0.0, 8.0), FVector::OneVector);
+            const int32 TeamIdx = Si % TrackSceneryMetrics::NumTeamLiveryPalettes;
+            Wave3.AddPitEngineer(
+                FTransform(FRotator(0.0, Yaw + 180.0, 0.0), Pos + Fwd * TrackSceneryMetrics::PitEngineerPairOffsetCm + FVector(0.0, 0.0, 8.0), FVector::OneVector),
+                TeamIdx, (Si % 2) == 1);
+            Wave3.AddPitEngineer(
+                FTransform(FRotator(0.0, Yaw + 180.0, 0.0), Pos - Fwd * TrackSceneryMetrics::PitEngineerPairOffsetCm + FVector(0.0, 0.0, 8.0), FVector::OneVector),
+                TeamIdx, (Si % 2) == 0);
         }
-        // Overhead pit-box number boards 01-20, pit crews, tyre trolleys & nitrogen carts along F1 pit garage apron
-        for (int32 Box = 1; Box <= 20; ++Box)
+        for (int32 Box = 1; Box <= TrackSceneryMetrics::StandardPitBoxCount; ++Box)
         {
-            const double StM = 6835.0 + double(Box - 1) * 14.5;
+            const double StM = SpaFirstBoxStationM + double(Box - 1) * SpaBoxPitchM;
             const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
             const double Wall = Survey.Wall(Row, 1);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
-            const FVector ApronPos = SpaRoadOffsetSurface(Survey, Row, Wall + 1280.0, 0.0);
+            const FVector ApronPos = SpaRoadOffsetSurface(Survey, Row, Wall + SpaApronWallOffCm, 0.0);
             const double TerZ = EvalTerrainZCm(Survey, TerrainEval, ApronPos.X, ApronPos.Y, ApronPos.Z);
             const FVector GroundPos(ApronPos.X, ApronPos.Y, FMath::Max(ApronPos.Z, TerZ));
-            Wave3.AddPitNumberBoard(
-                FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + FVector(0.0, 0.0, 410.0), FVector::OneVector),
-                Box);
             const FVector Fwd = Survey.Along2D(Row);
+            const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+            const int32 TeamIdx = (Box - 1) % TrackSceneryMetrics::NumTeamLiveryPalettes;
+            Wave3.AddPitNumberBoard(
+                FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + FVector(0.0, 0.0, TrackSceneryMetrics::PitNumberBoardHeightCm), FVector::OneVector),
+                Box);
+            // Track 3.2A: Overhead FIA twin-hose pit gantry boom strictly along physical F1Pits facade (6852..32 m)
+            const double WrappedBoxM = WrapStationCm(StM) * 0.01;
+            if (WrappedBoxM >= 6852.0 || WrappedBoxM <= 32.0)
+            {
+                Wave3.PitGantryBooms.Emplace(
+                    FRotator(0.0, Yaw + 180.0, 0.0),
+                    GroundPos + Right * TrackSceneryMetrics::PitGantryBoomBackOffsetCm,
+                    FVector::OneVector);
+            }
             if ((Box % 2) == 1)
             {
-                Wave3.PitCrews.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos - Fwd * 180.0, FVector::OneVector);
-                Wave3.TyreTrolleys.Emplace(FRotator(0.0, Yaw + 90.0, 0.0), GroundPos + Fwd * 170.0, FVector::OneVector);
+                Wave3.AddPitCrew(
+                    FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos - Fwd * TrackSceneryMetrics::PitCrewAlongOffsetCm, FVector::OneVector),
+                    TeamIdx, false);
+                Wave3.AddPitCrew(
+                    FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos - Fwd * TrackSceneryMetrics::PitCrewSecondaryOffsetCm - Right * 24.0, FVector::OneVector),
+                    TeamIdx, true);
+                Wave3.TyreTrolleys.Emplace(FRotator(0.0, Yaw + 90.0, 0.0), GroundPos + Fwd * TrackSceneryMetrics::PitTyreTrolleyOffsetCm, FVector::OneVector);
             }
             else
             {
-                Wave3.NitrogenCarts.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + Fwd * 150.0, FVector::OneVector);
+                Wave3.AddPitCrew(
+                    FTransform(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos - Fwd * TrackSceneryMetrics::PitCrewSecondaryOffsetCm - Right * 16.0, FVector::OneVector),
+                    TeamIdx, true);
+                Wave3.NitrogenCarts.Emplace(FRotator(0.0, Yaw + 180.0, 0.0), GroundPos + Fwd * TrackSceneryMetrics::PitNitrogenCartOffsetCm, FVector::OneVector);
             }
         }
 
-        // Track 3.1 Wave 2: Flag marshals at marshal posts, telephoto photographers behind corner barriers,
+        // Track 3.1 / 3.2A: Flag marshals (2 stances), telephoto photographers (2 stances),
         // straight-line stormwater catch basins at drainage low points & Ardennes bracken/fallen-log breakup!
         for (int32 Bi = 0; Bi < Survey.Bends.Num(); ++Bi)
         {
@@ -339,12 +367,23 @@ void BuildSpaScenery(
             const double Wall = Survey.Wall(Row, OuterSide > 0 ? 1 : 0);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
             const double FaceTrackYaw = Yaw + (OuterSide > 0 ? 180.0 : 0.0);
-            FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(OuterSide) * (Wall + ((Bi % 2) == 0 ? 250.0 : 175.0)), 0.0);
+            const double BackOffCm = ((Bi % 2) == 0)
+                ? TrackSceneryMetrics::MarshalBackWallOffsetCm
+                : TrackSceneryMetrics::PhotographerBackWallOffsetCm;
+            FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(OuterSide) * (Wall + BackOffCm), 0.0);
             Pos.Z = FMath::Max(Pos.Z, EvalTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z));
             if ((Bi % 2) == 0)
-                Wave3.FlagMarshals.Emplace(FRotator(0.0, FaceTrackYaw, 0.0), Pos, FVector::OneVector);
+            {
+                const FTransform MXf(FRotator(0.0, FaceTrackYaw, 0.0), Pos, FVector::OneVector);
+                if (((Bi / 2) % 2) == 0) Wave3.FlagMarshals.Add(MXf);
+                else Wave3.FlagMarshalsB.Add(MXf);
+            }
             else
-                Wave3.Photographers.Emplace(FRotator(0.0, FaceTrackYaw + double(OuterSide) * 16.0, 0.0), Pos, FVector::OneVector);
+            {
+                const FTransform PXf(FRotator(0.0, FaceTrackYaw + double(OuterSide) * 16.0, 0.0), Pos, FVector::OneVector);
+                if (((Bi / 2) % 2) == 0) Wave3.Photographers.Add(PXf);
+                else Wave3.PhotographersB.Add(PXf);
+            }
         }
         for (double BasinStM : { 740.0, 1420.0, 1940.0, 2680.0, 3480.0, 4120.0, 5240.0, 6180.0, 6820.0 })
         {

@@ -77,6 +77,8 @@ struct FRoadside
     TArray<FTransform> HiltonBalconies, WingGarageBays, PitWallShelters, ArchGrandstandBays, SpectatorClusters;
     // Track 1.1 Wave 1: Zero-shadow secondary grandstands (Stowe, Abbey Far, Brooklands, Club)
     TArray<FTransform> SecondaryGrandstandBays;
+    // Track 3.2A Silverstone parity: 3D non-colliding W-Beam Armco ISMs aligned cleanly to L35 curves
+    TArray<FTransform> SilverstoneArmcoWBeams;
     // Track 1.0 Wave 3 / Track 1.1 Wave 1 FIA safety/broadcast/micro-geometry kit & clustered understory (NoCollision)
     FWave3TrackDetails Wave3;
     FRandomStream Variation{8349};
@@ -305,6 +307,8 @@ struct FRoadside
         BatchNanite(TEXT("/Game/Track/Furniture/SM_PitSpeedSign_80.SM_PitSpeedSign_80"), PitSpeedSigns, true, 70000, 95000, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_StartLightPod.SM_StartLightPod"), StartLightPods, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_ArmcoPostReflector.SM_ArmcoPostReflector"), ArmcoPosts, false, 45000, 68000, false, false);
+        BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_ArmcoWBeam.SM_ArchKit_Monza_ArmcoWBeam"),
+                    SilverstoneArmcoWBeams, false, TrackCullBounds::ArmcoWBeamStartCm, TrackCullBounds::ArmcoWBeamEndCm, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_DrainageGrate.SM_DrainageGrate"), DrainageGrates, false, 24000, 38000, false, false);
         // P1.3 Outfield 3D British countryside hedgerows along Voronoi pasture borders (Nanite ISM, zero shadow cost)
         BatchNanite(TEXT("/Game/Track/Furniture/SM_HedgerowStrip.SM_HedgerowStrip"), Hedgerows, false, 160000, 240000, false, false);
@@ -1153,40 +1157,77 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         Plants.MarshalLEDPanelStationsM.Add(float(PanelM));
     }
 
-    // 3. Track 1.0 Wave 2 Silverstone Hamilton Straight & Venue Architectural Upgrades:
-    //    - Beveled L50 Pit Wall FIA Command Shelters (replaces legacy boxy PitWallStands along Hamilton Straight)
-    //    - L23 Hilton Garden Inn 5-story beveled balconies, sunshade louvres & glass balustrades (Y=-13920, facing +Y)
-    //    - The Wing true 6.0 m open-depth pit garage bays + overhead wheel-gun booms (Y=-7715, facing -Y)
-    //    - L16/L46 main grandstands individual-seat beveled bays & low-overhead seated spectator clusters (bCastShadow=false)
-    for (int32 I = 0; I < 8; ++I)
+    // 3. Track 1.0 Wave 2 / Track 3.2A Silverstone Hamilton Straight & Venue Architectural Upgrades:
+    //    Declarative Wing pit-lane & command-shelter layout constants (zero inline magic numbers).
+    constexpr int32  SilvShelterCount       = 8;
+    constexpr double SilvShelterStartXCm    = -9600.0;
+    constexpr double SilvShelterPitchCm     = 2650.0;
+    constexpr double SilvShelterYCm         = -8440.0;
+    constexpr double SilvEngineerYCm        = -8365.0;
+    constexpr double SilvPitBoxStartXCm     = -9300.0;
+    constexpr double SilvPitBoxPitchCm      = 1200.0;
+    constexpr double SilvPitApronYCm        = -7845.0;
+    constexpr double SilvPitBoardYCm        = -7725.0;
+    constexpr double SilvPitBoardHeightCm   = 415.0;
+    constexpr double SilvPitCrewOffsetXCm   = 170.0;
+    constexpr double SilvTyreTrolleyOffXCm  = 185.0;
+    constexpr double SilvNitrogenOffXCm     = 155.0;
+    for (int32 I = 0; I < SilvShelterCount; ++I)
     {
-        const double X = -9600.0 + double(I) * 2650.0;
-        const double GZ = Elev.GroundElevationCm(X, -8440.0);
+        const double X = SilvShelterStartXCm + double(I) * SilvShelterPitchCm;
+        const double GZ = Elev.GroundElevationCm(X, SilvShelterYCm);
         Plants.PitWallShelters.Emplace(FRotator(0.0, 180.0, 0.0),
-            FVector(X, -8440.0, GZ - 1.4), FVector(1.0, 1.0, 1.05));
-        // Track 3.1 Wave 2: Race engineers seated/standing behind each Hamilton Straight pit-wall shelter
-        Plants.Wave3.PitEngineers.Emplace(FRotator(0.0, 180.0, 0.0), FVector(X - 110.0, -8365.0, GZ), FVector::OneVector);
-        Plants.Wave3.PitEngineers.Emplace(FRotator(0.0, 180.0, 0.0), FVector(X + 110.0, -8365.0, GZ), FVector::OneVector);
+            FVector(X, SilvShelterYCm, GZ - 1.4), FVector(1.0, 1.0, 1.05));
+        // Track 3.2A: Multi-livery race engineers alternating Stance A (tablet) & Stance B (pointing strategy)
+        const int32 TeamIdx = I % TrackSceneryMetrics::NumTeamLiveryPalettes;
+        Plants.Wave3.AddPitEngineer(
+            FTransform(FRotator(0.0, 180.0, 0.0),
+                FVector(X - TrackSceneryMetrics::SilverstoneEngineerOffsetCm, SilvEngineerYCm, GZ),
+                FVector::OneVector),
+            TeamIdx, (I % 2) == 1);
+        Plants.Wave3.AddPitEngineer(
+            FTransform(FRotator(0.0, 180.0, 0.0),
+                FVector(X + TrackSceneryMetrics::SilverstoneEngineerOffsetCm, SilvEngineerYCm, GZ),
+                FVector::OneVector),
+            TeamIdx, (I % 2) == 0);
     }
 
-    // Track 3.1 Wave 2: Pit-lane crew silhouettes, tyre-warmer trolleys, nitrogen bottle carts &
-    // overhead illuminated pit-box number boards 01-20 along The Wing garage apron (Y = -7715.. -7880, NoCollision!)
-    for (int32 Box = 1; Box <= 20; ++Box)
+    // Track 3.1 / 3.2A: Multi-livery 2-stance pit-lane crews, tyre trolleys, nitrogen carts &
+    // overhead illuminated pit-box number boards 01-20 along The Wing garage apron (NoCollision!).
+    for (int32 Box = 1; Box <= TrackSceneryMetrics::StandardPitBoxCount; ++Box)
     {
-        const double GX = -9300.0 + double(Box - 1) * 1200.0;
-        const double ApronY = -7845.0;
+        const double GX = SilvPitBoxStartXCm + double(Box - 1) * SilvPitBoxPitchCm;
+        const double ApronY = SilvPitApronYCm;
         const double GZ = Elev.GroundElevationCm(GX, ApronY);
+        const int32 TeamIdx = (Box - 1) % TrackSceneryMetrics::NumTeamLiveryPalettes;
         Plants.Wave3.AddPitNumberBoard(
-            FTransform(FRotator(0.0, 180.0, 0.0), FVector(GX, -7725.0, GZ + 415.0), FVector::OneVector),
+            FTransform(FRotator(0.0, 180.0, 0.0),
+                FVector(GX, SilvPitBoardYCm, GZ + SilvPitBoardHeightCm),
+                FVector::OneVector),
             Box);
         if ((Box % 2) == 1)
         {
-            Plants.Wave3.PitCrews.Emplace(FRotator(0.0, 180.0, 0.0), FVector(GX - 170.0, ApronY, GZ), FVector::OneVector);
-            Plants.Wave3.TyreTrolleys.Emplace(FRotator(0.0, 90.0, 0.0), FVector(GX + 185.0, ApronY + 20.0, GZ), FVector::OneVector);
+            Plants.Wave3.AddPitCrew(
+                FTransform(FRotator(0.0, 180.0, 0.0),
+                    FVector(GX - SilvPitCrewOffsetXCm, ApronY, GZ), FVector::OneVector),
+                TeamIdx, false);
+            Plants.Wave3.AddPitCrew(
+                FTransform(FRotator(0.0, 180.0, 0.0),
+                    FVector(GX - TrackSceneryMetrics::PitCrewSecondaryOffsetCm, ApronY - 22.0, GZ), FVector::OneVector),
+                TeamIdx, true);
+            Plants.Wave3.TyreTrolleys.Emplace(
+                FRotator(0.0, 90.0, 0.0),
+                FVector(GX + SilvTyreTrolleyOffXCm, ApronY + 20.0, GZ), FVector::OneVector);
         }
         else
         {
-            Plants.Wave3.NitrogenCarts.Emplace(FRotator(0.0, 180.0, 0.0), FVector(GX + 155.0, ApronY + 15.0, GZ), FVector::OneVector);
+            Plants.Wave3.AddPitCrew(
+                FTransform(FRotator(0.0, 180.0, 0.0),
+                    FVector(GX - TrackSceneryMetrics::PitCrewSecondaryOffsetCm, ApronY - 12.0, GZ), FVector::OneVector),
+                TeamIdx, true);
+            Plants.Wave3.NitrogenCarts.Emplace(
+                FRotator(0.0, 180.0, 0.0),
+                FVector(GX + SilvNitrogenOffXCm, ApronY + 15.0, GZ), FVector::OneVector);
         }
     }
 
@@ -1208,8 +1249,8 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         Plants.Wave3.SilverstoneGantryOverlays.Emplace(FRotator::ZeroRotator, FVector(GX, GY, GZ), FVector::OneVector);
     }
 
-    // Track 3.1 Wave 2: Flag marshals at major corners, telephoto photographers behind outer barriers,
-    // and straight-line stormwater catch basins at drainage low points (NoCollision, bCastShadow=false).
+    // Track 3.1 / 3.2A: Flag marshals (2 static stances) at major corners, telephoto photographers (2 stances)
+    // behind outer barriers, and straight-line stormwater catch basins at drainage low points (NoCollision, bCastShadow=false).
     for (int32 Bi = 0; Bi < Course.Bends.Num(); ++Bi)
     {
         const FBend& B = Course.Bends[Bi];
@@ -1221,13 +1262,17 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         const double FaceTrackYaw = TrackYaw + (OuterSide > 0 ? 180.0 : 0.0);
         if ((Bi % 2) == 0)
         {
-            const FVector MPos = GroundAt(Course.Offset(K, double(OuterSide) * (Wall + 255.0), 0.0), FieldHeight);
-            Plants.Wave3.FlagMarshals.Emplace(FRotator(0.0, FaceTrackYaw, 0.0), MPos, FVector::OneVector);
+            const FVector MPos = GroundAt(Course.Offset(K, double(OuterSide) * (Wall + TrackSceneryMetrics::MarshalBackWallOffsetCm), 0.0), FieldHeight);
+            const FTransform MXf(FRotator(0.0, FaceTrackYaw, 0.0), MPos, FVector::OneVector);
+            if (((Bi / 2) % 2) == 0) Plants.Wave3.FlagMarshals.Add(MXf);
+            else Plants.Wave3.FlagMarshalsB.Add(MXf);
         }
         else
         {
-            const FVector PPos = GroundAt(Course.Offset(K, double(OuterSide) * (Wall + 175.0), 0.0), FieldHeight);
-            Plants.Wave3.Photographers.Emplace(FRotator(0.0, FaceTrackYaw + double(OuterSide) * 18.0, 0.0), PPos, FVector::OneVector);
+            const FVector PPos = GroundAt(Course.Offset(K, double(OuterSide) * (Wall + TrackSceneryMetrics::PhotographerBackWallOffsetCm), 0.0), FieldHeight);
+            const FTransform PXf(FRotator(0.0, FaceTrackYaw + double(OuterSide) * 18.0, 0.0), PPos, FVector::OneVector);
+            if (((Bi / 2) % 2) == 0) Plants.Wave3.Photographers.Add(PXf);
+            else Plants.Wave3.PhotographersB.Add(PXf);
         }
     }
     for (double BasinStM : { 120.0, 560.0, 1280.0, 2240.0, 3120.0, 4180.0, 4620.0, 5180.0, 5640.0 })
@@ -1551,6 +1596,69 @@ void PopulateArmcoPostsOnBarriers(FRoadside& Plants, const FLayout& Course, cons
             if ((F & (FVenueGroundMask::FlagPaved | FVenueGroundMask::FlagRoad)) != 0) continue;
             if (Mask.BarrierDistM(Pos.X, Pos.Y) > 1.25) continue;
             Plants.ArmcoPosts.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
+        }
+    }
+
+    // Track 3.2A Silverstone Parity: Non-colliding 3D corrugated W-Beam Armco ISMs aligned cleanly
+    // along Silverstone's surveyed L35 guardrail curves (4.0 m modules matching Spa/Suzuka/Monza,
+    // strictly clear of Hamilton Straight concrete pit wall, tyre-stack / Tecpro faces & racing corridor!).
+    {
+        struct FBarrierExclusionSpan { double StartM, EndM; int32 Side; };
+        static constexpr FBarrierExclusionSpan TyreAndTecproSpans[] = {
+            { 225.0,  345.0, -1 }, // Abbey outer Tecpro / tyre stacks
+            { 715.0,  805.0, -1 }, // Village outer Tecpro
+            {1760.0, 1935.0, +1 }, // Brooklands outer Tecpro / tyre stacks
+            {2850.0, 3075.0, -1 }, // Copse outer Tecpro / tyre stacks
+            {4805.0, 5065.0, -1 }, // Stowe outer Tecpro / tyre stacks
+            {5355.0, 5445.0, +1 }, // Vale outer Tecpro / tyre stacks
+            {5445.0, 5720.0, -1 }, // Club outer tyre stacks
+        };
+        auto IsExcludedByTyreOrTecpro = [](double StM, int32 Side) -> bool
+        {
+            for (const FBarrierExclusionSpan& Ex : TyreAndTecproSpans)
+            {
+                if (Ex.Side == Side && StM >= Ex.StartM && StM <= Ex.EndM) return true;
+            }
+            return false;
+        };
+
+        constexpr double MaxArmcoWallDistCm = 3400.0;
+        constexpr double MinArmcoClearFromEdgeCm = 380.0;
+        constexpr double MaxBarrierProximityM = 1.35;
+        for (int32 K = 0; K < Samples; K += 2)
+        {
+            const int32 KNext = (K + 2) % Samples;
+            const double StM = double(K) * 2.0;
+            for (int32 Side : {-1, +1})
+            {
+                // Skip Hamilton Straight concrete pit wall (L50) & corner tyre-stack / Tecpro faces
+                if (Side > 0 && (K < 120 || K > 2850)) continue;
+                if (IsExcludedByTyreOrTecpro(StM, Side)) continue;
+
+                const int32 SideIdx = (Side > 0) ? 1 : 0;
+                const double Wall0 = Course.Wall(K, SideIdx);
+                const double Wall1 = Course.Wall(KNext, SideIdx);
+                if (Wall0 > MaxArmcoWallDistCm || Wall0 < Course.Width(K) + MinArmcoClearFromEdgeCm) continue;
+                if (Wall1 > MaxArmcoWallDistCm || Wall1 < Course.Width(KNext) + MinArmcoClearFromEdgeCm) continue;
+                if (FMath::Abs(Wall1 - Wall0) > 160.0) continue; // Skip abrupt wall-recess transitions
+
+                const FVector Base0 = Course.Offset(K, double(Side) * (Wall0 + TrackSceneryMetrics::ArmcoWBeamWallOffsetCm), 0.0);
+                const FVector Base1 = Course.Offset(KNext, double(Side) * (Wall1 + TrackSceneryMetrics::ArmcoWBeamWallOffsetCm), 0.0);
+                const FVector MidXY = 0.5 * (Base0 + Base1);
+                const uint8 MidFlags = Mask.SampleFlags(MidXY.X, MidXY.Y);
+                if ((MidFlags & (FVenueGroundMask::FlagRoad | FVenueGroundMask::FlagPaved)) != 0u) continue;
+                if (Mask.BarrierDistM(MidXY.X, MidXY.Y) > MaxBarrierProximityM) continue;
+
+                const FVector P0(Base0.X, Base0.Y, Elev.GroundElevationCm(Base0.X, Base0.Y) + FieldHeight);
+                const FVector P1(Base1.X, Base1.Y, Elev.GroundElevationCm(Base1.X, Base1.Y) + FieldHeight);
+                const FVector Mid = 0.5 * (P0 + P1);
+                const FRotator DirRot = (P1 - P0).GetSafeNormal().Rotation();
+                const double Yaw = DirRot.Yaw + (Side > 0 ? 180.0 : 0.0);
+                const double Pitch = (Side > 0) ? -DirRot.Pitch : DirRot.Pitch;
+                Plants.SilverstoneArmcoWBeams.Emplace(
+                    FRotator(FMath::Clamp(Pitch, -TrackSceneryMetrics::ArmcoWBeamMaxPitchDeg, TrackSceneryMetrics::ArmcoWBeamMaxPitchDeg), Yaw, 0.0),
+                    Mid, FVector::OneVector);
+            }
         }
     }
 
@@ -1992,5 +2100,131 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
     Plants.Publish(Scene, CollisionSink);
     if (GroundMask && GroundMask->bBuilt)
         ScatterTracksideGrass(Course, Scene, *GroundMask);
+}
+
+void BuildSilverstoneHorizonTerrainSkirt(const FLayout& Course,
+                                         const FVenueGroundMask* GroundMask,
+                                         FBatch& OutSkirt)
+{
+    const FCountryside Land(Course);
+
+    // Sample the exact outer boundary of Silverstone Terrain() so the pure-visual
+    // +/-4.5 km outer farmland horizon skirt stitches watertight with 0.00 mm seam!
+    constexpr int32 PerimSamplesPerSide = 48;
+    const double MinX = SilverstoneTerrainCenterXCm - SilverstoneTerrainOuterHalfXCm;
+    const double MaxX = SilverstoneTerrainCenterXCm + SilverstoneTerrainOuterHalfXCm;
+    const double MinY = SilverstoneTerrainCenterYCm - SilverstoneTerrainOuterHalfYCm;
+    const double MaxY = SilverstoneTerrainCenterYCm + SilverstoneTerrainOuterHalfYCm;
+
+    auto EvalPerimPt = [&](double X, double Y) -> FVector
+    {
+        const double Dist = Land.Distance(X, Y);
+        const double Z = TerrainSurfaceZCm(X, Y, GroundMask, Dist, false);
+        return FVector(X, Y, Z);
+    };
+
+    TArray<FVector> Perimeter;
+    Perimeter.Reserve(PerimSamplesPerSide * 4);
+    for (int32 i = 0; i < PerimSamplesPerSide; ++i)
+        Perimeter.Add(EvalPerimPt(FMath::Lerp(MinX, MaxX, double(i) / double(PerimSamplesPerSide)), MinY));
+    for (int32 i = 0; i < PerimSamplesPerSide; ++i)
+        Perimeter.Add(EvalPerimPt(MaxX, FMath::Lerp(MinY, MaxY, double(i) / double(PerimSamplesPerSide))));
+    for (int32 i = 0; i < PerimSamplesPerSide; ++i)
+        Perimeter.Add(EvalPerimPt(FMath::Lerp(MaxX, MinX, double(i) / double(PerimSamplesPerSide)), MaxY));
+    for (int32 i = 0; i < PerimSamplesPerSide; ++i)
+        Perimeter.Add(EvalPerimPt(MinX, FMath::Lerp(MaxY, MinY, double(i) / double(PerimSamplesPerSide))));
+
+    const int32 N = Perimeter.Num();
+    const FVector2D Center(SilverstoneTerrainCenterXCm, SilverstoneTerrainCenterYCm);
+    const double OuterHalfX = SilverstoneTerrainOuterHalfXCm + TrackSceneryMetrics::HorizonSkirtHalfExtentCm;
+    const double OuterHalfY = SilverstoneTerrainOuterHalfYCm + TrackSceneryMetrics::HorizonSkirtHalfExtentCm;
+    constexpr int32 Rings = TrackSceneryMetrics::HorizonSkirtRadialRings;
+    constexpr double FarmlandRidgeAmpCm = 1450.0; // Gentle Northamptonshire countryside rolling hills
+
+    TArray<FVector2D> OuterXY;
+    OuterXY.SetNumUninitialized(N);
+    for (int32 i = 0; i < N; ++i)
+    {
+        const double Nx = (Perimeter[i].X - Center.X) / SilverstoneTerrainOuterHalfXCm;
+        const double Ny = (Perimeter[i].Y - Center.Y) / SilverstoneTerrainOuterHalfYCm;
+        OuterXY[i] = FVector2D(Center.X + Nx * OuterHalfX, Center.Y + Ny * OuterHalfY);
+    }
+
+    const int32 BaseVertex = OutSkirt.Points.Num();
+    const int32 TotalVerts = (Rings + 1) * N;
+    OutSkirt.Points.Reserve(BaseVertex + TotalVerts);
+    OutSkirt.Normals.Reserve(BaseVertex + TotalVerts);
+    OutSkirt.Tangents.Reserve(BaseVertex + TotalVerts);
+    OutSkirt.UVs.Reserve(BaseVertex + TotalVerts);
+    OutSkirt.UV1.Reserve(BaseVertex + TotalVerts);
+    OutSkirt.Colors.Reserve(BaseVertex + TotalVerts);
+    OutSkirt.Indices.Reserve(OutSkirt.Indices.Num() + Rings * N * 6);
+
+    const FColor FarmlandTint = Turf.ToFColor(false);
+    for (int32 R = 0; R <= Rings; ++R)
+    {
+        const double U = double(R) / double(Rings);
+        const double T = FMath::Pow(U, 1.80);
+        const double Env = T * T * (3.0 - 2.0 * T);
+        for (int32 i = 0; i < N; ++i)
+        {
+            const FVector& P0 = Perimeter[i];
+            const double X = FMath::Lerp(P0.X, OuterXY[i].X, T);
+            const double Y = FMath::Lerp(P0.Y, OuterXY[i].Y, T);
+            const double XKm = X * 1e-5;
+            const double YKm = Y * 1e-5;
+            const double Wave =
+                0.55 * FMath::Sin(XKm * 1.15 + 0.45 * YKm) * FMath::Cos(YKm * 1.05 - 0.30 * XKm) +
+                0.30 * FMath::Sin(XKm * 2.25 - YKm * 1.85 + 0.8) +
+                0.15 * FMath::Cos(XKm * 3.60 + YKm * 3.10 - 0.5);
+            const double Z = P0.Z + Env * FarmlandRidgeAmpCm * (0.25 + 0.75 * Wave);
+            const double HillFactor = FMath::SmoothStep(1800.0, 6500.0, FMath::Max(0.0, Z - FieldHeight));
+
+            OutSkirt.Points.Emplace(X, Y, Z);
+            OutSkirt.Normals.Add(FVector::UpVector);
+            OutSkirt.Tangents.Emplace(FVector::ForwardVector, false);
+            OutSkirt.UVs.Emplace(X * 0.01, Y * 0.01);
+            // UV1.x = 0.0 -> Northamptonshire farmland patchwork fields in M_Verge; UV1.y = -HillFactor
+            OutSkirt.UV1.Emplace(0.0, -HillFactor);
+            OutSkirt.Colors.Add(FarmlandTint);
+        }
+    }
+
+    for (int32 R = 0; R < Rings; ++R)
+    {
+        const int32 Row0 = BaseVertex + R * N;
+        const int32 Row1 = BaseVertex + (R + 1) * N;
+        for (int32 i = 0; i < N; ++i)
+        {
+            const int32 Inext = (i + 1) % N;
+            const int32 A = Row0 + i;
+            const int32 B = Row0 + Inext;
+            const int32 C = Row1 + Inext;
+            const int32 D = Row1 + i;
+            const FVector Cross = (OutSkirt.Points[B] - OutSkirt.Points[A]) ^ (OutSkirt.Points[C] - OutSkirt.Points[A]);
+            if (Cross.Z <= 0.0)
+            {
+                OutSkirt.Indices.Add(A); OutSkirt.Indices.Add(B); OutSkirt.Indices.Add(C);
+                OutSkirt.Indices.Add(A); OutSkirt.Indices.Add(C); OutSkirt.Indices.Add(D);
+            }
+            else
+            {
+                OutSkirt.Indices.Add(A); OutSkirt.Indices.Add(C); OutSkirt.Indices.Add(B);
+                OutSkirt.Indices.Add(A); OutSkirt.Indices.Add(D); OutSkirt.Indices.Add(C);
+            }
+            const FVector TriN = (Cross.Z <= 0.0 ? -Cross : Cross).GetSafeNormal();
+            if (TriN.Z > 0.1)
+            {
+                OutSkirt.Normals[A] += TriN;
+                OutSkirt.Normals[B] += TriN;
+                OutSkirt.Normals[C] += TriN;
+                OutSkirt.Normals[D] += TriN;
+            }
+        }
+    }
+    for (int32 V = BaseVertex; V < OutSkirt.Normals.Num(); ++V)
+    {
+        OutSkirt.Normals[V] = OutSkirt.Normals[V].GetSafeNormal();
+    }
 }
 }

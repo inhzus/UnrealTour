@@ -825,16 +825,55 @@ void PublishWave3TrackDetails(
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_BrianzaRidge.SM_ArchKit_Skyline_BrianzaRidge"),
         Details.SkylineBrianzaRidges, false, 0, 0);
 
-    // 8. Track 3.1 Wave 2 & 3: Operational Human Figures, Pit Equipment, Shelters, Catch Basins & Hero Overlays
+    // 8. Track 3.1 / 3.2A: Operational Human Figures (2 static stances + 8-team PerInstanceCustomData liveries),
+    //    Overhead Pit Gantry Booms, Pit Equipment, Shelters, Catch Basins & Hero Overlays
     //    (all fixed-function zero-WPO Nanite ISMs, NoCollision, named far-sector cull bounds!)
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_FlagMarshal.SM_ArchKit_FIA_FlagMarshal"),
         Details.FlagMarshals, false, TrackCullBounds::OperationalFigureStartCm, TrackCullBounds::OperationalFigureEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_FlagMarshal_B.SM_ArchKit_FIA_FlagMarshal_B"),
+        Details.FlagMarshalsB, false, TrackCullBounds::OperationalFigureStartCm, TrackCullBounds::OperationalFigureEndCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_Photographer.SM_ArchKit_FIA_Photographer"),
         Details.Photographers, false, TrackCullBounds::OperationalFigureStartCm, TrackCullBounds::OperationalFigureEndCm);
-    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitEngineer.SM_ArchKit_FIA_PitEngineer"),
-        Details.PitEngineers, false, TrackCullBounds::OperationalFigureStartCm, TrackCullBounds::OperationalFigureEndCm);
-    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitCrew.SM_ArchKit_FIA_PitCrew"),
-        Details.PitCrews, false, TrackCullBounds::OperationalFigureStartCm, TrackCullBounds::OperationalFigureEndCm);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_Photographer_B.SM_ArchKit_FIA_Photographer_B"),
+        Details.PhotographersB, false, TrackCullBounds::OperationalFigureStartCm, TrackCullBounds::OperationalFigureEndCm);
+
+    auto PubLiveryFigure = [&](const TCHAR* AssetPath, const TArray<FTransform>& Xforms, const TArray<float>& LiveryIdx)
+    {
+        if (Xforms.IsEmpty()) return;
+        FStaticISMOptions FigOpts;
+        FigOpts.bCastShadow = false;
+        FigOpts.StartCullCm = TrackCullBounds::OperationalFigureStartCm;
+        FigOpts.EndCullCm = TrackCullBounds::OperationalFigureEndCm;
+        FigOpts.bRayTracing = false;
+        FigOpts.bAffectDF = false;
+        FigOpts.WpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm;
+        FigOpts.LogContext = LogContext;
+        if (LiveryIdx.Num() == Xforms.Num())
+        {
+            PublishStaticCustomDataNaniteISM(Owner, Parent, AssetPath, Xforms, LiveryIdx, FigOpts);
+        }
+        else
+        {
+            TArray<float> FallbackLivery;
+            FallbackLivery.SetNumUninitialized(Xforms.Num());
+            for (int32 i = 0; i < Xforms.Num(); ++i)
+            {
+                FallbackLivery[i] = float(i % TrackSceneryMetrics::NumTeamLiveryPalettes);
+            }
+            PublishStaticCustomDataNaniteISM(Owner, Parent, AssetPath, Xforms, FallbackLivery, FigOpts);
+        }
+    };
+    PubLiveryFigure(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitEngineer.SM_ArchKit_FIA_PitEngineer"),
+        Details.PitEngineers, Details.PitEngineerLiveryIndices);
+    PubLiveryFigure(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitEngineer_B.SM_ArchKit_FIA_PitEngineer_B"),
+        Details.PitEngineersB, Details.PitEngineerBLiveryIndices);
+    PubLiveryFigure(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitCrew.SM_ArchKit_FIA_PitCrew"),
+        Details.PitCrews, Details.PitCrewLiveryIndices);
+    PubLiveryFigure(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitCrew_B.SM_ArchKit_FIA_PitCrew_B"),
+        Details.PitCrewsB, Details.PitCrewBLiveryIndices);
+
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitGantryBoom.SM_ArchKit_FIA_PitGantryBoom"),
+        Details.PitGantryBooms, false, TrackCullBounds::PitGantryBoomStartCm, TrackCullBounds::PitGantryBoomEndCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TyreTrolley.SM_ArchKit_FIA_TyreTrolley"),
         Details.TyreTrolleys, false, TrackCullBounds::PitMicroPropStartCm, TrackCullBounds::PitMicroPropEndCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_NitrogenCart.SM_ArchKit_FIA_NitrogenCart"),

@@ -1459,7 +1459,13 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
         const double WheelK = TourVehicle::WheelRateBase * TourVehicle::MassScale;
         const double ArbF = TourVehicle::AntiRollFrontBase * TourVehicle::MassScale;
         const double ArbR = TourVehicle::AntiRollRearBase * TourVehicle::MassScale;
-        RollStiffnessNmPerRad = 2.0 * (WheelK + WheelK) * T2 + 4.0 * (ArbF + ArbR) * T2;
+        const double RollKF = 2.0 * WheelK * T2 + 4.0 * ArbF * T2;
+        const double RollKR = 2.0 * WheelK * T2 + 4.0 * ArbR * T2;
+        RollStiffnessNmPerRad = RollKF + RollKR;
+        FrontRollStiffnessShare = (RollStiffnessNmPerRad > 1.0) ? FMath::Clamp(RollKF / RollStiffnessNmPerRad, 0.25, 0.75) : 0.50;
+        AeroPitchSensitivity = 0.30;
+        FrontPeakSlipRad = PeakSlipAngleRad;
+        RearPeakSlipRad = PeakSlipAngleRad;
         StaticCamberAvgRad = 0.0; // Road alignment static camber
     }
     BrakeMu = 0.;
@@ -1655,16 +1661,21 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     Crr = Compound.RollingCrr;
     PeakSlipAngleRad = 0.122; // ~7.0 deg Pirelli DHE peak slip angle
     PeakSlipRatio = Compound.PeakSlipRatio;
-    // Physical race suspension roll stiffness K_phi & static negative camber from TourVehicle::FSuspensionSpec.
+    // Physical race suspension roll stiffness K_phi, front roll-stiffness share, pitch-aero sensitivity,
+    // and static negative camber directly from TourVehicle / TourAero SSOT.
     {
         const TourVehicle::FSuspensionSpec Susp = TourVehicle::FSuspensionSpec::ForVehicle(E.VehicleId);
         const double T2 = HalfTrackM * HalfTrackM;
-        RollStiffnessNmPerRad = 2.0 * (Susp.FrontWheelRateNPerM + Susp.RearWheelRateNPerM) * T2
-            + 4.0 * (Susp.AntiRollFrontNPerM + Susp.AntiRollRearNPerM) * T2;
+        const double RollKF = 2.0 * Susp.FrontWheelRateNPerM * T2 + 4.0 * Susp.AntiRollFrontNPerM * T2;
+        const double RollKR = 2.0 * Susp.RearWheelRateNPerM * T2 + 4.0 * Susp.AntiRollRearNPerM * T2;
+        RollStiffnessNmPerRad = RollKF + RollKR;
+        FrontRollStiffnessShare = (RollStiffnessNmPerRad > 1.0)
+            ? FMath::Clamp(RollKF / RollStiffnessNmPerRad, 0.25, 0.75) : StaticFrontShare;
+        AeroPitchSensitivity = FMath::Clamp(Gt3Aero.PitchSensitivity, 0.10, 0.80);
         StaticCamberAvgRad = 0.5 * (Susp.StaticFrontCamberRad + Susp.StaticRearCamberRad);
     }
 
-    // Extract exact MF6.2 longitudinal braking friction/load-sensitivity & axle cornering stiffnesses.
+    // Extract exact MF6.2 longitudinal braking friction/load-sensitivity & axle cornering stiffnesses + peak slip.
     double ExplicitCf = 0.0;
     double ExplicitCr = 0.0;
     if (State.bUseTireMF62)
@@ -1680,12 +1691,19 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
         ExplicitCr = TourAI::FTourAIPhysicsCalibrator::ComputeMf62AxleCorneringStiffNPerRad(
             StaticRearWheelN, State.TireMF62Rear.NominalLoadN,
             State.TireMF62Rear.PKy1, State.TireMF62Rear.PKy2, State.TireMF62Rear.PKy4);
+        // Analytical MF6.2 nominal peak slip angle alpha_peak ~ (1.35 * D) / K_y0 at Fz0.
+        const double FyPeakF = FMath::Max(1000.0, State.TireMF62Front.PDy1 * StaticFrontWheelN);
+        const double FyPeakR = FMath::Max(1000.0, State.TireMF62Rear.PDy1 * StaticRearWheelN);
+        FrontPeakSlipRad = (ExplicitCf > 10000.0) ? FMath::Clamp(1.42 * FyPeakF / (0.5 * ExplicitCf), 0.105, 0.145) : 0.121;
+        RearPeakSlipRad = (ExplicitCr > 10000.0) ? FMath::Clamp(1.42 * FyPeakR / (0.5 * ExplicitCr), 0.105, 0.145) : 0.118;
     }
     else
     {
         BrakeMu = 0.;
         BrakeLoadSlopeFront = -1.;
         BrakeLoadSlopeRear = -1.;
+        FrontPeakSlipRad = 0.121;
+        RearPeakSlipRad = 0.118;
     }
 
     DriveForce = E.PeakTorqueNm * E.GearRatios[0] * E.FinalDrive * E.DrivetrainEfficiency / R;
@@ -1697,6 +1715,22 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     BrakeTorqueFrontNm = TourBrakeHardware::FullPedalTorqueNm(State.BrakeControllerConfig.Hardware, true);
     BrakeTorqueRearNm = TourBrakeHardware::FullPedalTorqueNm(State.BrakeControllerConfig.Hardware, false);
     BrakeAttackTauS = State.BrakeControllerConfig.Hardware.Master.AttackTauS;
+    BrakePedalDeadzone = State.BrakeControllerConfig.Pedal.AnalogDeadzone;
+    BrakePedalExponent = State.BrakeControllerConfig.Pedal.AnalogExponent;
+    for (int32 G = 0; G < 6; ++G) GearRatios[G] = E.GearRatios[G];
+    FinalDrive = E.FinalDrive;
+    PeakTorqueNm = E.PeakTorqueNm;
+    PeakTorqueRpm = E.TorquePeakRpm;
+    Power = E.PeakPowerW * E.DrivetrainEfficiency;
+    PeakPowerRpm = E.PowerPeakRpm;
+    PeakPowerTorqueNm = (E.PowerPeakRpm > 500.0)
+        ? (E.PeakPowerW / (E.PowerPeakRpm * 2.0 * UE_DOUBLE_PI / 60.0))
+        : (E.PeakTorqueNm * 0.85);
+    IdleRpm = E.IdleRpm;
+    RedlineRpm = E.RedlineRpm;
+    DrivetrainEfficiency = E.DrivetrainEfficiency;
+    ShiftCutDurationS = E.ShiftTimeS;
+    bHasGearboxSpec = true;
 
     // AI 4.0 Layer 1 physics self-calibration: derives dynamic CG, yaw/roll tau_lat, ABS efficiency,
     // hydraulic brake anticipation, and analytical bicycle-model understeer gradient uniformly for all vehicles.
@@ -2019,6 +2053,7 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     TargetLateralOffsetM = 0.;
     LateralState.Reset();
     LongitudinalState.Reset();
+    SimAtlasState.Reset();
     LastLatOut = {};
     LastLongOut = {};
     bCenterlineDiagActive = false;
@@ -2071,6 +2106,121 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
         Profile.BrakeUse = SharedPlan.SpeedConfig.BrakeUse;
         Profile.ThrottleGripUse = SharedPlan.SpeedConfig.ThrottleGripUse;
     }
+
+    // AI 5.0 SimAtlas v3 Layer 0: Build 4-lane Physics 1.6-exact Atlas for GT3 vehicles
+    // with owner-approved slight legal FIA kerb usage (DefaultApexKerbAllowanceM / DefaultExitKerbAllowanceM)
+    // while keeping legacy non-SimAtlas plans & TourRacingDriverTests.cpp 100% untouched!
+    SimAtlas = TourAI::FTourAIMultiLaneAtlas();
+    SimAtlasState.Reset();
+    if (bUseSimAtlas && Car.bGT3 && SharedPlan.IsValid() && LinePointsM.Num() == CenterPointsM.Num())
+    {
+        const int32 N = CenterPointsM.Num();
+        const double MaxSpeedMps = SolveTopSpeedMps(Car, SpeedCapKph);
+        const TArray<double>* GradesPtr = (Road.Grades.Num() == N) ? &Road.Grades : nullptr;
+        const TArray<double>* VertKPtr = (Road.VerticalCurvInvM.Num() == N) ? &Road.VerticalCurvInvM : nullptr;
+        const TArray<double>* CamberPtr = (Road.CambersRad.Num() == N) ? &Road.CambersRad : nullptr;
+
+        TArray<FVector2D> AtlasFastPtsM = LinePointsM;
+        TArray<double> FastOffsetsM;
+        TArray<double> AtlasFastSignedK = SignedCurvature;
+        FastOffsetsM.SetNum(N);
+        for (int32 I = 0; I < N; ++I)
+        {
+            FastOffsetsM[I] = SharedPlan.Samples[I].LateralOffsetM;
+        }
+
+        // Solve legal kerb-riding Fast geometry once per (RouteHash, KerbAllowance, Difficulty) on DRY tracks only!
+        // Real GT3 racecraft: stay strictly off slippery painted kerbs in Wet weather (0.00 m kerb allowance when bWetMode).
+        const double EffApexKerbM = (!Car.bWetMode && Profile.Tier == EAIDifficulty::High)
+            ? TourAI::SimAtlasCal::DefaultApexKerbAllowanceM : 0.0;
+        const double EffExitKerbM = (!Car.bWetMode && Profile.Tier == EAIDifficulty::High)
+            ? TourAI::SimAtlasCal::DefaultExitKerbAllowanceM : 0.0;
+        if (EffApexKerbM > 1.e-4 || EffExitKerbM > 1.e-4)
+        {
+            struct FSimAtlasKerbLineCacheEntry
+            {
+                TArray<FVector2D> PtsM;
+                TArray<double> OffsM;
+                TArray<double> SignedK;
+            };
+            static TMap<uint64, FSimAtlasKerbLineCacheEntry> KerbLineCache;
+            const uint64 CacheKey = RouteHash
+                ^ uint64(FMath::RoundToInt(Car.HalfWidth * 1000.0)) * 0x9E3779B97F4A7C15ULL
+                ^ uint64(FMath::RoundToInt(EffApexKerbM * 1000.0)) * 0xBF58476D1CE4E5B9ULL;
+            bool bKerbCacheHit = false;
+            {
+                FScopeLock Lock(&GAiPlanCacheLock);
+                if (const FSimAtlasKerbLineCacheEntry* Hit = KerbLineCache.Find(CacheKey))
+                {
+                    if (Hit->PtsM.Num() == N)
+                    {
+                        AtlasFastPtsM = Hit->PtsM;
+                        FastOffsetsM = Hit->OffsM;
+                        AtlasFastSignedK = Hit->SignedK;
+                        bKerbCacheHit = true;
+                    }
+                }
+            }
+            if (!bKerbCacheHit)
+            {
+                TourBrakePlanner::FRacingLineConfig KerbCfg = Profile.ToLineConfig(Car.HalfWidth);
+                KerbCfg.ApexKerbAllowanceM = EffApexKerbM;
+                KerbCfg.ExitKerbAllowanceM = EffExitKerbM;
+                KerbCfg.EdgeMarginM = FMath::Min(KerbCfg.EdgeMarginM, 0.14);
+                TourBrakePlanner::FRouteBrakePlan KerbPlan = TourBrakePlanner::BuildRouteBrakePlan(
+                    CenterPointsM, CenterStationsM, HalfWidthsM, LeftApexKerb, RightApexKerb,
+                    Car.BuildBrakeEnvelope(), KerbCfg, Profile.ToSpeedConfig(0.0),
+                    [this](double V) { return Car.Drive(V); },
+                    [this](double V) { return Car.Resistance(V); },
+                    MaxSpeedMps, GradesPtr, VertKPtr, &LeftExitKerb, &RightExitKerb, CamberPtr);
+                if (KerbPlan.IsValid() && KerbPlan.Samples.Num() == N)
+                {
+                    FSimAtlasKerbLineCacheEntry Entry;
+                    Entry.PtsM.SetNum(N);
+                    Entry.OffsM.SetNum(N);
+                    Entry.SignedK.SetNum(N);
+                    for (int32 I = 0; I < N; ++I)
+                    {
+                        Entry.PtsM[I] = KerbPlan.Samples[I].PointM;
+                        Entry.OffsM[I] = KerbPlan.Samples[I].LateralOffsetM;
+                        Entry.SignedK[I] = KerbPlan.Samples[I].SignedCurvatureInvM;
+                    }
+                    AtlasFastPtsM = Entry.PtsM;
+                    FastOffsetsM = Entry.OffsM;
+                    AtlasFastSignedK = Entry.SignedK;
+                    FScopeLock Lock(&GAiPlanCacheLock);
+                    KerbLineCache.Add(CacheKey, MoveTemp(Entry));
+                }
+            }
+        }
+
+        SimAtlas = TourAI::FTourAIMultiLaneAtlas::Build(
+            CenterPointsM, CenterStationsM, HalfWidthsM,
+            AtlasFastPtsM, FastOffsetsM, AtlasFastSignedK,
+            GradesPtr, VertKPtr, CamberPtr,
+            Car, Profile, MaxSpeedMps,
+            EffApexKerbM,
+            EffExitKerbM);
+        if (SimAtlas.IsValid() && SimAtlas.Lanes[0].Samples.Num() == N)
+        {
+            const auto& FastSamples = SimAtlas.Lanes[0].Samples;
+            for (int32 I = 0; I < N; ++I)
+            {
+                LinePointsM[I] = FastSamples[I].PointM;
+                Speed[I] = FastSamples[I].TargetSpeedMps;
+                SignedCurvature[I] = FastSamples[I].SignedCurvatureInvM;
+                Curvature[I] = FastSamples[I].CurvatureInvM;
+                SharedPlan.Samples[I].PointM = FastSamples[I].PointM;
+                SharedPlan.Samples[I].LateralOffsetM = FastSamples[I].LateralOffsetM;
+                SharedPlan.Samples[I].SignedCurvatureInvM = FastSamples[I].SignedCurvatureInvM;
+                SharedPlan.Samples[I].CurvatureInvM = FastSamples[I].CurvatureInvM;
+                SharedPlan.Samples[I].TargetSpeedMps = FastSamples[I].TargetSpeedMps;
+                SharedPlan.Samples[I].PlannedAccelMps2 = FastSamples[I].PlannedAccelMps2;
+                SharedPlan.Samples[I].bBrakingZone = FastSamples[I].bBrakingZone;
+            }
+        }
+    }
+
     CachedCapability = BuildCapabilityView(55.0, 1.0, 1.0);
 }
 
@@ -2082,6 +2232,8 @@ void FRacingDriver::ReplanPreservingRuntimeState(const FRoute& Road, const FVehi
     // live FilteredSteerRad, FilteredCmdAccelMps2, PrevThrottle/PrevBrake, or TotalDistanceM!
     const TourAI::FLateralControlState SavedLateralState = LateralState;
     const TourAI::FLongitudinalArbitratorState SavedLongitudinalState = LongitudinalState;
+    const TourAI::FSimAtlasTrackerState SavedSimAtlasState = SimAtlasState;
+    const TourAI::FPhysics16LiveContext SavedPhys16 = LivePhysics16;
     const double SavedConfidence = Confidence;
     const double SavedTargetLatOff = TargetLateralOffsetM;
     const double SavedLatBlendRate = LateralOffsetBlendRateMps;
@@ -2105,6 +2257,8 @@ void FRacingDriver::ReplanPreservingRuntimeState(const FRoute& Road, const FVehi
 
     LateralState = SavedLateralState;
     LongitudinalState = SavedLongitudinalState;
+    SimAtlasState = SavedSimAtlasState;
+    LivePhysics16 = SavedPhys16;
     Confidence = SavedConfidence;
     TargetLateralOffsetM = SavedTargetLatOff;
     LateralOffsetBlendRateMps = SavedLatBlendRate;
@@ -2170,6 +2324,7 @@ void FRacingDriver::ResetForStandingStart()
     LateralOffsetBlendRateMps = 2.5;
     LateralState.Reset();
     LongitudinalState.Reset();
+    SimAtlasState.Reset();
     LastLatOut = {};
     LastLongOut = {};
     bCenterlineDiagActive = false;
@@ -2587,6 +2742,90 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double DirtyDfScale = 1.0 - Car.AeroDraftNetDownforceLoss * LiveDraft;
     const double CapWaterMm = bLiveWetActive ? LastLocalWaterDepthMm : -1.0;
     CachedCapability = BuildCapabilityView(V, ThermalGripScale, DirtyDfScale, CapWaterMm, LocalWetMuRatio);
+
+    // AI 5.0 SimAtlas Layer 2: Physics-matched energy/caliper-inverse Limit-Tracker for GT3.
+    if (bUseSimAtlas && Car.bGT3 && SimAtlas.IsValid())
+    {
+        // Project directly onto CenterLine so CenterStationM & CenterLatM match SimAtlas knots 1:1 (0 m drift!).
+        const bool bHasCenter = CenterLine.Points.Num() >= 4;
+        const auto CenterProj = bHasCenter
+            ? ((RoadEdge != INDEX_NONE)
+                ? CenterLine.Project(Position, RoadEdge)
+                : CenterLine.Project3D(FVector(Position.X, Position.Y, PositionZCm), INDEX_NONE))
+            : Here;
+        const double StationM = CenterProj.Along * 0.01;
+        const double CenterLatM = bHasCenter
+            ? (((Position - CenterProj.Point) | Right(CenterProj.Tangent)) * 0.01)
+            : (SamplePlannedLateralOffsetM(Here.Edge) + (((Position - Here.Point) | Right(Here.Tangent)) * 0.01));
+
+        TourAI::FSimAtlasTrackerInput TrkIn;
+        TrkIn.Dt = SafeDt;
+        TrkIn.RoadEdge = CenterProj.Edge;
+        TrkIn.CenterStationM = StationM;
+        TrkIn.CenterLatM = CenterLatM;
+        TrkIn.PositionCm = Position;
+        TrkIn.Forward = Forward;
+        TrkIn.VelocityMps = Velocity;
+        TrkIn.RoadTangent = CenterProj.Tangent;
+        TrkIn.YawRateRadS = YawRate;
+        TrkIn.MeasuredSlipRad = Slip;
+        TrkIn.RearM = RearM;
+        TrkIn.WheelbaseM = WheelbaseM;
+        TrkIn.SteerLimitDeg = Limit;
+        TrkIn.Confidence = Confidence;
+        TrkIn.TargetLateralOffsetM = TargetLateralOffsetM;
+        TrkIn.LateralBlendRateMps = LateralOffsetBlendRateMps;
+        TrkIn.LocalWetMuRatio = LocalWetMuRatio;
+        TrkIn.LocalHydroScale = LocalHydroScale;
+        TrkIn.LocalWaterDragN = LocalWaterDragN;
+        TrkIn.LocalSplitMuDelta = LocalSplitMuDelta;
+        TrkIn.PerceivedWetness = PerceivedWetness;
+        TrkIn.ActiveGravelFrac = ActiveGravelFraction;
+        TrkIn.ActiveMaxTireDebris = ActiveMaxTireDebris;
+        TrkIn.bShiftActive = bShiftActive;
+        TrkIn.Atlas = &SimAtlas;
+        TrkIn.CenterLine = (CenterLine.Points.Num() >= 4) ? &CenterLine : nullptr;
+        TrkIn.Car = &Car;
+        TrkIn.Profile = &Profile;
+        TrkIn.Racecraft = &ActiveRacecraft;
+        TrkIn.Thermal = &EffectiveThermal;
+        TrkIn.Physics16 = &LivePhysics16;
+        TrkIn.WetnessField = bLiveWetActive ? &ActiveWetnessField : nullptr;
+
+        const TourAI::FSimAtlasTrackerOutput TrkOut = TourAI::FTourAILimitTracker::Step(TrkIn, SimAtlasState);
+
+        Steering = TrkOut.SteeringNorm;
+        Throttle = TrkOut.Throttle;
+        Brake = TrkOut.Brake;
+        TargetKph = TrkOut.TargetSpeedKph;
+
+        // Keep legacy diagnostic accessors & test hooks 100% synchronized.
+        LateralState.FilteredSteerRad = SimAtlasState.FilteredSteerRad;
+        LateralState.CurrentLateralOffsetM = SimAtlasState.CurrentLateralOffsetM;
+        LateralState.CurrentTrackLateralM = SimAtlasState.CurrentTrackLatM;
+        LateralState.TotalDistanceM = SimAtlasState.TotalDistanceM;
+        LongitudinalState.PrevThrottle = SimAtlasState.PrevThrottle;
+        LongitudinalState.PrevBrake = SimAtlasState.PrevBrake;
+        LongitudinalState.SteadyBrakeTimeS = SimAtlasState.SteadyBrakeTimeS;
+        LongitudinalState.bHasDriven = SimAtlasState.bInitialized;
+
+        LastTelemetry.PlannedSpeedMps = TrkOut.PlannedSpeedMps;
+        LastTelemetry.GoalSpeedMps = TrkOut.GoalSpeedMps;
+        LastTelemetry.LateralUtilRatio = TrkOut.LateralUtilRatio;
+        LastTelemetry.TrailBrakeShare = TrkOut.TrailBrakeShare;
+        LastTelemetry.RearSlipRad = TrkOut.RearSlipRad;
+        LastTelemetry.FrontSlipRad = TrkOut.FrontSlipRad;
+        LastTelemetry.CountersteerRad = TrkOut.CountersteerRad;
+        LastTelemetry.LateralOffsetM = TrkOut.LateralOffsetM;
+        LastTelemetry.CurvatureInvM = TrkOut.CurvatureInvM;
+        LastTelemetry.Confidence = Confidence;
+        LastTelemetry.OffLineSpeedCapMps = 0.0;
+        LastTelemetry.RacecraftSpeedCapMps = ActiveRacecraft.LongitudinalSpeedCapMps;
+        LastTelemetry.RacecraftState = ActiveRacecraft.bActive ? ActiveRacecraft.State : 0;
+        LastTelemetry.bTrailBraking = TrkOut.bTrailBraking && (FMath::Abs(Steering) > 0.08f);
+        LastTelemetry.bOffLineBrakeCompActive = false;
+        return;
+    }
 
     // Stage 1: Unified 4-Wheel Yaw Geometric Lateral Safety & Tracking (5 paths -> 1).
     TourAI::FLateralControlInput LatIn;

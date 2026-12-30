@@ -1252,6 +1252,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         {
             PrecomputedAiDrive.bValid = false;
             Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
+            Racer->SetPhysics16Context(BuildCurrentPhysics16Context());
             Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
                 Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
                 Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive, Position.Z);

@@ -613,6 +613,7 @@ private:
         int32 SessionLapGoal, int32 SessionSpeedCap, bool bForceHighDiff,
         bool bDeferAiPlan = false);
     TourDrive::FVehicleEnvelope BuildCurrentVehicleEnvelope() const;
+    TourAI::FPhysics16LiveContext BuildCurrentPhysics16Context() const;
     void FinalizeParticipantAiPlan();
     void SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& Grid);
     void DestroyGridParticipants();

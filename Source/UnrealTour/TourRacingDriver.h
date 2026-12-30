@@ -5,6 +5,8 @@
 #include "AI/TourAICircuitTopology.h"
 #include "AI/TourAILateralSafety.h"
 #include "AI/TourAILongitudinalArbitrator.h"
+#include "AI/SimAtlas/TourAIMultiLaneAtlas.h"
+#include "AI/SimAtlas/TourAILimitTracker.h"
 #include "TourRoute.h"
 #include "TourStartSequence.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
@@ -298,6 +300,20 @@ struct FVehicleEnvelope
     double Crr = 0., CgHeightM = .45, WheelbaseM = 3.0, HalfTrackM = .85, WheelRadiusM = .35;
     double StaticFrontShare = .40, FrontAeroBalance = .44;
     double BrakeTorqueFrontNm = 0., BrakeTorqueRearNm = 0.;
+    // AI 5.0 SimAtlas: real 6-speed GT3 gearbox & brake pedal gamma metadata (neutral defaults preserve synthetic tests).
+    double GearRatios[6] = { 2.85, 1.95, 1.48, 1.20, 1.00, 0.86 };
+    double FinalDrive = 3.50;
+    double PeakTorqueNm = 600.0;
+    double PeakTorqueRpm = 5000.0;
+    double PeakPowerTorqueNm = 520.0;
+    double PeakPowerRpm = 7000.0;
+    double IdleRpm = 1200.0;
+    double RedlineRpm = 8000.0;
+    double DrivetrainEfficiency = 0.90;
+    double ShiftCutDurationS = 0.036;
+    double BrakePedalDeadzone = 0.04;
+    double BrakePedalExponent = 1.0;
+    bool bHasGearboxSpec = false;
     // AI 4.0 Layer 1 physics-derived calibration fields (0 / neutral defaults preserve legacy synthetic tests).
     double PeakSlipAngleRad = 0.125;
     double PeakSlipRatio = 0.10;
@@ -313,6 +329,10 @@ struct FVehicleEnvelope
     double UndersteerGradientRadPerMps2 = 0.0020;
     double CalibratedBrakeAnticipationS = 0.;
     double RollStiffnessNmPerRad = 0.;
+    double FrontRollStiffnessShare = 0.50; // K_phi_F / (K_phi_F + K_phi_R) from springs + ARBs (SSOT)
+    double AeroPitchSensitivity = 0.36;    // FAeroMap::PitchSensitivity (front-splitter pitch load sensitivity)
+    double FrontPeakSlipRad = 0.121;       // MF6.2 analytical front tire alpha_peak at Fz0 (rad)
+    double RearPeakSlipRad = 0.118;        // MF6.2 analytical rear tire alpha_peak at Fz0 (rad)
     double StaticCamberAvgRad = 0.;
     // AI 4.3 Wave 1 (L0): 4-wheel geometry, real TourAero wake envelope & calibrated lookahead.
     double TireTreadHalfM = 0.16;
@@ -361,6 +381,11 @@ struct FRacingDriver
     TArray<double> Speed, Curvature, SignedCurvature;
     TourBrakePlanner::FRouteBrakePlan SharedPlan;
     TourAI::FTacticalCircuitGraph CircuitTopology;
+    // AI 5.0 SimAtlas Layer 0 & Layer 2 state (enabled by live TourMode runtime; false default preserves legacy unit tests).
+    TourAI::FTourAIMultiLaneAtlas SimAtlas;
+    TourAI::FSimAtlasTrackerState SimAtlasState;
+    TourAI::FPhysics16LiveContext LivePhysics16;
+    bool bUseSimAtlas = false;
     EAIDifficulty Difficulty = EAIDifficulty::Medium;
     EAIPersonality Personality = EAIPersonality::Balanced;
     TourAI::FDriverDNA DriverDNA = TourAI::FDriverDNA::ForArchetype(TourAI::EDriverArchetype::Balanced);
@@ -392,6 +417,10 @@ struct FRacingDriver
     double GetPrevThrottleForTest() const { return LongitudinalState.PrevThrottle; }
     double GetPrevBrakeForTest() const { return LongitudinalState.PrevBrake; }
     void SetThermalSnapshot(const TourAI::FAITireThermalSnapshot& InThermal) { LiveThermal = InThermal; }
+    void SetPhysics16Context(const TourAI::FPhysics16LiveContext& InCtx) { LivePhysics16 = InCtx; }
+    const TourAI::FPhysics16LiveContext& GetPhysics16Context() const { return LivePhysics16; }
+    void SetSimAtlasEnabled(bool bEnabled) { bUseSimAtlas = bEnabled; }
+    bool IsSimAtlasActive() const { return bUseSimAtlas && Car.bGT3 && SimAtlas.IsValid(); }
     // Wave 2B: Attach lock-free read-only 2048x64 wetness / dynamic dry-line view (zero heap alloc).
     void SetWetnessField(const TourWetness::FTrackWetnessFieldView& InWetnessField);
     const TourWetness::FTrackWetnessFieldView& GetWetnessField() const { return ActiveWetnessField; }

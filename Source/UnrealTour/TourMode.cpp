@@ -791,7 +791,9 @@ void ATourDriver::InitDrive()
                 else Car.Mass = TourModeInternal::LegacyCarMassKg;
                 Car.HalfWidth = FMath::Max(Car.HalfWidth, .01 * Chassis->GetScaledBoxExtent().Y);
                 const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
-                Racer.Emplace().Plan(Route, Car, SpeedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
+                Racer.Emplace();
+                Racer->SetSimAtlasEnabled(!FParse::Param(CmdLine, TEXT("TourLegacyAI")));
+                Racer->Plan(Route, Car, SpeedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
                 Racer->SetDriverCarIndex(DriverIdentity.CarIndex);
             }
             else

@@ -1,4 +1,5 @@
 #include "../TourMode.h"
+#include "../AI/SimAtlas/TourAIRacecraftDirector.h"
 #include "TourModeInternal.h"
 #include "../HUD/TourHudViewContracts.h"
 #include "../Audio/TourAudioComponent.h"
@@ -267,11 +268,56 @@ TourDrive::FVehicleEnvelope ATourDriver::BuildCurrentVehicleEnvelope() const
     return CarEnv;
 }
 
+TourAI::FPhysics16LiveContext ATourDriver::BuildCurrentPhysics16Context() const
+{
+    TourAI::FPhysics16LiveContext Phys16;
+    Phys16.bValid = true;
+    if (bGT3 && !bStraight)
+    {
+        const TourTrackRegistry::FTourTrackDescriptor& TrackDesc = IsValid(Circuit)
+            ? Circuit->GetDescriptor()
+            : TourTrackRegistry::ById(ActiveTrackId());
+        double AmbientTempC = TourAero::AtmosphereConstants::SeaLevelTempC;
+        if (const UWorld* WxWorld = GetWorld())
+        {
+            if (const UTourWeatherSubsystem* WxSub = WxWorld->GetSubsystem<UTourWeatherSubsystem>())
+            {
+                const TourWeather::FTourWeatherVisualState& WxVis = WxSub->GetVisualState();
+                Phys16.WindWorldMps = FVector2D(double(WxVis.WindVelocityMps.X), double(WxVis.WindVelocityMps.Y));
+                if (FMath::IsFinite(WxVis.AmbientTempC) && WxVis.AmbientTempC > -40.f && WxVis.AmbientTempC < 65.f)
+                {
+                    AmbientTempC = double(WxVis.AmbientTempC);
+                }
+            }
+        }
+        Phys16.AirDensityKgM3 = TourAero::ComputeIsaAirDensityKgM3(TrackDesc.AltitudeM, AmbientTempC);
+        const TourAero::FAeroMap AeroMap = TourAero::FAeroMap::ForVehicle(
+            TireState.Profile, TireState.AeroTrimPackage, TireState.BrakeDuctOpening);
+        Phys16.SideAreaM2 = AeroMap.SideArea;
+        Phys16.SideForceCoeff = AeroMap.SideForceCoeff;
+        const double CopFromFrontM = TireState.Profile.WheelbaseM * (1.0 - AeroMap.FrontBalance);
+        Phys16.CpBehindCgM = FMath::Max(0.01, CopFromFrontM - TireState.Profile.CgFromFrontAxleM);
+    }
+    Phys16.DamageState = TireState.DamageState;
+    Phys16.BrakeFadeScale = FMath::Clamp(Powertrain.BrakePadFadeMin, 0.45, 1.0);
+    Phys16.LiveMassKg = TireState.FuelStint.bEnabled
+        ? TireState.FuelStint.EffectiveMassKg
+        : TireState.Profile.MassKg;
+    if (TireState.bWheelDynamics)
+    {
+        for (int32 W = 0; W < 4; ++W) Phys16.WheelSlipRatio[W] = TireState.WheelSlipMeasured[W];
+        Phys16.bHasWheelSlip = true;
+    }
+    return Phys16;
+}
+
 void ATourDriver::FinalizeParticipantAiPlan()
 {
     const TourDrive::FVehicleEnvelope CarEnv = BuildCurrentVehicleEnvelope();
     const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
-    Racer.Emplace().Plan(Route, CarEnv, SpeedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
+    Racer.Emplace();
+    Racer->SetSimAtlasEnabled(!FParse::Param(FCommandLine::Get(), TEXT("TourLegacyAI")));
+    Racer->Plan(Route, CarEnv, SpeedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
     Racer->SetDriverCarIndex(DriverIdentity.CarIndex);
 
     UE_LOG(LogTemp, Display, TEXT("TOUR RACE participant car=%d grid=P%d driver=%s vehicle=%s paint=%s personality=%s archetype=%s vu=%.2f station=%.1f m lat=%.2f m"),
@@ -775,9 +821,13 @@ void ATourDriver::UpdateRaceSession(float Dt, bool bAllowParallelDrivePrecompute
             const TourAI::FTrackPreviewView Preview = Car->Racer->BuildTrackPreviewView(
                 TrackLengthM, HalfWM, PlanLatM, UpcomingK, CarTrackStates[I].SpeedMps);
             FRacecraftEvalOut& Out = EvalOuts[I];
-            Out.Decision = TourRace::EvaluateRacecraft(
-                CarTrackStates[I], CarTrackStates, TrackLengthM, HalfWM, PlanLatM, UpcomingK,
-                Car->Racer->PersonalityProfile, Dt, Car->RacecraftMemory, &Preview, &Car->Racer->DriverDNA);
+            Out.Decision = Car->Racer->IsSimAtlasActive()
+                ? TourAI::FTourAIRacecraftDirector::Evaluate(
+                    CarTrackStates[I], CarTrackStates, Car->Racer->SimAtlas, TrackLengthM, HalfWM, PlanLatM, UpcomingK,
+                    Car->Racer->PersonalityProfile, Dt, Car->RacecraftMemory, &Preview, &Car->Racer->DriverDNA)
+                : TourRace::EvaluateRacecraft(
+                    CarTrackStates[I], CarTrackStates, TrackLengthM, HalfWM, PlanLatM, UpcomingK,
+                    Car->Racer->PersonalityProfile, Dt, Car->RacecraftMemory, &Preview, &Car->Racer->DriverDNA);
 
             bool bHasCloseRearThreat = false;
             bool bHasCloseRival25m = false;
@@ -962,6 +1012,7 @@ void ATourDriver::UpdateRaceSession(float Dt, bool bAllowParallelDrivePrecompute
                         CarGravelFrac = FMath::Max(CarGravelFrac, Car->ContactSim->PatchInfo[W].GravelFraction);
                 }
                 Car->Racer->SetSurfaceFeedback(CarGravelFrac, Car->Powertrain.MaxTireDebris);
+                Car->Racer->SetPhysics16Context(Car->BuildCurrentPhysics16Context());
 
                 const auto& CarLayout = Car->Body->Layout();
                 FAiDriveJob& Job = DriveJobs[I];
@@ -1689,6 +1740,7 @@ void ATourDriver::TickParticipantCar(float Dt)
         {
             PrecomputedAiDrive.bValid = false;
             Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
+            Racer->SetPhysics16Context(BuildCurrentPhysics16Context());
             Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
                 Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
                 Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive, Position.Z);

@@ -219,8 +219,8 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
             const float FocusDistCm = Focus ? float(FVector::Dist(TvOut.CamWorldPosCm, Focus->GetActorLocation())) : 0.f;
             const float FocusSpeedMps = Focus ? FMath::Max(0.f, float(Focus->Speed) * (1.f / 3.6f)) : 0.f;
             const bool bFrozen = bPauseWorldActive || TourModeCameraInternal::IsStabilityOrFrozenSession() || (DeltaTime <= 0.f);
-            const TourLookDev::FTourAtmosphereRecipe ActiveRecipe =
-                FTourLookDev::BuildAtmosphereRecipe(ActiveTrackId(), ActiveAtmosphere, Settings.bClouds);
+            const TourLookDev::FTourAtmosphereRecipe& ActiveRecipe =
+                CameraAtmosphereRecipeCache.Resolve(ActiveTrackId(), ActiveAtmosphere, Settings.bClouds);
             UWorld* TvWorld = GetWorld();
             UTourWeatherSubsystem* TvWxSub = TvWorld ? TvWorld->GetSubsystem<UTourWeatherSubsystem>() : nullptr;
             const float TvBaseBloom = TvWxSub
@@ -289,8 +289,8 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         const float FocusDistCm = float(FVector::Dist(CamWorldPos, Focus->GetActorLocation()));
         const float FocusSpeedMps = FMath::Max(0.f, float(Focus->Speed) * (1.f / 3.6f));
         const bool bFrozen = bPauseWorldActive || TourModeCameraInternal::IsStabilityOrFrozenSession() || (DeltaTime <= 0.f);
-        const TourLookDev::FTourAtmosphereRecipe ActiveRecipe =
-            FTourLookDev::BuildAtmosphereRecipe(ActiveTrackId(), ActiveAtmosphere, Settings.bClouds);
+        const TourLookDev::FTourAtmosphereRecipe& ActiveRecipe =
+            CameraAtmosphereRecipeCache.Resolve(ActiveTrackId(), ActiveAtmosphere, Settings.bClouds);
         UWorld* ChaseWorld = GetWorld();
         UTourWeatherSubsystem* ChaseWxSub = ChaseWorld ? ChaseWorld->GetSubsystem<UTourWeatherSubsystem>() : nullptr;
         const float ChaseBaseBloom = ChaseWxSub

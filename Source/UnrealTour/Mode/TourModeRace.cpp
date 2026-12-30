@@ -233,10 +233,7 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
 
     if (auto* Shadow = FTourLookDev::AttachCarGroundingShadow(Body.Get()))
     {
-        const auto& Layout = Body->Layout();
-        const double Stretch = Layout.Base() / KestrelLayout.Base();
-        Shadow->SetRelativeScale3D(FVector(1., Layout.HalfTrack / KestrelLayout.HalfTrack, Stretch));
-        Shadow->SetRelativeLocation(FVector((Layout.Front - Layout.Rear) * .5 - 3. * Stretch, 0., -50.));
+        FTourLookDev::ApplyCarGroundingFootprint(Shadow, Body->Vehicle().ContactFootprint);
     }
 
     if (bUltra && Circuit) ContactSim = MakeShared<FTourContactSim>(*this, MoveTemp(SharedTiles));

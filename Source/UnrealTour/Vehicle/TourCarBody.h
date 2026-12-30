@@ -307,6 +307,7 @@ public:
 	// Attenuates moving M_ContactAO grounding decal on fast rivals beyond 15 m where VSM + Contact Shadows
 	// already ground the car, eliminating trailing dark smudges on static-velocity asphalt.
 	static float ComputeContactAOStrength(double CameraDistanceCm, double SpeedMps, bool bForceHero);
+	UMaterialInstanceDynamic* GetContactAOMID() const { return ContactAOMID.Get(); }
 	ERivalDetailTier GetDetailTier() const { return DetailTier; }
 
 protected:
@@ -364,6 +365,7 @@ private:
 	TWeakObjectPtr<UMaterialInstanceDynamic> ContactAOMID;
 	FVector PrevContactAOActorLoc = FVector::ZeroVector;
 	bool bHasPrevContactAOLoc = false;
+	bool bContactFootprintSynced = false;
 	float LastContactAOStrength = -1.f;
 	float AppliedCarSpeedMps = -2.f;
 	float AppliedWetMidCarSpeedMps = -2.f;

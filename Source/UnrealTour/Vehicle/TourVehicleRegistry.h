@@ -92,6 +92,24 @@ namespace TourVehicleRegistry
         FLinearColor CaliperColor = FLinearColor(-1.f, -1.f, -1.f, 0.f); // SU7 curated caliper override (A <= 0 = default)
     };
 
+    // Visuals 3.2A: Authoritative per-vehicle under-chassis grounding & wet-specular
+    // occlusion footprint in 1:1 CG-local centimeters (mapped to M_ContactAO 580 x 300 cm box).
+    struct FTourContactFootprintSpec
+    {
+        float CoreCenterXCm = 14.0f;           // Floorpan/splitter/diffuser core center X (cm)
+        float CoreHalfLengthCm = 180.0f;       // Floorpan half-length (cm; recessed behind diffuser per Item 237)
+        float CoreHalfWidthCm = 72.0f;         // Floorpan half-width (cm)
+        float CoreCornerRadiusCm = 26.0f;      // Rounded floorpan corner radius (cm)
+        float FrontAxleXCm = 138.0f;           // Front axle X relative to CG (cm)
+        float RearAxleXCm = -132.0f;           // Rear axle X relative to CG (cm)
+        float HalfTrackCm = 82.0f;             // Physical tire center half-track (cm)
+        float TirePatchHalfLengthCm = 31.0f;   // Tire contact patch longitudinal half-length (cm)
+        float TirePatchHalfWidthCm = 16.5f;    // Tire contact patch lateral half-width (cm)
+        float SkirtPaddingCm = 10.0f;          // Soft sill hemispherical skirt pad (cm)
+        float WetSpecularDamp = 1.0f;          // 0..1 wet-asphalt indirect specular damping strength
+        float WetCoreOpacityBoost = 0.22f;     // Extra inner-cavity occlusion when GlobalWetness -> 1
+    };
+
     // Data-driven visual, asset-mounting, wheel-layout, collision, and lighting geometry spec.
     // Shared cleanly by ATourCarBody, ATourMenuStage, TourCircuitSurvey, TourContactSim, and Mode.
     struct FTourVehicleGeometrySpec
@@ -123,6 +141,8 @@ namespace TourVehicleRegistry
         FVector CollisionCenterOffsetCm = FVector::ZeroVector;
         // Wave 1B: 16-vertex boat-tapered chamfered convex hull (CG-local cm, bContributeToMass=false).
         TourCollisionModel::FChamferedHullSpec ChamferedHullSpec;
+        // Visuals 3.2A: Exact per-chassis grounding & wet-specular occlusion footprint (1:1 CG-local cm).
+        FTourContactFootprintSpec ContactFootprint;
         // Visual wheel alignment & arch envelope (deg / m; negative camber leans wheel top inboard).
         double StaticFrontCamberDeg = 0.;
         double StaticRearCamberDeg = 0.;

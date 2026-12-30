@@ -3,6 +3,8 @@
 #include "TourVramBudget.h"
 #include "../TourSettings.h"
 #include "../Track/TourTrack.h"
+#include "../Vehicle/TourCarBody.h"
+#include "../Vehicle/TourVehicleRegistry.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/ConfigCacheIni.h"
 #include "RHI.h"
@@ -2352,7 +2354,82 @@ UDecalComponent* FTourLookDev::AttachCarGroundingShadow(AActor* CarActor)
 	Decal->FadeScreenSize = 0.0005f;
 	Decal->RegisterComponent();
 
+	if (const ATourCarBody* CarBody = Cast<ATourCarBody>(CarActor))
+	{
+		ApplyCarGroundingFootprint(Decal, CarBody->Vehicle().ContactFootprint);
+	}
+
 	return Decal;
+}
+
+void FTourLookDev::ApplyCarGroundingFootprint(
+	UDecalComponent* Decal,
+	const TourVehicleRegistry::FTourContactFootprintSpec& Footprint)
+{
+	if (!Decal)
+	{
+		return;
+	}
+
+	// Visuals 3.2A: Keep decal box in exact 1:1 CG-local centimeters (580 x 300 cm)
+	// so every GT3 chassis (front/mid/rear-engine) aligns splitter, sills, diffuser,
+	// and all 4 tire contact patches without uniform Kestrel stretch distortion.
+	Decal->SetRelativeScale3D(FVector::OneVector);
+	Decal->SetRelativeLocation(FVector(0.0f, 0.0f, -50.0f));
+	Decal->DecalSize = FVector(18.0f, 150.0f, 290.0f);
+
+	UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Decal->GetDecalMaterial());
+	if (!MID)
+	{
+		if (UMaterialInterface* BaseMat = Decal->GetDecalMaterial())
+		{
+			MID = UMaterialInstanceDynamic::Create(BaseMat, Decal);
+			if (MID)
+			{
+				Decal->SetDecalMaterial(MID);
+			}
+		}
+	}
+	if (!MID)
+	{
+		return;
+	}
+
+	MID->SetVectorParameterValue(TEXT("ChassisCoreBounds"), FLinearColor(
+		Footprint.CoreCenterXCm,
+		Footprint.CoreHalfLengthCm,
+		Footprint.CoreHalfWidthCm,
+		Footprint.CoreCornerRadiusCm));
+	MID->SetVectorParameterValue(TEXT("AxleLayout"), FLinearColor(
+		Footprint.FrontAxleXCm,
+		Footprint.RearAxleXCm,
+		Footprint.HalfTrackCm,
+		Footprint.TirePatchHalfLengthCm));
+	MID->SetVectorParameterValue(TEXT("TireAndSkirt"), FLinearColor(
+		Footprint.TirePatchHalfWidthCm,
+		Footprint.SkirtPaddingCm,
+		Footprint.WetSpecularDamp,
+		Footprint.WetCoreOpacityBoost));
+}
+
+const TourLookDev::FTourAtmosphereRecipe& TourLookDev::FTourAtmosphereRecipeCache::Resolve(
+	TourTrackRegistry::ETourCircuitId InCircuitId,
+	const TourAtmosphere::FTourResolvedAtmosphere& InAtmosphere,
+	bool bInCloudsVisible)
+{
+	if (!bValid
+		|| CircuitId != InCircuitId
+		|| bCloudsVisible != bInCloudsVisible
+		|| !Atmosphere.VisualEquals(InAtmosphere))
+	{
+		CircuitId = InCircuitId;
+		Atmosphere = InAtmosphere;
+		bCloudsVisible = bInCloudsVisible;
+		CachedRecipe = FTourLookDev::BuildAtmosphereRecipe(InCircuitId, InAtmosphere, bInCloudsVisible);
+		bValid = true;
+		++BuildCount;
+	}
+	return CachedRecipe;
 }
 
 void FTourLookDev::SetCloudsVisible(UWorld* World, bool bVisible)

@@ -746,11 +746,7 @@ void ATourDriver::InitDrive()
     // Follow the visual shell's heave and roll, including the static mesh path.
     if (auto* Shadow = FTourLookDev::AttachCarGroundingShadow(Body.Get()))
     {
-        // M_ContactAO was authored for a 270 x 164 cm footprint centered at +5 cm.
-        const auto& Layout = Body->Layout();
-        const double Stretch = Layout.Base() / KestrelLayout.Base();
-        Shadow->SetRelativeScale3D(FVector(1., Layout.HalfTrack / KestrelLayout.HalfTrack, Stretch));
-        Shadow->SetRelativeLocation(FVector((Layout.Front - Layout.Rear) * .5 - 3. * Stretch, 0., -50.));
+        FTourLookDev::ApplyCarGroundingFootprint(Shadow, Body->Vehicle().ContactFootprint);
     }
     const double TilesAndPlanStartS = FPlatformTime::Seconds();
     const bool bTilesAlreadyCached = IsValid(Circuit) && Circuit->GetCachedTiles().IsValid();

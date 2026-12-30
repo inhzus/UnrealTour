@@ -7,8 +7,12 @@ Run after BuildShowroomGallery.py:
   UnrealEditor-Cmd.exe UnrealTour.uproject -nullrhi -nosound -unattended -nosplash -nop4 \
       -run=pythonscript -script=Tools/ImportShowroomGallery.py
 """
+import os
 from pathlib import Path
+import sys
 import unreal as u
+
+SHOWROOM_FLOOR_ONLY = os.environ.get("SHOWROOM_FLOOR_ONLY") == "1"
 
 ROOT = Path(__file__).resolve().parents[1]
 FBX = ROOT / "Saved" / "ShowroomGallery" / "SM_ShowroomGallery.fbx"
@@ -119,12 +123,15 @@ return concrete * (1.0 - 0.34 * seam);
 ), "BASE_COLOR")
 
 output(custom(
-    mat_floor, -440, 20, "Satin honed concrete roughness",
+    mat_floor, -440, 20, "Satin honed concrete roughness (Visuals 3.2A continuous HWRT band)",
     """
 float2 f = abs(frac(UV + 0.5) - 0.5);
 float seam = 1.0 - smoothstep(0.003, 0.011, min(f.x, f.y));
-float r = 0.29 + (Macro - 0.5) * 0.08 + (Fine - 0.5) * 0.04 + seam * 0.34;
-return clamp(r, 0.22, 0.70);
+// Visuals 3.2A: Keep 100% of honed basalt slab faces cleanly inside the Showroom HWRT band
+// (< ShowroomMaxRoughnessToTraceReflections = 0.28) so trowel variation never straddles the
+// HWRT/RadianceCache cutoff, while preserving a restrained satin honed concrete finish (0.232..0.274).
+float slabR = clamp(0.256 + (Macro - 0.5) * 0.032 + (Fine - 0.5) * 0.016, 0.232, 0.274);
+return lerp(slabR, 0.58, seam);
 """, 1, UV=uv, Fine=(fine_t, "R"), Macro=(macro_t, "R"),
 ), "ROUGHNESS")
 
@@ -140,6 +147,9 @@ return normalize(float3(nx, ny, 1.0));
 """, 3, Fine=(fine_t, "R"), Macro=(macro_t, "R"),
 ), "NORMAL")
 save(mat_floor)
+if SHOWROOM_FLOOR_ONLY:
+    u.log("[Visuals32A] SHOWROOM_FLOOR_ONLY=1 complete (M_ShowroomFloor updated cleanly).")
+    sys.exit(0)
 
 # ------------------------------------------------------- 1. M_GalleryConcrete
 # Calm museum-grade architectural warm-grey limestone for piers, plinth, roof & backdrop wall.

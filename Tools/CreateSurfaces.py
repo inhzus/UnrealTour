@@ -5,6 +5,7 @@ import sys
 import unreal as u
 
 HEADLIGHT_HALO_ONLY = os.environ.get("HEADLIGHT_HALO_ONLY") == "1"
+CONTACT_AO_ONLY = os.environ.get("CONTACT_AO_ONLY") == "1"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "Vehicle"))
 import VehicleWetnessHelper as vwet
@@ -141,6 +142,146 @@ if HEADLIGHT_HALO_ONLY:
     build_headlight_halo()
     sys.exit(0)
 
+def build_contact_ao():
+    global mat
+    # Visuals 3.2A: Under-chassis contact ambient occlusion, four-tire grounding shadow,
+    # and wet-asphalt indirect specular damping decal.
+    # Uses DBM_Translucent (with Normal unconnected so asphalt aggregate stays crisp) to:
+    #   1) Darken BaseColor toward ShadowTint identically to legacy stain darkening
+    #   2) Raise GBuffer Roughness above Epic MaxRoughnessToTraceClamp (0.36) and lower
+    #      dielectric Specular inside the under-chassis cavity when road is wet, eliminating
+    #      bright overcast sky puddle reflections beneath splitters, floorpans, and diffusers
+    #      with 0 MB RT pool growth and without re-enabling ShortRangeAO=1.
+    #   3) Parameterize exact per-vehicle chassis floorpan & 4-wheel footprint in 1:1 CG-local cm
+    #      across the 580 cm (U -> +X) x 300 cm (V -> +Y) decal box.
+    mat = material("M_ContactAO")
+    mat.set_editor_property("material_domain", u.MaterialDomain.MD_DEFERRED_DECAL)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("two_sided", False)
+
+    uv_ao = node("TextureCoordinate", -1160, 0)
+    ao_strength = scalar("AOStrength", 1.0, -1160, 140)
+    ao_tint = node("VectorParameter", -1160, -260, parameter_name="ShadowTint",
+                   default_value=u.LinearColor(0.015, 0.018, 0.022, 1.0))
+    # Per-vehicle physical footprint in CG-local cm (defaults match legacy Huracan/Kestrel envelope).
+    # AppendVector(RGB, A) passes explicit float4 into Custom HLSL (pin "" on VectorParameter is float3).
+    core_bounds = node("VectorParameter", -1160, 280, parameter_name="ChassisCoreBounds",
+                       default_value=u.LinearColor(14.0, 180.0, 72.0, 26.0))
+    core_bounds4 = node("AppendVector", -900, 280)
+    wire(core_bounds, core_bounds4, "A", "")
+    wire(core_bounds, core_bounds4, "B", "A")
+
+    axle_layout = node("VectorParameter", -1160, 440, parameter_name="AxleLayout",
+                       default_value=u.LinearColor(138.0, -132.0, 82.0, 31.0))
+    axle_layout4 = node("AppendVector", -900, 440)
+    wire(axle_layout, axle_layout4, "A", "")
+    wire(axle_layout, axle_layout4, "B", "A")
+
+    tire_skirt = node("VectorParameter", -1160, 600, parameter_name="TireAndSkirt",
+                      default_value=u.LinearColor(16.5, 10.0, 1.0, 0.22))
+    tire_skirt4 = node("AppendVector", -900, 600)
+    wire(tire_skirt, tire_skirt4, "A", "")
+    wire(tire_skirt, tire_skirt4, "B", "A")
+
+    mpc_wet = node("CollectionParameter", -1160, 780, collection=weather_mpc, parameter_name="GlobalWetness")
+    mpc_show = node("CollectionParameter", -1160, 880, collection=weather_mpc, parameter_name="ShowroomMask")
+
+    output(ao_tint, "BASE_COLOR")
+    output(node("Constant", -520, -240, r=0.0), "METALLIC")
+
+    # Returns float4(opacity, roughness, specular, wetCoreMask)
+    ao_eval = custom(-520, 60, "Visuals 3.2A Per-Chassis Contact AO & Wet-Specular Cavity Damping", """
+// Car-local coordinates in cm relative to decal box center (580 cm length x 300 cm width)
+float2 p = (UV - 0.5) * float2(580.0, 300.0);
+
+float coreCenterX = CoreBounds.r;
+float coreHalfL   = max(CoreBounds.g, 60.0);
+float coreHalfW   = max(CoreBounds.b, 40.0);
+float coreRad     = clamp(CoreBounds.a, 8.0, min(coreHalfL, coreHalfW) * 0.45);
+
+float frontAxleX  = AxleData.r;
+float rearAxleX   = AxleData.g;
+float halfTrack   = max(AxleData.b, 45.0);
+float tireHalfL   = max(AxleData.a, 16.0);
+float tireHalfW   = max(TireSkirt.r, 10.0);
+float skirtPad    = clamp(TireSkirt.g, 4.0, 22.0);
+float wetDamp     = saturate(TireSkirt.b);
+float wetBoost    = clamp(TireSkirt.a, 0.0, 0.30);
+
+// 1) Tight underbody floorpan/splitter/diffuser occlusion core
+float2 pCore = p - float2(coreCenterX, 0.0);
+float2 coreHalf = float2(coreHalfL, coreHalfW);
+float2 qc = abs(pCore) - (coreHalf - coreRad);
+float dCore = length(max(qc, 0.0)) + min(max(qc.x, qc.y), 0.0) - coreRad;
+float coreMask = 1.0 - smoothstep(-8.0, 14.0, dCore);
+float coreAO = coreMask * 0.74;
+
+// 2) Subtle hemispherical sky-occlusion skirt tucked under sills & splitter edge
+float2 skirtHalf = coreHalf + float2(skirtPad * 0.65, skirtPad);
+float skirtRad = coreRad + 6.0;
+float2 qs = abs(pCore) - (skirtHalf - skirtRad);
+float dSkirt = length(max(qs, 0.0)) + min(max(qs.x, qs.y), 0.0) - skirtRad;
+float skirtAO = (1.0 - smoothstep(-6.0, 20.0, dSkirt)) * 0.16;
+
+// 3) Four exact per-chassis tire contact patch crevices
+float2 tFL = (p - float2(frontAxleX, -halfTrack)) / float2(tireHalfL, tireHalfW);
+float2 tFR = (p - float2(frontAxleX,  halfTrack)) / float2(tireHalfL, tireHalfW);
+float2 tRL = (p - float2(rearAxleX,  -halfTrack)) / float2(tireHalfL * 1.06, tireHalfW * 1.06);
+float2 tRR = (p - float2(rearAxleX,   halfTrack)) / float2(tireHalfL * 1.06, tireHalfW * 1.06);
+
+float dTire = min(min(length(tFL), length(tFR)), min(length(tRL), length(tRR)));
+float tireCore = (1.0 - smoothstep(0.24, 0.88, dTire)) * 0.84;
+float tireSkirt = (1.0 - smoothstep(0.50, 1.42, dTire)) * 0.20;
+
+// Combine occlusions physically via complementary transmission: 1 - prod(1 - ao_i)
+float trans = (1.0 - coreAO) * (1.0 - skirtAO) * (1.0 - tireCore) * (1.0 - tireSkirt);
+float combined = 1.0 - trans;
+
+// Smooth fade to zero near decal box boundary to prevent any hard rectangular clipping
+float2 edge = smoothstep(0.0, 0.12, UV) * smoothstep(0.0, 0.12, 1.0 - UV);
+float edgeMask = edge.x * edge.y;
+
+float showMask = saturate(ShowMask);
+float effWet = saturate(GlobalWet) * showMask * wetDamp;
+float cavityMask = max(coreMask, 1.0 - smoothstep(0.30, 0.95, dTire));
+
+// Preserve exact 0.58 baseline opacity in Showroom & Dry Clear; in Wet/HeavyRain boost inner
+// cavity occlusion smoothly up to 0.80 so DBM_Translucent drives wet puddle roughness well
+// above Epic MaxRoughnessToTraceClamp (0.36) and kills bright overcast sky bleed under cars.
+float peakScale = 0.58 + wetBoost * effWet * cavityMask;
+float outOpacity = saturate(combined * edgeMask * Strength * peakScale);
+
+// GBuffer Roughness & Specular targets:
+//   - Showroom (showMask=0): subtle 0.48 roughness / 0.26 specular (no matte cutout ring)
+//   - Dry track (effWet=0):  0.84 roughness / 0.28 specular (matches dry SMA tarmac)
+//   - Wet track (effWet=1):  0.94 roughness / 0.02 specular (kills sky puddle reflection under car)
+float dryRough = lerp(0.48, 0.84, showMask);
+float outRough = lerp(dryRough, 0.94, effWet);
+float drySpec  = lerp(0.26, 0.28, showMask);
+float outSpec  = lerp(drySpec, 0.02, effWet);
+
+return float4(outOpacity, outRough, outSpec, effWet * cavityMask);
+""", 4, UV=uv_ao, Strength=ao_strength, CoreBounds=core_bounds4, AxleData=axle_layout4,
+        TireSkirt=tire_skirt4, GlobalWet=mpc_wet, ShowMask=mpc_show)
+
+    op_mask = node("ComponentMask", -160, 0, r=True, g=False, b=False, a=False)
+    wire(ao_eval, op_mask, "")
+    output(op_mask, "OPACITY")
+
+    rough_mask = node("ComponentMask", -160, 120, r=False, g=True, b=False, a=False)
+    wire(ao_eval, rough_mask, "")
+    output(rough_mask, "ROUGHNESS")
+
+    spec_mask = node("ComponentMask", -160, 240, r=False, g=False, b=True, a=False)
+    wire(ao_eval, spec_mask, "")
+    output(spec_mask, "SPECULAR")
+    save()
+
+if CONTACT_AO_ONLY:
+    build_contact_ao()
+    u.log("[Visuals32A] CONTACT_AO_ONLY=1 complete (M_ContactAO updated cleanly).")
+    sys.exit(0)
+
 # Shared clear-coat surface used by trackside venue trim, architectural glass, and lights.
 mat = material("M_Car")
 mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
@@ -269,64 +410,7 @@ return outOp;
 output(opacity_expr, "OPACITY")
 save()
 
-# Under-chassis contact ambient occlusion & four-tire grounding shadow decal.
-# Uses DBM_Stain (multiplicative GBuffer BaseColor darkening) so underlying asphalt
-# aggregate, painted white lines, and kerbs remain crisp while grounding the car heavily.
-# UV maps directly to car-local footprint: 580 cm length (U -> +X) x 300 cm width (V -> +Y)
-# centered at car X = +2 cm, Y = 0 cm.
-mat = material("M_ContactAO")
-mat.set_editor_property("material_domain", u.MaterialDomain.MD_DEFERRED_DECAL)
-mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MODULATE)
-mat.set_editor_property("two_sided", False)
-
-uv_ao = node("TextureCoordinate", -960, 0)
-ao_strength = scalar("AOStrength", 1.0, -960, 220)
-ao_tint = node("VectorParameter", -960, -220, parameter_name="ShadowTint",
-               default_value=u.LinearColor(0.025, 0.028, 0.034, 1.0))
-
-output(ao_tint, "BASE_COLOR")
-
-ao_mask = custom(-520, 60, "Under-chassis and 4-tire contact AO SDF", """
-// Car-local coordinates in cm relative to decal center (X=+2, Y=0)
-float2 p = (UV - 0.5) * float2(580.0, 300.0);
-
-// 1) Tight underbody floorpan/diffuser/splitter occlusion core (Item 237: pulled forward
-//    by 28 cm behind rear axle so moving decals never project dark trails past the diffuser)
-float2 pCore = p - float2(14.0, 0.0);
-float2 coreHalf = float2(180.0, 72.0);
-float coreRad = 26.0;
-float2 qc = abs(pCore) - (coreHalf - coreRad);
-float dCore = length(max(qc, 0.0)) + min(max(qc.x, qc.y), 0.0) - coreRad;
-float coreAO = (1.0 - smoothstep(-8.0, 14.0, dCore)) * 0.72;
-
-// 2) Subtle hemispherical sky-occlusion skirt tucked tightly under sills & rear bumper
-float2 pSkirt = p - float2(18.0, 0.0);
-float2 skirtHalf = float2(186.0, 78.0);
-float skirtRad = 32.0;
-float2 qs = abs(pSkirt) - (skirtHalf - skirtRad);
-float dSkirt = length(max(qs, 0.0)) + min(max(qs.x, qs.y), 0.0) - skirtRad;
-float skirtAO = (1.0 - smoothstep(-6.0, 20.0, dSkirt)) * 0.16;
-
-// 3) Four tight tire contact patch crevices (Front X=+138, Rear X=-132, Track Y=+/-82)
-float2 tFL = (p - float2( 138.0, -82.0)) / float2(30.0, 16.0);
-float2 tFR = (p - float2( 138.0,  82.0)) / float2(30.0, 16.0);
-float2 tRL = (p - float2(-132.0, -82.0)) / float2(32.0, 17.0);
-float2 tRR = (p - float2(-132.0,  82.0)) / float2(32.0, 17.0);
-
-float dTire = min(min(length(tFL), length(tFR)), min(length(tRL), length(tRR)));
-float tireCore = (1.0 - smoothstep(0.24, 0.85, dTire)) * 0.82;
-float tireSkirt = (1.0 - smoothstep(0.50, 1.40, dTire)) * 0.20;
-
-// Combine occlusions physically via complementary transmission: 1 - prod(1 - ao_i)
-float trans = (1.0 - coreAO) * (1.0 - skirtAO) * (1.0 - tireCore) * (1.0 - tireSkirt);
-float combined = 1.0 - trans;
-
-// Smooth fade to zero near decal box boundary to prevent any hard rectangular clipping
-float2 edge = smoothstep(0.0, 0.12, UV) * smoothstep(0.0, 0.12, 1.0 - UV);
-return saturate(combined * edge.x * edge.y * Strength) * 0.58;
-""", 1, UV=uv_ao, Strength=ao_strength)
-output(ao_mask, "OPACITY")
-save()
+build_contact_ao()
 
 mat = material("M_Track")
 pos = node("WorldPosition",-2390,0)

@@ -2044,6 +2044,17 @@ void ATourCarBody::UpdateContactAOStrength(double CameraDistanceCm, float DeltaS
 				}
 			}
 			ContactAOMID = MID;
+			if (!bContactFootprintSynced && MID)
+			{
+				const TourVehicleRegistry::FTourContactFootprintSpec& Fp = Vehicle().ContactFootprint;
+				MID->SetVectorParameterValue(TEXT("ChassisCoreBounds"), FLinearColor(
+					Fp.CoreCenterXCm, Fp.CoreHalfLengthCm, Fp.CoreHalfWidthCm, Fp.CoreCornerRadiusCm));
+				MID->SetVectorParameterValue(TEXT("AxleLayout"), FLinearColor(
+					Fp.FrontAxleXCm, Fp.RearAxleXCm, Fp.HalfTrackCm, Fp.TirePatchHalfLengthCm));
+				MID->SetVectorParameterValue(TEXT("TireAndSkirt"), FLinearColor(
+					Fp.TirePatchHalfWidthCm, Fp.SkirtPaddingCm, Fp.WetSpecularDamp, Fp.WetCoreOpacityBoost));
+				bContactFootprintSynced = true;
+			}
 		}
 	}
 	if (!MID)

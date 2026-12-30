@@ -1610,9 +1610,7 @@ void ATourMenuStage::EnsurePreviewCar(const TourMenu::FVehicleEntry& Vehicle)
     TourMenuStageInternal::ApplyShowroomChannelsToActor(PreviewCar);
     if (UDecalComponent* Shadow = FTourLookDev::AttachCarGroundingShadow(PreviewCar))
     {
-        const double Stretch = Layout.Base() / KestrelLayout.Base();
-        Shadow->SetRelativeScale3D(FVector(1., Layout.HalfTrack / KestrelLayout.HalfTrack, Stretch));
-        Shadow->SetRelativeLocation(FVector((Layout.Front - Layout.Rear) * 0.5 - 3. * Stretch, 0., -50.));
+        FTourLookDev::ApplyCarGroundingFootprint(Shadow, PreviewCar->Vehicle().ContactFootprint);
     }
     BuildPreviewCarLodProxies();
     ApplyShowroomVisibility();

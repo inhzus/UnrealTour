@@ -26,6 +26,7 @@
 #include "TourManual.h"
 #include "TourAtmosphereTypes.h"
 #include "TourSettings.h"
+#include "Rendering/TourLookDev.h"
 #include "Rendering/TourPerfOverlay.h"
 #include "Audio/TourSound.h"
 #include "HUD/TourSlatePauseMenu.h"
@@ -668,6 +669,7 @@ private:
     // --- Camera & Vehicle Runtime State ---
     FTourChaseCamera Chase;
     FTourTvDirector TvDirector;
+    mutable TourLookDev::FTourAtmosphereRecipeCache CameraAtmosphereRecipeCache;
     bool bTvBroadcastCamera = false;
     bool bPendingTvForceCutNextRig = false;
     double TvLosCheckAccumS = 0.0;

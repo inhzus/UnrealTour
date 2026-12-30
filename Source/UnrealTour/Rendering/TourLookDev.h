@@ -15,6 +15,7 @@ class USkyLightComponent;
 class UVolumetricCloudComponent;
 class UWorld;
 struct FPostProcessSettings;
+namespace TourVehicleRegistry { struct FTourContactFootprintSpec; }
 
 namespace TourLookDev
 {
@@ -125,6 +126,25 @@ namespace TourLookDev
 		// Phase 2 reserved read-only thermal metadata (unused by Phase 1 physics)
 		float AmbientTempC = 25.0f;
 		float TrackTempC = 35.0f;
+	};
+
+	// Visuals 3.2A: Per-generation atmosphere recipe cache avoiding redundant per-frame
+	// FTourLookDev::BuildAtmosphereRecipe() evaluations inside ATourDriver::CalcCamera().
+	struct UNREALTOUR_API FTourAtmosphereRecipeCache
+	{
+		bool bValid = false;
+		TourTrackRegistry::ETourCircuitId CircuitId = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
+		TourAtmosphere::FTourResolvedAtmosphere Atmosphere;
+		bool bCloudsVisible = true;
+		uint64 BuildCount = 0;
+		FTourAtmosphereRecipe CachedRecipe;
+
+		const FTourAtmosphereRecipe& Resolve(
+			TourTrackRegistry::ETourCircuitId InCircuitId,
+			const TourAtmosphere::FTourResolvedAtmosphere& InAtmosphere,
+			bool bInCloudsVisible);
+
+		void Invalidate() { bValid = false; }
 	};
 }
 
@@ -411,6 +431,14 @@ public:
 	 * beneath the vehicle footprint, and prevents decal projection onto the car itself.
 	 */
 	static UDecalComponent* AttachCarGroundingShadow(AActor* CarActor);
+
+	/**
+	 * Visuals 3.2A: Configures M_ContactAO decal placement (1:1 CG-local cm) and pushes
+	 * per-vehicle chassis footprint + wet-specular cavity damping parameters onto its MID.
+	 */
+	static void ApplyCarGroundingFootprint(
+		UDecalComponent* Decal,
+		const TourVehicleRegistry::FTourContactFootprintSpec& Footprint);
 
 	/**
 	 * Shows or hides every volumetric cloud component in the world.

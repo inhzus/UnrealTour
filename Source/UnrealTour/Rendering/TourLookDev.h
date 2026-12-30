@@ -148,6 +148,10 @@ public:
 	static constexpr int32 RainVolumetricFogEpicGridPixelSize = 16;        // Epic GridPixelSize=16 (low 4K cost)
 	static constexpr int32 RainVolumetricFogUltraGridPixelSize = 12;       // Ultra GridPixelSize=12
 	static constexpr int32 RainVolumetricFogGridSizeZ = 64;
+	// Perf 2.2 Wave 2.2A (A3): Preserve 100% HWRT glossy reflections on hero car paint/glass/wheels
+	// (roughness <= 0.23) and honed concrete floor core (0.24-0.28), while routing rough outer concrete
+	// (> 0.28) to Lumen Radiance Cache instead of full 4K HWRT glossy traces.
+	static constexpr float ShowroomMaxRoughnessToTraceReflections = 0.28f;
 
 	/**
 	 * Item 458 M4: Pure rain-only VolumetricFog gate.
@@ -181,7 +185,8 @@ public:
 		const TourLookDev::FTourAtmosphereRecipe& BaseRecipe,
 		float FlashAlpha,
 		bool bCloudsVisible,
-		bool bInShowroom);
+		bool bInShowroom,
+		USkyLightComponent* InSkyLight = nullptr);
 
 	static int32 ResolveDlssPresetForMode(TourSettings::EUpscaler Mode);
 	static int32 ResolveDlssRRPreset(bool bRayReconstruction);

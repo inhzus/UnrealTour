@@ -2426,18 +2426,27 @@ void ATourTireEffectsManager::SyncSunLighting(UWorld* World)
 
 	FVector SunDir(0.45, -0.35, 0.82);
 	FLinearColor SunCol(1.0f, 0.96f, 0.88f, 1.0f);
-	bool bFoundSun = false;
-	for (TActorIterator<AActor> It(World); It; ++It)
+	const UDirectionalLightComponent* Sun = CachedSunLight.Get();
+	if (!IsValid(Sun))
 	{
-		if (const UDirectionalLightComponent* Sun = It->FindComponentByClass<UDirectionalLightComponent>())
+		Sun = nullptr;
+		for (TActorIterator<AActor> It(World); It; ++It)
 		{
-			SunDir = (-Sun->GetForwardVector()).GetSafeNormal(1e-4, SunDir);
-			const float LuxScale = FMath::Clamp(Sun->Intensity / 11.4f, 0.08f, 1.25f);
-			SunCol = Sun->GetLightColor() * LuxScale;
-			SunCol.A = 1.0f;
-			bFoundSun = true;
-			break;
+			if (UDirectionalLightComponent* FoundSun = It->FindComponentByClass<UDirectionalLightComponent>())
+			{
+				CachedSunLight = FoundSun;
+				Sun = FoundSun;
+				break;
+			}
 		}
+	}
+	const bool bFoundSun = (Sun != nullptr);
+	if (bFoundSun)
+	{
+		SunDir = (-Sun->GetForwardVector()).GetSafeNormal(1e-4, SunDir);
+		const float LuxScale = FMath::Clamp(Sun->Intensity / 11.4f, 0.08f, 1.25f);
+		SunCol = Sun->GetLightColor() * LuxScale;
+		SunCol.A = 1.0f;
 	}
 
 	FLinearColor SkyTint(0.42f, 0.50f, 0.62f, 1.0f);
@@ -2601,6 +2610,8 @@ void UTourTireEffectsSubsystem::Deinitialize()
 		Manager->Destroy();
 	}
 	Manager = nullptr;
+	CachedCarBodies.Reset();
+	AttachedActorsScratch.Reset();
 	Super::Deinitialize();
 }
 
@@ -2781,14 +2792,23 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 
 		ATourCarBody* AttachedCarBody = nullptr;
 		{
-			TArray<AActor*> Attached;
-			D->GetAttachedActors(Attached, true, false);
-			for (AActor* Child : Attached)
+			const uint32 DriverUid = D->GetUniqueID();
+			if (TWeakObjectPtr<ATourCarBody>* CachedBody = CachedCarBodies.Find(DriverUid); CachedBody && CachedBody->IsValid())
 			{
-				if (ATourCarBody* CarBody = Cast<ATourCarBody>(Child))
+				AttachedCarBody = CachedBody->Get();
+			}
+			else
+			{
+				AttachedActorsScratch.Reset();
+				D->GetAttachedActors(AttachedActorsScratch, true, false);
+				for (AActor* Child : AttachedActorsScratch)
 				{
-					AttachedCarBody = CarBody;
-					break;
+					if (ATourCarBody* CarBody = Cast<ATourCarBody>(Child))
+					{
+						AttachedCarBody = CarBody;
+						CachedCarBodies.Add(DriverUid, CarBody);
+						break;
+					}
 				}
 			}
 		}

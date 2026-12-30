@@ -131,6 +131,10 @@ private:
     bool bShowroomVisible = true;
     bool bShowroomVisibilityApplied = false;
     bool bCloudShadowsDisabledForShowroom = false;
+    bool bShowroomSpgSinkActive = false;
+    TWeakObjectPtr<class UVolumetricCloudComponent> CachedWorldClouds;
+    TWeakObjectPtr<class USkyLightComponent> CachedWorldSkyLight;
+    TWeakObjectPtr<class UDirectionalLightComponent> CachedWorldSun;
     double StageClock = 0.;
     double ManualOrbitHoldUntil = 0.;
     float PreviewYaw = -26.f;

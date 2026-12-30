@@ -82,10 +82,10 @@ namespace
 			return;
 		}
 		IConsoleManager& Console = IConsoleManager::Get();
-		const IConsoleVariable* SgShadow = Console.FindConsoleVariable(TEXT("sg.ShadowQuality"));
-		const IConsoleVariable* SgAA = Console.FindConsoleVariable(TEXT("sg.AntiAliasingQuality"));
-		const IConsoleVariable* SgGI = Console.FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
-		const IConsoleVariable* SgTex = Console.FindConsoleVariable(TEXT("sg.TextureQuality"));
+		static const IConsoleVariable* SgShadow = Console.FindConsoleVariable(TEXT("sg.ShadowQuality"));
+		static const IConsoleVariable* SgAA = Console.FindConsoleVariable(TEXT("sg.AntiAliasingQuality"));
+		static const IConsoleVariable* SgGI = Console.FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
+		static const IConsoleVariable* SgTex = Console.FindConsoleVariable(TEXT("sg.TextureQuality"));
 
 		const int32 CurShadow = SgShadow ? FMath::Clamp(SgShadow->GetInt(), 0, 4) : 3;
 		const int32 CurAA = SgAA ? FMath::Clamp(SgAA->GetInt(), 0, 4) : 3;
@@ -107,14 +107,19 @@ namespace
 			if (GCurrentInShowroom) MaxTsr = FMath::Min(MaxTsr, ShowroomTsrHistoryScreenPercentage);
 			if (GCurrentDlssActive) MaxTsr = FMath::Min(MaxTsr, 100);
 
-			if (const IConsoleVariable* V = Console.FindConsoleVariable(TEXT("r.Shadow.Virtual.MaxPhysicalPages")))
-				bCapDrifted |= (CanModifyScalabilityCvar(V) && V->GetInt() > MaxVsm);
-			if (const IConsoleVariable* V = Console.FindConsoleVariable(TEXT("r.TSR.History.ScreenPercentage")))
-				bCapDrifted |= (CanModifyScalabilityCvar(V) && V->GetInt() > MaxTsr);
-			if (const IConsoleVariable* V = Console.FindConsoleVariable(TEXT("r.LumenScene.SurfaceCache.AtlasSize")))
-				bCapDrifted |= (CanModifyScalabilityCvar(V) && V->GetInt() > B.MaxLumenSurfaceCacheAtlasSize);
-			if (const IConsoleVariable* V = Console.FindConsoleVariable(TEXT("r.Streaming.PoolSize")))
-				bCapDrifted |= (CanModifyCodeCvar(V) && V->GetInt() > B.MaxStreamingPoolSizeMB);
+			static const IConsoleVariable* VsmPagesVar = Console.FindConsoleVariable(TEXT("r.Shadow.Virtual.MaxPhysicalPages"));
+			static const IConsoleVariable* TsrHistVar = Console.FindConsoleVariable(TEXT("r.TSR.History.ScreenPercentage"));
+			static const IConsoleVariable* LumenAtlasVar = Console.FindConsoleVariable(TEXT("r.LumenScene.SurfaceCache.AtlasSize"));
+			static const IConsoleVariable* StreamPoolVar = Console.FindConsoleVariable(TEXT("r.Streaming.PoolSize"));
+
+			if (VsmPagesVar)
+				bCapDrifted |= (CanModifyScalabilityCvar(VsmPagesVar) && VsmPagesVar->GetInt() > MaxVsm);
+			if (TsrHistVar)
+				bCapDrifted |= (CanModifyScalabilityCvar(TsrHistVar) && TsrHistVar->GetInt() > MaxTsr);
+			if (LumenAtlasVar)
+				bCapDrifted |= (CanModifyScalabilityCvar(LumenAtlasVar) && LumenAtlasVar->GetInt() > B.MaxLumenSurfaceCacheAtlasSize);
+			if (StreamPoolVar)
+				bCapDrifted |= (CanModifyCodeCvar(StreamPoolVar) && StreamPoolVar->GetInt() > B.MaxStreamingPoolSizeMB);
 		}
 
 		if (bOverrideChanged)

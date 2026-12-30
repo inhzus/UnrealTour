@@ -1022,7 +1022,9 @@ void ATourMenuStage::ConfigureStudioLights()
     {
         StudioOverhead->SetRelativeLocation(FVector(0., ShowroomOffsetY, 455.));
         StudioOverhead->SetRelativeRotation(FRotator(-90.f, float(TourMenuStageInternal::ShowroomRigYawDeg), 0.f));
-        StudioOverhead->SetAttenuationRadius(1000.f);
+        // Perf 2.2 Wave 2.2A (A3): Tightened from 1000 -> 780 cm (car far bumper is ~519 cm from overhead
+        // softbox) so outer gallery walls outside the hero floor halo skip LTC area-light evaluation.
+        StudioOverhead->SetAttenuationRadius(780.f);
         StudioOverhead->SetSourceWidth(620.f);
         StudioOverhead->SetSourceHeight(200.f);
         StudioOverhead->SetBarnDoorAngle(52.f);
@@ -1042,7 +1044,7 @@ void ATourMenuStage::ConfigureStudioLights()
     if (StudioKey)
     {
         AimAt(StudioKey, ToStage(FVector(460., -580., 230.)), CarMid + TourMenuStageInternal::RotateShowroomOffset(FVector(15., 0., 8.)));
-        StudioKey->SetAttenuationRadius(1150.f);
+        StudioKey->SetAttenuationRadius(1020.f);
         StudioKey->SetSourceWidth(580.f);
         StudioKey->SetSourceHeight(180.f);
         StudioKey->SetBarnDoorAngle(54.f);
@@ -1059,7 +1061,7 @@ void ATourMenuStage::ConfigureStudioLights()
     if (StudioRim)
     {
         AimAt(StudioRim, ToStage(FVector(-430., 390., 385.)), CarMid + TourMenuStageInternal::RotateShowroomOffset(FVector(-20., 0., 22.)));
-        StudioRim->SetAttenuationRadius(1150.f);
+        StudioRim->SetAttenuationRadius(920.f);
         StudioRim->SetSourceWidth(540.f);
         StudioRim->SetSourceHeight(105.f);
         StudioRim->SetBarnDoorAngle(44.f);
@@ -1104,37 +1106,40 @@ void ATourMenuStage::ApplyShowroomWorldCloudShadows(bool bEnableCloudShadows)
 {
     UWorld* World = GetWorld();
     if (!World) return;
-    bool bWorldCloudsVisible = true;
-    for (TActorIterator<AActor> It(World); It; ++It)
+
+    if (!CachedWorldClouds.IsValid() || !CachedWorldSkyLight.IsValid() || !CachedWorldSun.IsValid())
     {
-        if (UVolumetricCloudComponent* Clouds = It->FindComponentByClass<UVolumetricCloudComponent>())
+        for (TActorIterator<AActor> It(World); It; ++It)
         {
-            bWorldCloudsVisible = Clouds->IsVisible();
-            break;
+            AActor* Actor = *It;
+            if (!Actor) continue;
+            if (!CachedWorldClouds.IsValid())   CachedWorldClouds   = Actor->FindComponentByClass<UVolumetricCloudComponent>();
+            if (!CachedWorldSkyLight.IsValid()) CachedWorldSkyLight = Actor->FindComponentByClass<USkyLightComponent>();
+            if (!CachedWorldSun.IsValid())      CachedWorldSun      = Actor->FindComponentByClass<UDirectionalLightComponent>();
+            if (CachedWorldClouds.IsValid() && CachedWorldSkyLight.IsValid() && CachedWorldSun.IsValid()) break;
         }
     }
+
+    // Keep outdoor UVolumetricCloudComponent visible so the Showroom's overhead glass skylight
+    // retains real sky clouds, while disabling leaked SkyLight CloudAO & Sun cloud shadows indoors.
+    const bool bWorldCloudsVisible = !CachedWorldClouds.IsValid() || CachedWorldClouds->IsVisible();
     const bool bEffectiveEnable = bEnableCloudShadows && bWorldCloudsVisible;
-    for (TActorIterator<AActor> It(World); It; ++It)
+    if (USkyLightComponent* SkyLight = CachedWorldSkyLight.Get())
     {
-        AActor* Actor = *It;
-        if (!Actor) continue;
-        if (USkyLightComponent* SkyLight = Actor->FindComponentByClass<USkyLightComponent>())
+        const uint32 Target = bEffectiveEnable ? 1u : 0u;
+        if (SkyLight->bCloudAmbientOcclusion != Target)
         {
-            const uint32 Target = bEffectiveEnable ? 1u : 0u;
-            if (SkyLight->bCloudAmbientOcclusion != Target)
-            {
-                SkyLight->bCloudAmbientOcclusion = Target;
-                SkyLight->MarkRenderStateDirty();
-            }
+            SkyLight->bCloudAmbientOcclusion = Target;
+            SkyLight->MarkRenderStateDirty();
         }
-        if (UDirectionalLightComponent* Sun = Actor->FindComponentByClass<UDirectionalLightComponent>())
+    }
+    if (UDirectionalLightComponent* Sun = CachedWorldSun.Get())
+    {
+        const uint32 Target = bEffectiveEnable ? 1u : 0u;
+        if (Sun->bCastCloudShadows != Target)
         {
-            const uint32 Target = bEffectiveEnable ? 1u : 0u;
-            if (Sun->bCastCloudShadows != Target)
-            {
-                Sun->bCastCloudShadows = Target;
-                Sun->MarkRenderStateDirty();
-            }
+            Sun->bCastCloudShadows = Target;
+            Sun->MarkRenderStateDirty();
         }
     }
     bCloudShadowsDisabledForShowroom = !bEnableCloudShadows;
@@ -1278,20 +1283,43 @@ void ATourMenuStage::BuildPreviewCarLodProxies()
     }
 }
 
+namespace
+{
+TAtomic<int32> GActiveShowroomSpgStageCount(0);
+bool GShowroomSpgSinkRegistered = false;
+
+void OnShowroomSpgScalabilitySink()
+{
+    if (GActiveShowroomSpgStageCount.Load() > 0)
+    {
+        ATourMenuStage::AlignShowroomSpgDownsampleToScalabilityTier();
+    }
+}
+
+void EnsureShowroomSpgSinkRegistered()
+{
+    if (!GShowroomSpgSinkRegistered)
+    {
+        GShowroomSpgSinkRegistered = true;
+        IConsoleManager::Get().RegisterConsoleVariableSink_Handle(
+            FConsoleCommandDelegate::CreateStatic(&OnShowroomSpgScalabilitySink));
+    }
+}
+} // namespace
+
 void ATourMenuStage::AlignShowroomSpgDownsampleToScalabilityTier()
 {
-    IConsoleManager& Console = IConsoleManager::Get();
-    IConsoleVariable* SpgDownsample = Console.FindConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"));
+    static IConsoleVariable* SpgDownsample = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"));
     if (!SpgDownsample || ((SpgDownsample->GetFlags() & ECVF_SetByMask) > ECVF_SetByScalability))
     {
         return;
     }
-    const IConsoleVariable* GiAllow = Console.FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow"));
+    static const IConsoleVariable* GiAllow = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow"));
     if (GiAllow && GiAllow->GetInt() == 0)
     {
         return;
     }
-    const IConsoleVariable* SgGi = Console.FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
+    static const IConsoleVariable* SgGi = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
     const int32 GiLevel = SgGi ? FMath::Clamp(SgGi->GetInt(), 0, ScalabilityUltraTierIndex) : ScalabilityEpicTierIndex;
     if (GiLevel < ScalabilityMinLumenGiTierIndex)
     {
@@ -1471,7 +1499,18 @@ void ATourMenuStage::ApplyShowroomVisibility()
 
     if (bShowroomVisible)
     {
+        EnsureShowroomSpgSinkRegistered();
+        if (!bShowroomSpgSinkActive)
+        {
+            ++GActiveShowroomSpgStageCount;
+            bShowroomSpgSinkActive = true;
+        }
         AlignShowroomSpgDownsampleToScalabilityTier();
+    }
+    else if (bShowroomSpgSinkActive)
+    {
+        --GActiveShowroomSpgStageCount;
+        bShowroomSpgSinkActive = false;
     }
 }
 
@@ -1488,6 +1527,11 @@ void ATourMenuStage::SetShowroomVisible(bool bVisible)
 
 void ATourMenuStage::EndPlay(const EEndPlayReason::Type Reason)
 {
+    if (bShowroomSpgSinkActive)
+    {
+        --GActiveShowroomSpgStageCount;
+        bShowroomSpgSinkActive = false;
+    }
     TourMenuStageInternal::StageWeatherStateMap().Remove(this);
     TourMenuStageInternal::RestoreWeatherMpcAfterMenu(GetWorld());
     if (bCloudShadowsDisabledForShowroom)
@@ -1948,7 +1992,6 @@ void ATourMenuStage::Tick(float Dt)
     const bool bSnap = TourMenuStageInternal::IsDeterministicMenuCaptureCmd();
     if (PreviewCar && bShowroomVisible)
     {
-        AlignShowroomSpgDownsampleToScalabilityTier();
         if (!bSnap)
         {
             if (StageClock >= ManualOrbitHoldUntil)

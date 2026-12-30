@@ -349,8 +349,11 @@ namespace TourWeather
 		FVector Rival1PosCm = FVector(0.0, 0.0, -50000.0);
 		FVector3f Rival1VelCmS = FVector3f::ZeroVector;
 		FVector Rival1Fwd = FVector::ForwardVector;
-		FVector ShelterMinCm = FVector(1e9, 1e9, 1e9);
-		FVector ShelterMaxCm = FVector(-1e9, -1e9, -1e9);
+		// Perf 2.2 Wave 2.2A (A2): Use +/- 1e6 cm (10 km, lossless in FVector3f <= 2^24) as the
+		// no-shelter sentinel instead of +/- 1e9 cm so UE 5.9 Niagara never emits precision warnings.
+		static constexpr double NoShelterSentinelCm = 1000000.0;
+		FVector ShelterMinCm = FVector(NoShelterSentinelCm, NoShelterSentinelCm, NoShelterSentinelCm);
+		FVector ShelterMaxCm = FVector(-NoShelterSentinelCm, -NoShelterSentinelCm, -NoShelterSentinelCm);
 		FRainNiagaraSpawnRates SpawnRates;
 	};
 }
@@ -604,6 +607,12 @@ private:
 	TWeakObjectPtr<ATourDriver> CachedPrimaryDriver;
 	TWeakObjectPtr<ATourTrack> CachedTrack;
 	TWeakObjectPtr<UCameraComponent> CachedDriverCamera;
+	// Perf 2.2 Wave 2.2A (A2): Cached atmosphere component pointers eliminate per-frame whole-world
+	// TActorIterator<AActor> scans in ApplyRainVolumetricFog / ApplyStormLightningFlash.
+	TWeakObjectPtr<class UExponentialHeightFogComponent> CachedHeightFog;
+	TWeakObjectPtr<class UDirectionalLightComponent> CachedSunLight;
+	TWeakObjectPtr<class USkyLightComponent> CachedSkyLight;
+	bool bWasStormLightningActive = false;
 	TArray<FCachedVehicleEntry, TInlineAllocator<TourWeather::Constants::MaxCachedVehicles>> CachedVehicles;
 	TArray<AActor*> AttachedActorsScratch;
 	int32 VehicleCacheRefreshCount = 0;

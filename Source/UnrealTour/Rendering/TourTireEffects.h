@@ -537,6 +537,7 @@ private:
 	FLinearColor LastSyncedSunColor = FLinearColor(-1.f, -1.f, -1.f, -1.f);
 	FLinearColor LastSyncedSkyTint  = FLinearColor(-1.f, -1.f, -1.f, -1.f);
 	FVector LastSyncedSunDir        = FVector::ZeroVector;
+	TWeakObjectPtr<class UDirectionalLightComponent> CachedSunLight;
 };
 
 /**
@@ -562,6 +563,8 @@ public:
 private:
 	UPROPERTY(Transient) TObjectPtr<ATourTireEffectsManager> Manager;
 	bool bWasInMenu = false;
+	TMap<uint32, TWeakObjectPtr<class ATourCarBody>> CachedCarBodies;
+	TArray<AActor*> AttachedActorsScratch;
 #if WITH_DEV_AUTOMATION_TESTS
 	bool bVfxShotChecked = false;
 	bool bVfxShotActive = false;

@@ -1531,6 +1531,9 @@ void ATourCarBody::BeginPlay()
 				StaticShell->bOverrideMinLOD = true;
 				StaticShell->MinLOD = TrackShellHeroCloseMinLodIndex;
 				StaticShell->SetForcedLodModel(TrackShellHeroCloseForcedLodModel);
+				// Perf 2.2 Wave 2.2A (A1): r.Lumen.TraceMeshSDFs=0 globally; initialize track shell
+				// DF flag false once at spawn so crossing 30/35 m never triggers useless proxy rebuilds.
+				StaticShell->bAffectDistanceFieldLighting = false;
 				StaticShell->MarkRenderStateDirty();
 			}
 			const int32 BodySlot = StaticShell->GetMaterialIndex(TEXT("BODY"));
@@ -1618,6 +1621,10 @@ void ATourCarBody::BeginPlay()
 				StaticWheels[I]->SetStaticMesh(WheelMeshes[I]);
 				StaticWheels[I]->SetRelativeLocation(CarEntry.WheelLayout.Hub(I));
 				StaticWheels[I]->SetForcedLodModel(bShowroomHeroLOD ? ShowroomHeroForcedLodModel : TrackWheelAutoLodModel);
+				if (!bShowroomHeroLOD)
+				{
+					StaticWheels[I]->bAffectDistanceFieldLighting = false;
+				}
 				const int32 NumWheelSlots = StaticWheels[I]->GetNumMaterials();
 				for (int32 SlotIdx = 0; SlotIdx < NumWheelSlots; ++SlotIdx)
 				{
@@ -2039,7 +2046,13 @@ void ATourCarBody::RefreshGlassSlotMaterial()
 	{
 		return;
 	}
-	const bool bUseOpaque = ShouldUseDistantOpaqueGlass(DetailTier, bHeadlightsBoostedForRain);
+	// Perf 2.2 Wave 2.2A (A1): Never assign foreign M_Coachwork DistantGlassMaterial while
+	// StaticShell is still in the HWRT TLAS (bShellRayTracingEnabled == true); otherwise crossing
+	// the glass swap threshold mid-race introduces a brand-new RT shader and triggers a 20-50 ms
+	// synchronous 36-shader DX12 RTPSO compile+link stall. Once >65 m (!bShellRayTracingEnabled),
+	// opaque DistantGlassMaterial swaps cleanly with zero HWRT/RTPSO involvement.
+	const bool bUseOpaque = ShouldUseDistantOpaqueGlass(DetailTier, bHeadlightsBoostedForRain)
+		&& !bShellRayTracingEnabled;
 	UMaterialInterface* TargetGlass = bUseOpaque
 		? static_cast<UMaterialInterface*>(DistantGlassMaterial.Get())
 		: CloseGlassMaterial.Get();
@@ -2671,7 +2684,6 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 		return;
 	}
 	DetailTier = NewTier;
-	const bool bDistant = (NewTier != ERivalDetailTier::HeroClose);
 	const bool bFar = (NewTier == ERivalDetailTier::DistantFar);
 
 	if (StaticShell && StaticShell->GetStaticMesh())
@@ -2703,11 +2715,6 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 			StaticShell->bCastContactShadow = !bFar;
 			bFlagsChanged = true;
 		}
-		if (bool(StaticShell->bAffectDistanceFieldLighting) != !bDistant)
-		{
-			StaticShell->bAffectDistanceFieldLighting = !bDistant;
-			bFlagsChanged = true;
-		}
 		RefreshGlassSlotMaterial();
 		if (bFlagsChanged && !bProxyDirty)
 		{
@@ -2731,11 +2738,6 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 				}
 			}
 			bool bWheelFlagsChanged = false;
-			if (bool(StaticWheels[I]->bAffectDistanceFieldLighting) != !bDistant)
-			{
-				StaticWheels[I]->bAffectDistanceFieldLighting = !bDistant;
-				bWheelFlagsChanged = true;
-			}
 			if (bool(StaticWheels[I]->bCastContactShadow) != !bFar)
 			{
 				StaticWheels[I]->bCastContactShadow = !bFar;
@@ -2746,7 +2748,7 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 				StaticWheels[I]->MarkRenderStateDirty();
 			}
 		}
-		if (StaticCalipers[I] && StaticCalipers[I]->GetStaticMesh())
+		if (bCalipersVisible && StaticCalipers[I] && StaticCalipers[I]->GetStaticMesh())
 		{
 			const int32 NumBrakeLODs = StaticCalipers[I]->GetStaticMesh()->GetNumLODs();
 			if (NumBrakeLODs > 1)
@@ -2844,20 +2846,31 @@ void ATourCarBody::Tick(float DeltaSeconds)
 	const double DistCm = FVector::Dist(GetActorLocation(), PC->PlayerCameraManager->GetCameraLocation());
 	const double EffectiveDistCm = ComputeFovScaledDistanceCm(DistCm, PC->PlayerCameraManager->GetFOVAngle());
 	const ERivalDetailTier NextTier = ComputeDetailTier(EffectiveDistCm, DetailTier, bShowroomHeroLOD);
-	if (NextTier != DetailTier)
-	{
-		ApplyDetailTier(NextTier);
-	}
 	// Keep shell & wheel HWRT TLAS culling strictly gated on raw world distance (zero TV telephoto TLAS bloat).
+	// Evaluate bNextShellRT BEFORE ApplyDetailTier so RefreshGlassSlotMaterial sees the up-to-date
+	// bShellRayTracingEnabled state and never pushes DistantGlassMaterial into an active HWRT TLAS.
 	const bool bNextShellRT = ComputeShellRayTracingEnabled(DistCm, bShellRayTracingEnabled, bShowroomHeroLOD);
-	if (bNextShellRT != bShellRayTracingEnabled)
+	const bool bShellRTChanged = (bNextShellRT != bShellRayTracingEnabled);
+	const bool bTierChanged = (NextTier != DetailTier);
+	if (bShellRTChanged)
 	{
 		bShellRayTracingEnabled = bNextShellRT;
 		if (StaticShell && bool(StaticShell->bVisibleInRayTracing) != bShellRayTracingEnabled)
 		{
 			StaticShell->bVisibleInRayTracing = bShellRayTracingEnabled;
-			StaticShell->MarkRenderStateDirty();
+			if (!bTierChanged)
+			{
+				StaticShell->MarkRenderStateDirty();
+			}
 		}
+	}
+	if (bTierChanged)
+	{
+		ApplyDetailTier(NextTier);
+	}
+	else if (bShellRTChanged)
+	{
+		RefreshGlassSlotMaterial();
 	}
 	const bool bIsFocusCar = bLastReportedFocusCar
 		|| (GetAttachParentActor() != nullptr && (GetAttachParentActor() == PC->GetPawn() || GetAttachParentActor() == PC->GetViewTarget()));

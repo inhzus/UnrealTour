@@ -1515,7 +1515,6 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SaveGeo->TyreBarriers = Geo.TyreBarriers;
             SaveGeo->TerrainCollision = Geo.TerrainCollision;
             if (!NaniteRes.bLoadedStructures) SaveGeo->Structures = Geo.Structures;
-            if (!NaniteRes.bLoadedStructures) SaveGeo->Structures = Geo.Structures;
 
             Async(EAsyncExecution::ThreadPool, [SaveMask, SaveGeo, MaskHash, GeoHash]()
             {
@@ -1875,7 +1874,6 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SaveGeo->TyreBarriers = Geo.TyreBarriers;
             SaveGeo->TerrainCollision = Geo.TerrainCollision;
             if (!NaniteRes.bLoadedStructures) SaveGeo->Structures = Geo.Structures;
-            SaveGeo->Structures = Geo.Structures;
 
             Async(EAsyncExecution::ThreadPool, [SaveMask, SaveGeo, MaskHash, GeoHash]()
             {

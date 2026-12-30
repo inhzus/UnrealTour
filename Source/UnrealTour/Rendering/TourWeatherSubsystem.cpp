@@ -8,6 +8,9 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -1353,6 +1356,10 @@ void UTourWeatherSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	CachedPrimaryDriver.Reset();
 	CachedTrack.Reset();
 	CachedDriverCamera.Reset();
+	CachedHeightFog.Reset();
+	CachedSunLight.Reset();
+	CachedSkyLight.Reset();
+	bWasStormLightningActive = false;
 	CachedVehicles.Reset();
 	AttachedActorsScratch.Reset();
 	AttachedActorsScratch.Reserve(TourWeather::Constants::AttachedActorsScratchReserve);
@@ -1410,6 +1417,10 @@ void UTourWeatherSubsystem::Deinitialize()
 	CachedPrimaryDriver.Reset();
 	CachedTrack.Reset();
 	CachedDriverCamera.Reset();
+	CachedHeightFog.Reset();
+	CachedSunLight.Reset();
+	CachedSkyLight.Reset();
+	bWasStormLightningActive = false;
 	CachedVehicles.Reset();
 	AttachedActorsScratch.Reset();
 	RestoreAnisotropicMaterialsGate();
@@ -1428,7 +1439,8 @@ void UTourWeatherSubsystem::UpdateAnisotropicMaterialsGate(float GlobalWetness, 
 	bAnisoGateInitialized = true;
 	bAppliedAnisoEnabled = bDesired;
 
-	if (IConsoleVariable* AnisoVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AnisotropicMaterials")))
+	static IConsoleVariable* AnisoVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AnisotropicMaterials"));
+	if (AnisoVar)
 	{
 		if ((AnisoVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode)
 		{
@@ -1454,7 +1466,8 @@ void UTourWeatherSubsystem::RestoreAnisotropicMaterialsGate()
 		bAnisoGateInitialized = false;
 		return;
 	}
-	if (IConsoleVariable* AnisoVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AnisotropicMaterials")))
+	static IConsoleVariable* AnisoVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AnisotropicMaterials"));
+	if (AnisoVar)
 	{
 		if ((AnisoVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && AnisoVar->GetInt() != SavedAnisoValue)
 		{
@@ -2582,6 +2595,30 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		&& FTourLookDev::ShouldEnableRainVolumetricFog(Phase.CurrentState, bInShowroom, ActiveQuality);
 	VisualState.bRainVolumetricFogActive = bWantRainVolFog;
 
+	// Perf 2.2 Wave 2.2A (A2): Cache Fog/Sun/SkyLight components once per world/track so steady-state
+	// ticks never execute whole-world TActorIterator<AActor> scans in ApplyRainVolumetricFog / Lightning.
+	if (!CachedHeightFog.IsValid() || !CachedSunLight.IsValid() || !CachedSkyLight.IsValid())
+	{
+		if (Track)
+		{
+			if (!CachedHeightFog.IsValid()) CachedHeightFog = Track->FindComponentByClass<UExponentialHeightFogComponent>();
+			if (!CachedSunLight.IsValid())  CachedSunLight  = Track->FindComponentByClass<UDirectionalLightComponent>();
+			if (!CachedSkyLight.IsValid())  CachedSkyLight  = Track->FindComponentByClass<USkyLightComponent>();
+		}
+		if (!CachedHeightFog.IsValid() || !CachedSunLight.IsValid() || !CachedSkyLight.IsValid())
+		{
+			for (TActorIterator<AActor> It(World); It; ++It)
+			{
+				AActor* Actor = *It;
+				if (!Actor) continue;
+				if (!CachedHeightFog.IsValid()) CachedHeightFog = Actor->FindComponentByClass<UExponentialHeightFogComponent>();
+				if (!CachedSunLight.IsValid())  CachedSunLight  = Actor->FindComponentByClass<UDirectionalLightComponent>();
+				if (!CachedSkyLight.IsValid())  CachedSkyLight  = Actor->FindComponentByClass<USkyLightComponent>();
+				if (CachedHeightFog.IsValid() && CachedSunLight.IsValid() && CachedSkyLight.IsValid()) break;
+			}
+		}
+	}
+
 	// Apply live dynamic atmosphere lerping with throttled static SkyLight recapture (|dCloud|>=0.12 && dt>=5s).
 	if (VisualState.bDynamicActive && !bInShowroom && !bInCircuitShowcase && SafeDt > 0.0f)
 	{
@@ -2593,22 +2630,31 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 			ElapsedSinceSkyRecaptureS = 0.0f;
 			++SkyRecaptureCount;
 		}
+		TourLookDev::FAtmosphereComponents CachedComps;
+		CachedComps.Sun = CachedSunLight.Get();
+		CachedComps.SkyLight = CachedSkyLight.Get();
+		CachedComps.Fog = CachedHeightFog.Get();
 		FTourLookDev::ApplyAtmosphereRecipeLive(
 			World, CircuitId, LiveRecipe, bCloudsVisible,
-			bDoRecapture, /*bInShowroom=*/false, Phase.CurrentState, {}, ActiveQuality);
+			bDoRecapture, /*bInShowroom=*/false, Phase.CurrentState, CachedComps, ActiveQuality);
 	}
 	else
 	{
 		// Enforce M4 rain-only cropped VolumetricFog gate even on static presets / Showroom / Quality switches.
 		FTourLookDev::ApplyRainVolumetricFog(
-			World, nullptr, nullptr, Phase.CurrentState, bInShowroom || bInCircuitShowcase || bTopDownShowcase, ActiveQuality);
+			World, CachedHeightFog.Get(), CachedSunLight.Get(), Phase.CurrentState,
+			bInShowroom || bInCircuitShowcase || bTopDownShowcase, ActiveQuality);
 	}
 
-	// Apply subtle distant in-cloud sheet lightning modulation during HeavyRain (and cleanly restore when flash ends).
-	if (!bInShowroom && (VisualState.LightningFlashAlpha > 1.e-4f || Phase.CurrentState == ETourResolvedWeatherState::HeavyRain))
+	// Apply subtle distant in-cloud sheet lightning modulation strictly while a flash is active or
+	// on the first frame it ends (zero per-frame HeavyRain overhead between flashes).
+	const bool bFlashNow = !bInShowroom && (VisualState.LightningFlashAlpha > 1.e-4f);
+	if (bFlashNow || bWasStormLightningActive)
 	{
 		FTourLookDev::ApplyStormLightningFlash(
-			World, LiveRecipe, VisualState.LightningFlashAlpha, bCloudsVisible, bInShowroom);
+			World, LiveRecipe, bFlashNow ? VisualState.LightningFlashAlpha : 0.0f,
+			bCloudsVisible, bInShowroom, CachedSkyLight.Get());
+		bWasStormLightningActive = bFlashNow;
 	}
 
 	// Step 20 Hz track wetness PDE when on track and not paused.

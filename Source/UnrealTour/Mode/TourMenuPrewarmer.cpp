@@ -277,6 +277,13 @@ void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId Circu
     Enqueue(TEXT("/Game/Track/ArchKit/Materials/M_MarshalLED_Dynamic.M_MarshalLED_Dynamic"));
     Enqueue(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_WindsockCone.SM_ArchKit_FIA_WindsockCone"));
     Enqueue(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_WindsockMast.SM_ArchKit_FIA_WindsockMast"));
+    // Perf 2.2 Wave 2.2A (A2): Track 2.0-C Wave 2 Dusk emissive/live-signal & Perf 1.4B wet-road LUT assets.
+    Enqueue(TEXT("/Game/Track/ArchKit/Materials/MPC_TrackVenueLighting.MPC_TrackVenueLighting"));
+    Enqueue(TEXT("/Game/Track/ArchKit/Materials/M_PitExitLight_Dynamic.M_PitExitLight_Dynamic"));
+    Enqueue(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitExitLight.SM_ArchKit_FIA_PitExitLight"));
+    Enqueue(TEXT("/Game/Track/ArchKit/Materials/M_TimingTowerLED_Dynamic.M_TimingTowerLED_Dynamic"));
+    Enqueue(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TimingTower.SM_ArchKit_FIA_TimingTower"));
+    Enqueue(TEXT("/Game/Rendering/T_WetRoad_PuddleCapillaryLUT.T_WetRoad_PuddleCapillaryLUT"));
     if (CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
     {
         Enqueue(TEXT("/Game/Track/MI_GrassTuft_Silverstone.MI_GrassTuft_Silverstone"));
@@ -291,7 +298,7 @@ void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId Circu
     }
     else if (CircuitId == TourTrackRegistry::ETourCircuitId::MonzaGP)
     {
-        Enqueue(TEXT("/Game/Track/MI_GrassTuft_Monza.MI_GrassTuft_Monza"));
+        Enqueue(TEXT("/Game/Track/Monza/Materials/MI_MonzaGrassTuft.MI_MonzaGrassTuft"));
     }
     const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(CircuitId);
     for (const FString& MatPath : Desc.PrewarmMaterials)

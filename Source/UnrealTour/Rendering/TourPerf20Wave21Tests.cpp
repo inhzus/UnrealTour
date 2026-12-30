@@ -19,6 +19,7 @@
 #include "TourLookDev.h"
 #include "TourPerfOverlay.h"
 #include "TourVramBudget.h"
+#include "TourWeatherSubsystem.h"
 #include "../TourSettings.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
@@ -260,7 +261,8 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 			FTourLookDev::SetShowroomHeroRendering(true);
 			TestTrue(TEXT("IsShowroomHeroRenderingActive() == true"), FTourLookDev::IsShowroomHeroRenderingActive());
 			TestEqual(TEXT("Showroom preserves FrontLayer.Allow == 1"), FrontLayer.Var->GetInt(), 1);
-			TestTrue(TEXT("Showroom preserves MaxRoughness >= 0.45"), MaxRough.Var->GetFloat() >= 0.449f);
+			TestTrue(TEXT("Showroom preserves MaxRoughness >= ShowroomMaxRoughnessToTraceReflections"),
+				MaxRough.Var->GetFloat() >= FTourLookDev::ShowroomMaxRoughnessToTraceReflections - 1.e-3f);
 			TestEqual(TEXT("Showroom preserves Epic SPG == 32"), SpgDown.Var->GetInt(), 32);
 			TestEqual(TEXT("Showroom reclaims VSM MaxPhysicalPages == 2048"), VsmPages.Var->GetInt(), 2048);
 			TestEqual(TEXT("Showroom reclaims TSR History == 100"), TsrHist.Var->GetInt(), 100);
@@ -409,6 +411,31 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 			TourPerf::FormatUpscalingTag(St, Buf, UE_ARRAY_COUNT(Buf));
 			TestEqual(TEXT("PerfOverlay formats TSR DynamicRes 90Hz tag"), FString(Buf), FString(TEXT("TSR Dyn 90Hz")));
 		}
+	}
+
+	// =========================================================================
+	// 4. Performance 2.2 Wave 2.2A Guardrails (Item 582):
+	//    - A1: Zero dead dummy r.D3D12.PSO.DiskCache CVars in DefaultEngine.ini
+	//          (UE 5.9 deprecated D3D12.PSO.DiskCache in favor of FPipelineFileCacheManager)
+	//    - A2: Niagara shelter sentinel fits losslessly in FVector3f (<= 2^24)
+	//    - A3: ShowroomMaxRoughnessToTraceReflections == 0.28f (hero paint/glass preserved)
+	// =========================================================================
+	{
+		FConfigFile EngineIni;
+		EngineIni.Read(FPaths::ProjectConfigDir() / TEXT("DefaultEngine.ini"));
+		int32 DeadDiskCache = 0;
+		TestFalse(TEXT("Wave 2.2A (A1): No dead dummy r.D3D12.PSO.DiskCache CVar in DefaultEngine.ini"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.D3D12.PSO.DiskCache"), DeadDiskCache));
+
+		const TourWeather::FRainNiagaraFrameParams DefaultRainParams;
+		constexpr double FloatExactMax = 16777216.0;
+		TestTrue(TEXT("Wave 2.2A (A2): Default ShelterMinCm fits losslessly in FVector3f"),
+			DefaultRainParams.ShelterMinCm.GetAbsMax() < FloatExactMax);
+		TestTrue(TEXT("Wave 2.2A (A2): Default ShelterMaxCm fits losslessly in FVector3f"),
+			DefaultRainParams.ShelterMaxCm.GetAbsMax() < FloatExactMax);
+
+		TestTrue(TEXT("Wave 2.2A (A3): ShowroomMaxRoughnessToTraceReflections == 0.28f"),
+			FMath::IsNearlyEqual(FTourLookDev::ShowroomMaxRoughnessToTraceReflections, 0.28f, 1.e-4f));
 	}
 
 	return !HasAnyErrors();

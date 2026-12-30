@@ -1033,12 +1033,10 @@ bool FTourLookDev::ShouldEnableRainVolumetricFog(
 	}
 	if (Quality == TourSettings::EQualityPreset::EngineDefault)
 	{
-		if (const IConsoleVariable* SgEffects = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality")))
+		static const IConsoleVariable* SgEffects = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality"));
+		if (SgEffects && SgEffects->GetInt() <= 1)
 		{
-			if (SgEffects->GetInt() <= 1)
-			{
-				return false;
-			}
+			return false;
 		}
 	}
 	return true;
@@ -1083,45 +1081,42 @@ void FTourLookDev::ApplyRainVolumetricFog(
 	const bool bUltra = (Quality == TourSettings::EQualityPreset::Cinematic);
 	const int32 TargetGridPx = bUltra ? RainVolumetricFogUltraGridPixelSize : RainVolumetricFogEpicGridPixelSize;
 	const float TargetViewDistCm = bUltra ? RainVolumetricFogUltraViewDistanceCm : RainVolumetricFogViewDistanceCm;
-	IConsoleManager& Console = IConsoleManager::Get();
-	if (IConsoleVariable* GridPxVar = Console.FindConsoleVariable(TEXT("r.VolumetricFog.GridPixelSize")))
+	static IConsoleVariable* GridPxVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricFog.GridPixelSize"));
+	static IConsoleVariable* GridZVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricFog.GridSizeZ"));
+	static IConsoleVariable* ReprojVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.VolumetricFog.TemporalReprojection"));
+	if (GridPxVar && (GridPxVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && GridPxVar->GetInt() != TargetGridPx)
 	{
-		if ((GridPxVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && GridPxVar->GetInt() != TargetGridPx)
-		{
-			GridPxVar->Set(TargetGridPx, ECVF_SetByCode);
-		}
+		GridPxVar->Set(TargetGridPx, ECVF_SetByCode);
 	}
-	if (IConsoleVariable* GridZVar = Console.FindConsoleVariable(TEXT("r.VolumetricFog.GridSizeZ")))
+	if (GridZVar && (GridZVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && GridZVar->GetInt() != RainVolumetricFogGridSizeZ)
 	{
-		if ((GridZVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && GridZVar->GetInt() != RainVolumetricFogGridSizeZ)
-		{
-			GridZVar->Set(RainVolumetricFogGridSizeZ, ECVF_SetByCode);
-		}
+		GridZVar->Set(RainVolumetricFogGridSizeZ, ECVF_SetByCode);
 	}
-	if (IConsoleVariable* ReprojVar = Console.FindConsoleVariable(TEXT("r.VolumetricFog.TemporalReprojection")))
+	if (ReprojVar && (ReprojVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && ReprojVar->GetInt() != 1)
 	{
-		if ((ReprojVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && ReprojVar->GetInt() != 1)
-		{
-			ReprojVar->Set(1, ECVF_SetByCode);
-		}
+		ReprojVar->Set(1, ECVF_SetByCode);
 	}
 
 	const bool bHeavy = (WeatherState == TourAtmosphere::ETourResolvedWeatherState::HeavyRain);
 	if (Fog)
 	{
 		const float TargetExtinction = bHeavy ? 2.10f : 1.20f;
+		const FColor TargetAlbedo(184, 198, 214, 255);
 		const bool bChanged = !Fog->bEnableVolumetricFog
 			|| !FMath::IsNearlyEqual(Fog->VolumetricFogDistance, TargetViewDistCm, 1.0f)
-			|| !FMath::IsNearlyEqual(Fog->VolumetricFogExtinctionScale, TargetExtinction, 0.05f);
-		Fog->SetVolumetricFog(true);
-		Fog->SetVolumetricFogDistance(TargetViewDistCm);
-		Fog->SetVolumetricFogStartDistance(120.0f);
-		Fog->SetVolumetricFogScatteringDistribution(0.70f);
-		Fog->SetVolumetricFogExtinctionScale(TargetExtinction);
-		Fog->SetVolumetricFogAlbedo(FColor(184, 198, 214, 255));
-		Fog->SetVolumetricFogEmissive(FLinearColor::Black);
+			|| !FMath::IsNearlyEqual(Fog->VolumetricFogStartDistance, 120.0f, 1.0f)
+			|| !FMath::IsNearlyEqual(Fog->VolumetricFogScatteringDistribution, 0.70f, 0.01f)
+			|| !FMath::IsNearlyEqual(Fog->VolumetricFogExtinctionScale, TargetExtinction, 0.05f)
+			|| Fog->VolumetricFogAlbedo != TargetAlbedo;
 		if (bChanged)
 		{
+			Fog->SetVolumetricFog(true);
+			Fog->SetVolumetricFogDistance(TargetViewDistCm);
+			Fog->SetVolumetricFogStartDistance(120.0f);
+			Fog->SetVolumetricFogScatteringDistribution(0.70f);
+			Fog->SetVolumetricFogExtinctionScale(TargetExtinction);
+			Fog->SetVolumetricFogAlbedo(TargetAlbedo);
+			Fog->SetVolumetricFogEmissive(FLinearColor::Black);
 			Fog->MarkRenderStateDirty();
 		}
 	}
@@ -1142,9 +1137,10 @@ void FTourLookDev::ApplyStormLightningFlash(
 	const TourLookDev::FTourAtmosphereRecipe& BaseRecipe,
 	float FlashAlpha,
 	bool bCloudsVisible,
-	bool bInShowroom)
+	bool bInShowroom,
+	USkyLightComponent* InSkyLight)
 {
-	if (!World)
+	if (!World && !InSkyLight)
 	{
 		return;
 	}
@@ -1165,22 +1161,30 @@ void FTourLookDev::ApplyStormLightningFlash(
 	}
 
 	// 2. Gentle, non-blinding atmospheric SkyLight bounce lift (+28% max) — zero RecaptureSky spikes!
-	for (TActorIterator<AActor> It(World); It; ++It)
+	USkyLightComponent* SkyLight = InSkyLight;
+	if (!SkyLight && World)
 	{
-		if (USkyLightComponent* SkyLight = It->FindComponentByClass<USkyLightComponent>())
+		for (TActorIterator<AActor> It(World); It; ++It)
 		{
-			const float TargetInt = BaseRecipe.SkyLightIntensity * (1.0f + 0.28f * EffFlash);
-			if (!FMath::IsNearlyEqual(SkyLight->Intensity, TargetInt, 0.01f))
+			if (USkyLightComponent* Found = It->FindComponentByClass<USkyLightComponent>())
 			{
-				SkyLight->SetIntensity(TargetInt);
+				SkyLight = Found;
+				break;
 			}
-			const FLinearColor TargetCol = FMath::Lerp(
-				BaseRecipe.SkyLightColor,
-				FLinearColor(0.84f, 0.92f, 1.14f, 1.0f),
-				EffFlash * 0.45f);
-			SkyLight->SetLightColor(TargetCol);
-			break;
 		}
+	}
+	if (SkyLight)
+	{
+		const float TargetInt = BaseRecipe.SkyLightIntensity * (1.0f + 0.28f * EffFlash);
+		if (!FMath::IsNearlyEqual(SkyLight->Intensity, TargetInt, 0.01f))
+		{
+			SkyLight->SetIntensity(TargetInt);
+		}
+		const FLinearColor TargetCol = FMath::Lerp(
+			BaseRecipe.SkyLightColor,
+			FLinearColor(0.84f, 0.92f, 1.14f, 1.0f),
+			EffFlash * 0.45f);
+		SkyLight->SetLightColor(TargetCol);
 	}
 }
 
@@ -1677,7 +1681,7 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 	PP.bOverride_LumenFrontLayerTranslucencyReflections = true;
 	PP.LumenFrontLayerTranslucencyReflections = true;
 	PP.bOverride_LumenMaxRoughnessToTraceReflections = true;
-	PP.LumenMaxRoughnessToTraceReflections = 0.45f;
+	PP.LumenMaxRoughnessToTraceReflections = ShowroomMaxRoughnessToTraceReflections;
 	PP.bOverride_LumenMaxReflectionBounces = true;
 	PP.LumenMaxReflectionBounces = 1;
 	PP.bOverride_LumenRayLightingMode = true;
@@ -1702,13 +1706,13 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 	};
 
 	IConsoleManager& Console = IConsoleManager::Get();
-	IConsoleVariable* FrontLayerAllow = Console.FindConsoleVariable(TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"));
-	IConsoleVariable* MaxRoughClamp = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"));
-	IConsoleVariable* SpgDownsample = Console.FindConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"));
-	const IConsoleVariable* ReflAllow = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.Allow"));
-	const IConsoleVariable* GiAllow = Console.FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow"));
-	const IConsoleVariable* SgRefl = Console.FindConsoleVariable(TEXT("sg.ReflectionQuality"));
-	const IConsoleVariable* SgGi = Console.FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
+	static IConsoleVariable* FrontLayerAllow = Console.FindConsoleVariable(TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"));
+	static IConsoleVariable* MaxRoughClamp = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"));
+	static IConsoleVariable* SpgDownsample = Console.FindConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"));
+	static const IConsoleVariable* ReflAllow = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.Allow"));
+	static const IConsoleVariable* GiAllow = Console.FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow"));
+	static const IConsoleVariable* SgRefl = Console.FindConsoleVariable(TEXT("sg.ReflectionQuality"));
+	static const IConsoleVariable* SgGi = Console.FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
 
 	const int32 ReflLevel = SgRefl ? FMath::Clamp(SgRefl->GetInt(), 0, 4) : 3;
 	const int32 GiLevel = SgGi ? FMath::Clamp(SgGi->GetInt(), 0, 4) : 3;
@@ -1727,7 +1731,7 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 			}
 			if (CanModifyScalabilityCvar(MaxRoughClamp))
 			{
-				MaxRoughClamp->Set(FMath::Max(MaxRoughClamp->GetFloat(), 0.45f), ECVF_SetByScalability);
+				MaxRoughClamp->Set(FMath::Max(MaxRoughClamp->GetFloat(), ShowroomMaxRoughnessToTraceReflections), ECVF_SetByScalability);
 			}
 		}
 		// P1.1-B2: Respect active GI scalability tier (Epic @3 -> 32, Ultra @Cine -> 16) rather than

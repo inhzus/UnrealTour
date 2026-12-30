@@ -491,8 +491,9 @@ bool FTourLookDevPerfWaveB1Test::RunTest(const FString&)
 			PP.bOverride_LumenReflectionQuality && FMath::IsNearlyEqual(PP.LumenReflectionQuality, 1.0f, 1.e-3f));
 		TestTrue(TEXT("Showroom LumenMaxReflectionBounces == 1"),
 			PP.bOverride_LumenMaxReflectionBounces && PP.LumenMaxReflectionBounces == 1);
-		TestTrue(TEXT("Showroom LumenMaxRoughnessToTraceReflections == 0.45"),
-			PP.bOverride_LumenMaxRoughnessToTraceReflections && FMath::IsNearlyEqual(PP.LumenMaxRoughnessToTraceReflections, 0.45f, 1.e-3f));
+		TestTrue(TEXT("Showroom LumenMaxRoughnessToTraceReflections == ShowroomMaxRoughnessToTraceReflections"),
+			PP.bOverride_LumenMaxRoughnessToTraceReflections
+			&& FMath::IsNearlyEqual(PP.LumenMaxRoughnessToTraceReflections, FTourLookDev::ShowroomMaxRoughnessToTraceReflections, 1.e-3f));
 		TestTrue(TEXT("Item 295: Showroom preserves FrontLayer translucency reflections"),
 			PP.bOverride_LumenFrontLayerTranslucencyReflections && PP.LumenFrontLayerTranslucencyReflections);
 		TestTrue(TEXT("Item 295: Showroom preserves HitLightingForReflections"),

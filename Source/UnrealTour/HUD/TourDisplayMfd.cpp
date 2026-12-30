@@ -1059,7 +1059,7 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
     }
 
     // =========================================================================
-    // 3. Sole Bottom-Left Spectate Camera Badge (TV AUTO / TV HOLD / CLOSE / FAR / HOOD)
+    // 3. Sole Bottom-Left Spectate Camera Badge (TV AUTO / TV HOLD / CLOSE / FAR / HOOD / ROOF / ONBOARD / BUMPER)
     // =========================================================================
     DrawTvCameraZoneBadge(Car, bPreviewTvBadge);
 }

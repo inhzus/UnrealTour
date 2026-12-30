@@ -517,18 +517,165 @@ bool FTourHud23Wave23BTest::RunTest(const FString&)
         TelA.ResetRun();
         TestFalse(TEXT("TelA ResetRun clears ContinuousDelta"), GetContinuousDeltaSnapshot(TelA).bHasReference);
 
-        // Source guard: all 5 process-global mutable HUD statics are gone from TourDisplayTelemetry.cpp & TourDisplayMfd.cpp.
-        FString TelemetrySrc;
-        FString MfdSrc;
-        TestTrue(TEXT("Read TourDisplayTelemetry.cpp"),
-            FFileHelper::LoadFileToString(TelemetrySrc, *(FPaths::ProjectDir() / TEXT("Source/UnrealTour/HUD/TourDisplayTelemetry.cpp"))));
-        TestTrue(TEXT("Read TourDisplayMfd.cpp"),
-            FFileHelper::LoadFileToString(MfdSrc, *(FPaths::ProjectDir() / TEXT("Source/UnrealTour/HUD/TourDisplayMfd.cpp"))));
-        TestFalse(TEXT("GMfdPinnedPage removed"), TelemetrySrc.Contains(TEXT("GMfdPinnedPage")));
-        TestFalse(TEXT("GStandingsGapMode removed"), TelemetrySrc.Contains(TEXT("GStandingsGapMode")));
-        TestFalse(TEXT("GSpectateBroadcastHudEnabled removed"), TelemetrySrc.Contains(TEXT("GSpectateBroadcastHudEnabled")));
-        TestFalse(TEXT("GContinuousDeltaMap removed"), TelemetrySrc.Contains(TEXT("GContinuousDeltaMap")));
-        TestFalse(TEXT("GetBroadcastBattleStateMap removed"), MfdSrc.Contains(TEXT("GetBroadcastBattleStateMap")));
+        // Source guard: TourDisplayTelemetry.cpp is cleanly modularized into 5+1 domain TUs and
+        // all 5 process-global mutable HUD statics are absent across all HUD TUs.
+        TestFalse(TEXT("Monolithic TourDisplayTelemetry.cpp retired"),
+            IFileManager::Get().FileExists(*(FPaths::ProjectDir() / TEXT("Source/UnrealTour/HUD/TourDisplayTelemetry.cpp"))));
+        const TCHAR* SplitHudSources[] = {
+            TEXT("Source/UnrealTour/HUD/TourTelemetryCore.cpp"),
+            TEXT("Source/UnrealTour/HUD/TourHudLayoutContracts.cpp"),
+            TEXT("Source/UnrealTour/HUD/TourHudMfdContracts.cpp"),
+            TEXT("Source/UnrealTour/HUD/TourHudBroadcastContracts.cpp"),
+            TEXT("Source/UnrealTour/HUD/TourHudDirtyKey.cpp"),
+            TEXT("Source/UnrealTour/HUD/TourDisplayMfd.cpp"),
+        };
+        for (const TCHAR* RelPath : SplitHudSources)
+        {
+            FString SrcText;
+            TestTrue(FString::Printf(TEXT("Read %s"), RelPath),
+                FFileHelper::LoadFileToString(SrcText, *(FPaths::ProjectDir() / RelPath)));
+            TestFalse(FString::Printf(TEXT("%s has no GMfdPinnedPage"), RelPath), SrcText.Contains(TEXT("GMfdPinnedPage")));
+            TestFalse(FString::Printf(TEXT("%s has no GStandingsGapMode"), RelPath), SrcText.Contains(TEXT("GStandingsGapMode")));
+            TestFalse(FString::Printf(TEXT("%s has no GSpectateBroadcastHudEnabled"), RelPath), SrcText.Contains(TEXT("GSpectateBroadcastHudEnabled")));
+            TestFalse(FString::Printf(TEXT("%s has no GContinuousDeltaMap"), RelPath), SrcText.Contains(TEXT("GContinuousDeltaMap")));
+            TestFalse(FString::Printf(TEXT("%s has no GetBroadcastBattleStateMap"), RelPath), SrcText.Contains(TEXT("GetBroadcastBattleStateMap")));
+        }
+    }
+
+    // 5. Option 1 / Visuals 3.2B 6-camera HUD badge parity (0 CJK under zh-CN) & Full/Minimal 1080p + 21:9 framing.
+    {
+        struct FCamBadgeCase
+        {
+            FTourChaseCamera::EView View;
+            const TCHAR* ExpectedTag;
+        };
+        const FCamBadgeCase CamCases[6] = {
+            { FTourChaseCamera::EView::Close,   TEXT("CLOSE") },
+            { FTourChaseCamera::EView::Far,     TEXT("FAR") },
+            { FTourChaseCamera::EView::Hood,    TEXT("HOOD") },
+            { FTourChaseCamera::EView::Roof,    TEXT("ROOF") },
+            { FTourChaseCamera::EView::Onboard, TEXT("ONBOARD") },
+            { FTourChaseCamera::EView::Bumper,  TEXT("BUMPER") },
+        };
+
+        const ETourLanguage Langs[2] = { ETourLanguage::English, ETourLanguage::SimplifiedChinese };
+        for (ETourLanguage Lang : Langs)
+        {
+            TourLoc::SetLanguage(Lang);
+            const TCHAR* LangTag = (Lang == ETourLanguage::English) ? TEXT("EN") : TEXT("ZH");
+
+            for (const FCamBadgeCase& C : CamCases)
+            {
+                const FString Tag(FormatSpectateChaseCameraTag(C.View));
+                TestEqual(FString::Printf(TEXT("[%s] FormatSpectateChaseCameraTag == %s"), LangTag, C.ExpectedTag),
+                    Tag, FString(C.ExpectedTag));
+                TestFalse(FString::Printf(TEXT("[%s] Camera tag %s has 0 CJK"), LangTag, C.ExpectedTag),
+                    ContainsCjk(Tag));
+
+                // Spectate camera badge (both Full and Minimal keep bHudVisible = true).
+                const FSpectateCameraBadgeView SpecBadge = EvaluateSpectateCameraBadgeView(
+                    /*bHudVisible=*/true, /*bSpectatorSession=*/true, /*bTvCameraActive=*/false,
+                    false, false, TEXT("La Source"), C.View,
+                    false, false, false, false, false);
+                TestTrue(FString::Printf(TEXT("[%s] Spectate badge %s visible with empty zone"), LangTag, C.ExpectedTag),
+                    SpecBadge.bVisible && SpecBadge.ModeText == C.ExpectedTag && SpecBadge.ZoneText.IsEmpty());
+                TestFalse(FString::Printf(TEXT("[%s] Spectate badge %s has 0 CJK"), LangTag, C.ExpectedTag),
+                    ContainsCjk(SpecBadge.ModeText));
+                TestTrue(FString::Printf(TEXT("[%s] Spectate badge %s bounded to (32,1020,388,36)"), LangTag, C.ExpectedTag),
+                    FMath::IsNearlyEqual(SpecBadge.MaxRectDesign.X, BroadcastHud::CameraBadgeDesignX, 0.01f)
+                    && FMath::IsNearlyEqual(SpecBadge.MaxRectDesign.Y, BroadcastHud::CameraBadgeDesignY, 0.01f)
+                    && FMath::IsNearlyEqual(SpecBadge.MaxRectDesign.W, BroadcastHud::CameraBadgeMaxW, 0.01f)
+                    && FMath::IsNearlyEqual(SpecBadge.MaxRectDesign.H, BroadcastHud::CameraBadgeDesignH, 0.01f));
+
+                // Hidden in manual Driving (zero clutter on Roof/Onboard/Bumper) and hidden when HUD Off.
+                const FSpectateCameraBadgeView DriveBadge = EvaluateSpectateCameraBadgeView(
+                    /*bHudVisible=*/true, /*bSpectatorSession=*/false, /*bTvCameraActive=*/false,
+                    false, false, TEXT(""), C.View,
+                    false, false, false, false, false);
+                TestFalse(FString::Printf(TEXT("[%s] Driving %s keeps camera badge hidden"), LangTag, C.ExpectedTag),
+                    DriveBadge.bVisible);
+
+                const FSpectateCameraBadgeView OffBadge = EvaluateSpectateCameraBadgeView(
+                    /*bHudVisible=*/false, /*bSpectatorSession=*/true, /*bTvCameraActive=*/false,
+                    false, false, TEXT(""), C.View,
+                    false, false, false, false, false);
+                TestFalse(FString::Printf(TEXT("[%s] HUD Off suppresses %s camera badge"), LangTag, C.ExpectedTag),
+                    OffBadge.bVisible);
+
+                // Lower-Third CameraTag parity for all 6 views under EN & zh-CN.
+                FBroadcastLowerThirdInput LTIn;
+                LTIn.bTvCameraActive = false;
+                LTIn.CameraTag = Tag;
+                LTIn.DriverNameEn = TEXT("#44 M. Weber");
+                LTIn.VehicleId = ETourVehicleId::HuracanGt3;
+                const FBroadcastLowerThirdView LTV = EvaluateBroadcastLowerThirdView(
+                    LTIn, true, true, false, false, false, false, false);
+                TestEqual(FString::Printf(TEXT("[%s] Lower-Third CameraBadgeText == %s"), LangTag, C.ExpectedTag),
+                    LTV.CameraBadgeText, FString(C.ExpectedTag));
+                TestFalse(FString::Printf(TEXT("[%s] Lower-Third %s has 0 CJK"), LangTag, C.ExpectedTag),
+                    ContainsCjk(LTV.CameraBadgeText) || ContainsCjk(LTV.DriverNameText));
+            }
+        }
+
+        // Pairwise zero-overlap geometry across 1080p (16:9) and 21:9 (0% and 20% safe zone) for Full & Minimal.
+        struct FRect2D
+        {
+            float X0, Y0, X1, Y1;
+            bool Overlaps(const FRect2D& O) const
+            {
+                return X0 < O.X1 - 0.5f && X1 > O.X0 + 0.5f && Y0 < O.Y1 - 0.5f && Y1 > O.Y0 + 0.5f;
+            }
+        };
+        auto MapDesignRect = [](const FHudViewportLayout& L, EHudAnchor Anchor, float DX, float DY, float DW, float DH) -> FRect2D
+        {
+            const FTourHudRect Px = ResolveAnchoredRectPixels(L, Anchor, FTourHudRect{ DX, DY, DW, DH, true });
+            return { Px.X, Px.Y, Px.X + Px.W, Px.Y + Px.H };
+        };
+
+        struct FVpSpec { const TCHAR* Name; float W, H, SafePct; };
+        const FVpSpec Viewports[] = {
+            { TEXT("1080p_0pct"),   1920.f, 1080.f, 0.00f },
+            { TEXT("21x9_0pct"),    2560.f, 1080.f, 0.00f },
+            { TEXT("21x9_20pct"),   2560.f, 1080.f, 0.20f },
+            { TEXT("3440x1440_20"), 3440.f, 1440.f, 0.20f },
+        };
+        for (const FVpSpec& VP : Viewports)
+        {
+            const FHudViewportLayout L = ResolveHudViewportLayout(VP.W, VP.H, VP.SafePct);
+            const FRect2D Standings = MapDesignRect(L, EHudAnchor::TopLeft, 32.f, 32.f, 268.f, 389.f);
+            const FRect2D Delta     = MapDesignRect(L, EHudAnchor::TopCenter, DeltaBarHud::TotalDesignX, DeltaBarHud::TotalDesignY, DeltaBarHud::TotalDesignW, DeltaBarHud::TotalDesignH);
+            const FRect2D Timing    = MapDesignRect(L, EHudAnchor::TopRight, 1528.f, 32.f, 360.f, 136.f);
+            const FRect2D Minimap   = MapDesignRect(L, EHudAnchor::TopRight, 1624.f, 184.f, 264.f, 250.f);
+            const FRect2D Strip     = MapDesignRect(L, EHudAnchor::BottomCenter, StripDesignX, StripDesignY, StripDesignW, StripDesignH);
+            const FRect2D RadarL    = MapDesignRect(L, EHudAnchor::BottomCenter, 478.f, 904.f, 16.f, 152.f);
+            const FRect2D RadarR    = MapDesignRect(L, EHudAnchor::BottomCenter, 1426.f, 904.f, 16.f, 152.f);
+            const FRect2D Mfd       = MapDesignRect(L, EHudAnchor::BottomRight, MfdHud::PanelDesignX, MfdHud::PanelDesignY, MfdHud::PanelDesignW, MfdHud::PanelDesignH);
+            const FRect2D Lower3rd  = MapDesignRect(L, EHudAnchor::BottomCenter, BroadcastHud::LowerThirdDesignX, BroadcastHud::LowerThirdDesignY, BroadcastHud::LowerThirdDesignW, BroadcastHud::LowerThirdDesignH);
+            const FRect2D BattleBar = MapDesignRect(L, EHudAnchor::BottomCenter, BroadcastHud::BattleBarDesignX, BroadcastHud::BattleBarDesignY, BroadcastHud::BattleBarDesignW, BroadcastHud::BattleBarDesignH);
+            const FRect2D CamBadge  = MapDesignRect(L, EHudAnchor::BottomLeft, BroadcastHud::CameraBadgeDesignX, BroadcastHud::CameraBadgeDesignY, BroadcastHud::CameraBadgeMaxW, BroadcastHud::CameraBadgeDesignH);
+
+            // Driving Full: 0 pairwise overlaps.
+            const FRect2D DrivingFull[] = { Standings, Delta, Timing, Minimap, Strip, RadarL, RadarR, Mfd };
+            for (int32 A = 0; A < UE_ARRAY_COUNT(DrivingFull); ++A)
+            {
+                for (int32 B = A + 1; B < UE_ARRAY_COUNT(DrivingFull); ++B)
+                {
+                    TestFalse(FString::Printf(TEXT("[%s] Driving Full panel %d vs %d 0 overlap"), VP.Name, A, B),
+                        DrivingFull[A].Overlaps(DrivingFull[B]));
+                }
+            }
+
+            // Spectate Full & Minimal: Bottom-Left Camera Badge (ROOF/ONBOARD/BUMPER) clears Standings, Radar, Lower-Third & Battle Bar.
+            TestFalse(FString::Printf(TEXT("[%s] CamBadge vs Standings 0 overlap"), VP.Name), CamBadge.Overlaps(Standings));
+            TestFalse(FString::Printf(TEXT("[%s] CamBadge vs RadarL 0 overlap"), VP.Name), CamBadge.Overlaps(RadarL));
+            TestFalse(FString::Printf(TEXT("[%s] CamBadge vs LowerThird 0 overlap"), VP.Name), CamBadge.Overlaps(Lower3rd));
+            TestFalse(FString::Printf(TEXT("[%s] CamBadge vs BattleBar 0 overlap"), VP.Name), CamBadge.Overlaps(BattleBar));
+            TestFalse(FString::Printf(TEXT("[%s] BattleBar vs LowerThird 0 overlap"), VP.Name), BattleBar.Overlaps(Lower3rd));
+
+            // Minimal Driving leaves upper >= 82% of viewport clear (Strip top at 904 / 1080 = 83.7%) for Roof/Onboard/Bumper sightlines.
+            TestTrue(FString::Printf(TEXT("[%s] Minimal Driving upper sightline >= 82%% clear"), VP.Name),
+                (Strip.Y0 / VP.H) >= 0.82f);
+        }
     }
 
     return true;

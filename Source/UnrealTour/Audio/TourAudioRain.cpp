@@ -538,7 +538,8 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
             : ((State.SpatialZone == ESpatialZoneKind::ForestCorridor) ? RA::ThunderReverbForestAdd : 0.f);
         const float ThunderRevSend = (RA::ThunderReverbSendBase + ZoneRevAdd)
             * (AmbBus.bMuted ? 0.f : FMath::Max(AmbBus.Fader, 0.f));
-        float* RevSendBuf = (ThunderRevSend > RA::FilterActiveEpsilon) ? Mixer.GetReverbSendBuffer() : nullptr;
+        float* RevSendBufL = (ThunderRevSend > RA::FilterActiveEpsilon) ? Mixer.GetReverbSendBufferL() : nullptr;
+        float* RevSendBufR = (ThunderRevSend > RA::FilterActiveEpsilon) ? Mixer.GetReverbSendBufferR() : nullptr;
 
         float ThTvG = bApplyTvCut ? TvCutStartGain : 1.f;
         for (int32 I = 0; I < Count; ++I)
@@ -582,9 +583,10 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
             const float DryR = SigR * (RA::ThunderPanBase + RA::ThunderPanSpan * Th.GainR) * ThTvG;
             AmbBus.BufL[I] += DryL;
             AmbBus.BufR[I] += DryR;
-            if (RevSendBuf)
+            if (RevSendBufL && RevSendBufR)
             {
-                RevSendBuf[I] += 0.5f * (DryL + DryR) * ThunderRevSend;
+                RevSendBufL[I] += DryL * ThunderRevSend;
+                RevSendBufR[I] += DryR * ThunderRevSend;
             }
         }
     }

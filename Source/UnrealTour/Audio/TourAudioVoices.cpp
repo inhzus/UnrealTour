@@ -448,7 +448,8 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
     const int32 N = FMath::Clamp(Count, 0, TourSound::SubBlockMax);
     if (N <= 0) return;
 
-    float* RevBuf = Mixer.GetReverbSendBuffer();
+    float* RevBufL = Mixer.GetReverbSendBufferL();
+    float* RevBufR = Mixer.GetReverbSendBufferR();
     const float EgoOneShotScale = 1.f - 0.18f * Unit(EgoHoodTrim);
 
     for (int32 V = 0; V < MaxVoices; ++V)
@@ -506,7 +507,12 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
                     DestBus.BufR[I] += OutR;
                     S.LastOutL = OutL;
                     S.LastOutR = OutR;
-                    if (bSendRev) RevBuf[I] += Mono * S.ReverbSend * ImpactBusGain;
+                    if (bSendRev)
+                    {
+                        const float RevScale = S.ReverbSend * ImpactBusGain * 1.41421356f;
+                        RevBufL[I] += OutL * RevScale;
+                        RevBufR[I] += OutR * RevScale;
+                    }
                 }
                 S.Cursor += Step;
                 S.Time += Dt;
@@ -597,7 +603,9 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
             S.LastOutR = OutR;
             if (bSendRev)
             {
-                RevBuf[I] += S.AirLp * S.ReverbSend * ImpactBusGain;
+                const float RevScale = S.ReverbSend * ImpactBusGain * 1.41421356f;
+                RevBufL[I] += OutL * RevScale;
+                RevBufR[I] += OutR * RevScale;
             }
         }
     }
@@ -762,7 +770,8 @@ void FContinuousScrapePool::RenderSubBlock(
     const float AttackStep = ComputeTauEnvCoef(SubDt, IA::ScrapeAttackTauSec);
     const float ReleaseStep = ComputeTauEnvCoef(SubDt, IA::ScrapeReleaseTauSec);
     FAudioBusStrip& ImpBus = Mixer.Bus(TourSound::EAudioBus::ImpactsAndScrapes);
-    float* RevBuf = Mixer.GetReverbSendBuffer();
+    float* RevBufL = Mixer.GetReverbSendBufferL();
+    float* RevBufR = Mixer.GetReverbSendBufferR();
 
     for (int32 C = 0; C < NumChannels; ++C)
     {
@@ -950,7 +959,9 @@ void FContinuousScrapePool::RenderSubBlock(
             ImpBus.BufR[I] += Ch.AirLpR * GR + OutSlap * 0.69f;
             if (bSendRev)
             {
-                RevBuf[I] += (0.5f * (Ch.AirLpL + Ch.AirLpR) * GRev) + OutSlap * 0.14f * ImpactBusGain;
+                const float RevSlap = OutSlap * 0.14f * ImpactBusGain;
+                RevBufL[I] += Ch.AirLpL * GRev * (Sp.SpatialGain > 1e-5f ? (Sp.GainL / Sp.SpatialGain) : 0.707f) + RevSlap;
+                RevBufR[I] += Ch.AirLpR * GRev * (Sp.SpatialGain > 1e-5f ? (Sp.GainR / Sp.SpatialGain) : 0.707f) + RevSlap;
             }
         }
     }

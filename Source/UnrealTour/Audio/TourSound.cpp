@@ -51,9 +51,6 @@ FVoice::FVoice(float SampleRate)
     StartToneVoice.Init(Rate);
 
     // Offset initial loop phases slightly so layers never align mechanically.
-    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
-    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(I * 2111);
-    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxIntakeBands; ++I) Gt3IntakePos[I] = double(I * 2503 + 719);
     for (int32 I = 0; I < MaxRivals; ++I) RivalVoices[I].Reset();
 }
 
@@ -158,13 +155,11 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.AirDensityRatio = FMath::IsFinite(Target.AirDensityRatio) ? FMath::Clamp(Target.AirDensityRatio, 0.70f, 1.25f) : 1.0f;
     State.LeftWallDistanceM = FMath::IsFinite(Target.LeftWallDistanceM) ? FMath::Clamp(Target.LeftWallDistanceM, -1.f, 100.f) : -1.f;
     State.RightWallDistanceM = FMath::IsFinite(Target.RightWallDistanceM) ? FMath::Clamp(Target.RightWallDistanceM, -1.f, 100.f) : -1.f;
+    State.CameraYawRelRad = FMath::IsFinite(Target.CameraYawRelRad) ? FMath::Clamp(Target.CameraYawRelRad, -UE_PI, UE_PI) : 0.f;
+    State.CameraDistM = FMath::IsFinite(Target.CameraDistM) ? FMath::Clamp(Target.CameraDistM, 0.f, 60.f) : 0.f;
     State.Road = Target.Road;
 
-    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
-    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(I * 2111);
-    for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxIntakeBands; ++I) Gt3IntakePos[I] = double(I * 2503 + 719);
-    Gt3GearboxPos = Gt3TurboSpoolPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
-    Gt3GearboxInputPos = 1973.0;
+    Gt3TurboSpoolPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
     TireRollPos = TireScrubPos = TireSquealPos = KerbPos = GrassPos = GravelPos = WindPos = BrakePos = 0.0;
     TiresBrakes.Reset();
 
@@ -321,8 +316,11 @@ void FVoice::IngestBackfireEvent(const FFrame& Target)
         const PowertrainAcoustics::FBackfireKindSpec Spec = PowertrainAcoustics::GetBackfireKindSpec(Target.BackfireTriggerKind);
         const float Heat = (State.ExhaustHeat >= 0.f) ? Unit(State.ExhaustHeat) : 0.65f;
         const float HeatScale = (Target.BackfireTriggerKind == 3u) ? FMath::Lerp(0.84f, 1.16f, Heat) : 1.0f;
+        // Audio 2.1 Pillar A: Inject physical 4-state detonation directly into the exhaust waveguide tailpipes,
+        // and trim legacy ExhaustPopGroup WAV accent so waveguide resonance leads without double-stacking.
+        PowertrainDsp.Waveguide.TriggerBackfire(Target.BackfireTriggerKind, BfInt * HeatScale, Heat);
         const float Pitch = (0.94f + 0.20f * Rev + 0.06f * Rng.NextSigned()) * Spec.PitchMul;
-        const float Gain = 0.56f * BfInt * Spec.GainMul * HeatScale;
+        const float Gain = 0.30f * BfInt * Spec.GainMul * HeatScale;
         TriggerEgoOneShot(EngProf.ExhaustPopGroup, Pitch, Gain, Spec.Priority, true);
         if (Spec.CrackleAddGain > 0.01f)
         {
@@ -599,6 +597,15 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         State.AirDensityRatio = FMath::IsFinite(Target.AirDensityRatio) ? FMath::Clamp(Target.AirDensityRatio, 0.70f, 1.25f) : 1.0f;
         State.LeftWallDistanceM = FMath::IsFinite(Target.LeftWallDistanceM) ? FMath::Clamp(Target.LeftWallDistanceM, -1.f, 100.f) : -1.f;
         State.RightWallDistanceM = FMath::IsFinite(Target.RightWallDistanceM) ? FMath::Clamp(Target.RightWallDistanceM, -1.f, 100.f) : -1.f;
+        const float TargetCamYaw = FMath::IsFinite(Target.CameraYawRelRad) ? FMath::Clamp(Target.CameraYawRelRad, -UE_PI, UE_PI) : 0.f;
+        float YawDelta = TargetCamYaw - State.CameraYawRelRad;
+        if (YawDelta > UE_PI) YawDelta -= 2.f * UE_PI;
+        else if (YawDelta < -UE_PI) YawDelta += 2.f * UE_PI;
+        State.CameraYawRelRad += SubFast * YawDelta;
+        if (State.CameraYawRelRad > UE_PI) State.CameraYawRelRad -= 2.f * UE_PI;
+        else if (State.CameraYawRelRad < -UE_PI) State.CameraYawRelRad += 2.f * UE_PI;
+        const float TargetCamDist = FMath::IsFinite(Target.CameraDistM) ? FMath::Clamp(Target.CameraDistM, 0.f, 60.f) : 0.f;
+        State.CameraDistM += SubSlow * (TargetCamDist - State.CameraDistM);
     }
 
     Mixer.BeginSubBlock(SubCount);
@@ -658,7 +665,10 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         if (TvCutStartGain < 0.9999f || TvCutEndGain < 0.9999f)
         {
             FAudioBusStrip& RivalBus = Mixer.Bus(EAudioBus::RivalPowertrain);
-            float* RevBuf = Mixer.GetReverbSendBuffer();
+            float* FarL = Mixer.GetFarRivalBufL();
+            float* FarR = Mixer.GetFarRivalBufR();
+            float* RevBufL = Mixer.GetReverbSendBufferL();
+            float* RevBufR = Mixer.GetReverbSendBufferR();
             const float InvN = 1.f / float(FMath::Max(SubCount, 1));
             const float GainStep = (TvCutEndGain - TvCutStartGain) * InvN;
             float G = TvCutStartGain;
@@ -667,7 +677,13 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
                 G += GainStep;
                 RivalBus.BufL[I] *= G;
                 RivalBus.BufR[I] *= G;
-                if (bScaleTvAmb) RevBuf[I] *= G;
+                FarL[I] *= G;
+                FarR[I] *= G;
+                if (bScaleTvAmb)
+                {
+                    RevBufL[I] *= G;
+                    RevBufR[I] *= G;
+                }
             }
         }
     }
@@ -896,13 +912,9 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
 
 namespace
 {
-float ReadCaptureGainCvar(const TCHAR* Name, float Fallback)
+FORCEINLINE float ReadCachedGainCvar(IConsoleVariable* Var, float Fallback)
 {
-    if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name))
-    {
-        return FMath::Clamp(Var->GetFloat(), 0.f, 1.f);
-    }
-    return Fallback;
+    return Var ? FMath::Clamp(Var->GetFloat(), 0.f, 1.f) : Fallback;
 }
 
 void WriteWavHeaderBytes(uint8 (&Hdr)[44], int32 InSampleRate, int32 InNumChannels, uint32 DataBytes)
@@ -1092,16 +1104,27 @@ void FOfflineWavCapturer::StageFrame(const FFrame& InFrame, double NowSec, bool 
     Frame.ResetId = ResetId;
     if (bApplyConsoleGains)
     {
-        Frame.Master = ReadCaptureGainCvar(TEXT("tour.Audio.Master"), 1.f);
-        Frame.Engine = ReadCaptureGainCvar(TEXT("tour.Audio.Engine"), 1.f);
-        Frame.Wind = ReadCaptureGainCvar(TEXT("tour.Audio.Wind"), 1.f);
-        Frame.Tires = ReadCaptureGainCvar(TEXT("tour.Audio.Tires"), 1.f);
-        Frame.Brakes = ReadCaptureGainCvar(TEXT("tour.Audio.Brakes"), 1.f);
-        Frame.Ambience = ReadCaptureGainCvar(TEXT("tour.Audio.Ambience"), 1.f);
-        Frame.Rivals = ReadCaptureGainCvar(TEXT("tour.Audio.Rivals"), 1.f);
-        Frame.Impacts = ReadCaptureGainCvar(TEXT("tour.Audio.Impacts"), 0.90f);
-        Frame.StartLights = ReadCaptureGainCvar(TEXT("tour.Audio.StartLights"), 0.85f);
-        const float RainCvar = ReadCaptureGainCvar(TEXT("tour.Audio.Rain"), 1.f);
+        static IConsoleVariable* const CvarMaster      = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Master"));
+        static IConsoleVariable* const CvarEngine      = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Engine"));
+        static IConsoleVariable* const CvarWind        = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Wind"));
+        static IConsoleVariable* const CvarTires       = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Tires"));
+        static IConsoleVariable* const CvarBrakes      = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Brakes"));
+        static IConsoleVariable* const CvarAmbience    = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Ambience"));
+        static IConsoleVariable* const CvarRivals      = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Rivals"));
+        static IConsoleVariable* const CvarImpacts     = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Impacts"));
+        static IConsoleVariable* const CvarStartLights = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.StartLights"));
+        static IConsoleVariable* const CvarRain        = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Rain"));
+
+        Frame.Master      = ReadCachedGainCvar(CvarMaster, 1.f);
+        Frame.Engine      = ReadCachedGainCvar(CvarEngine, 1.f);
+        Frame.Wind        = ReadCachedGainCvar(CvarWind, 1.f);
+        Frame.Tires       = ReadCachedGainCvar(CvarTires, 1.f);
+        Frame.Brakes      = ReadCachedGainCvar(CvarBrakes, 1.f);
+        Frame.Ambience    = ReadCachedGainCvar(CvarAmbience, 1.f);
+        Frame.Rivals      = ReadCachedGainCvar(CvarRivals, 1.f);
+        Frame.Impacts     = ReadCachedGainCvar(CvarImpacts, 0.90f);
+        Frame.StartLights = ReadCachedGainCvar(CvarStartLights, 0.85f);
+        const float RainCvar = ReadCachedGainCvar(CvarRain, 1.f);
         Frame.RainIntensity = FMath::Clamp(Frame.RainIntensity * RainCvar, 0.f, 1.f);
     }
 

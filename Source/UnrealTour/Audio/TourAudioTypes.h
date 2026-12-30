@@ -401,6 +401,10 @@ struct FFrame
     float AirDensityRatio = 1.0f;      // dimensionless, live rho / 1.225 (ISA sea level = 1.0)
     float LeftWallDistanceM = -1.f;    // < 0 legacy WallDistanceM/WallPan fallback; >= 0 independent left wall clearance (m)
     float RightWallDistanceM = -1.f;   // < 0 legacy WallDistanceM/WallPan fallback; >= 0 independent right wall clearance (m)
+    // Audio 2.1 Pillar B: Read-only continuous camera-relative geometry for 3-point vehicle radiation
+    // (0-default preserves 100% legacy binary Hood/Far behavior on existing tests).
+    float CameraYawRelRad = 0.f;       // rad, 0=behind car looking forward, +/-PI=Look-Back, +/-PI/2=side orbit
+    float CameraDistM = 0.f;           // m, <= 0 falls back to legacy Hood/Far perspective flags
 };
 static_assert(std::is_trivially_copyable_v<FFrame>, "TourSound::FFrame must remain lock-free POD");
 

@@ -16,6 +16,62 @@ void FVoice::RenderBrakesSubBlock(int32 Count, const FBrakeSubBlockTargets& T)
     FAudioBusStrip& BrakeBus = Mixer.Bus(EAudioBus::BrakesAndAssists);
     const FBrakeMaterialAcousticProfile BrkMat = GetBrakeMaterialProfile(T.BrakeDiscMaterial, State.Profile);
 
+    // Audio 2.1 Pillar D: Wet Brake Disc Water-Film Clearing Wipe (0 CPU on dry tracks).
+    // When off-brake on a wet track, water film accumulates on the rotors; initial brake application
+    // wipes the film off over ~220 ms (briefly damping metallic squeal and adding subtle 1.8-4.8 kHz clearing hiss).
+    const float WipeBite[2] = { D.BrakeBiteGainL, D.BrakeBiteGainR };
+    for (int32 S = 0; S < 2; ++S)
+    {
+        if (T.SideWetness[S] > 0.05f || D.WetDiscFilm[S] > 0.005f)
+        {
+            const bool bBrakingNow = (WipeBite[S] > 0.06f && T.SpeedKph > BA::MinSpeedKph);
+            if (bBrakingNow)
+            {
+                const float WipeCoef = ComputeTauEnvCoef(T.SubDt, 0.22f);
+                D.WetDiscFilm[S] += WipeCoef * (0.f - D.WetDiscFilm[S]);
+            }
+            else if (T.SideWetness[S] > 0.05f && T.SpeedKph > BA::MinSpeedKph)
+            {
+                const float RechargeCoef = ComputeTauEnvCoef(T.SubDt, 0.80f);
+                D.WetDiscFilm[S] += RechargeCoef * (T.SideWetness[S] - D.WetDiscFilm[S]);
+            }
+            else
+            {
+                D.WetDiscFilm[S] *= FMath::Exp(-T.SubDt / 1.2f);
+            }
+            if (D.WetDiscFilm[S] < 0.003f && T.SideWetness[S] <= 0.05f) D.WetDiscFilm[S] = 0.f;
+        }
+    }
+    const bool bRunWetWipe = ((D.WetDiscFilm[0] > 0.01f && D.BrakeBiteGainL > 0.04f)
+                           || (D.WetDiscFilm[1] > 0.01f && D.BrakeBiteGainR > 0.04f));
+    if (bRunWetWipe)
+    {
+        const float WipeHpCoef = ComputeOnePoleLpCoef(Rate, 1800.f);
+        const float WipeLpCoef = ComputeOnePoleLpCoef(Rate, 4800.f);
+        const float WipeGainL = D.WetDiscFilm[0] * FMath::Min(D.BrakeBiteGainL, 1.0f) * 0.22f * FMath::Lerp(1.f, 0.72f, T.HoodPersp);
+        const float WipeGainR = D.WetDiscFilm[1] * FMath::Min(D.BrakeBiteGainR, 1.0f) * 0.22f * FMath::Lerp(1.f, 0.72f, T.HoodPersp);
+        for (int32 I = 0; I < Count; ++I)
+        {
+            float WL = 0.f, WR = 0.f;
+            if (WipeGainL > TA::ActiveSampleEpsilon)
+            {
+                const float Nz = Rng.NextSigned();
+                D.WetFilmHpLp[0] += WipeHpCoef * (Nz - D.WetFilmHpLp[0]);
+                D.WetFilmLp[0] += WipeLpCoef * ((Nz - D.WetFilmHpLp[0]) - D.WetFilmLp[0]);
+                WL = D.WetFilmLp[0] * WipeGainL;
+            }
+            if (WipeGainR > TA::ActiveSampleEpsilon)
+            {
+                const float Nz = Rng.NextSigned();
+                D.WetFilmHpLp[1] += WipeHpCoef * (Nz - D.WetFilmHpLp[1]);
+                D.WetFilmLp[1] += WipeLpCoef * ((Nz - D.WetFilmHpLp[1]) - D.WetFilmLp[1]);
+                WR = D.WetFilmLp[1] * WipeGainR;
+            }
+            BrakeBus.BufL[I] += WL * TA::SidePanMain + WR * TA::SidePanCross;
+            BrakeBus.BufR[I] += WR * TA::SidePanMain + WL * TA::SidePanCross;
+        }
+    }
+
     // Layer 1 & 3: Cast-Iron GT3 / Carbon-Ceramic SU7 Pad Bite, Low-Speed Stick-Slip Groan & Slotted-Disc Whir
     const bool bRunBite = (D.BrakeBiteGainL > TA::ActiveGainEpsilon || D.BrakeBiteGainR > TA::ActiveGainEpsilon);
     const bool bRunWhir = (D.BrakeWhirGainL > TA::ActiveGainEpsilon || D.BrakeWhirGainR > TA::ActiveGainEpsilon);
@@ -170,8 +226,8 @@ void FVoice::RenderBrakesSubBlock(int32 Count, const FBrakeSubBlockTargets& T)
         }
 
         const float AspLpCoef = ComputeOnePoleLpCoef(Rate, 12.f + 8.f * T.SpeedNorm);
-        const float SqGL = D.BrakeSquealGainL * BA::SquealMasterGain;
-        const float SqGR = D.BrakeSquealGainR * BA::SquealMasterGain;
+        const float SqGL = D.BrakeSquealGainL * BA::SquealMasterGain * (1.f - 0.55f * D.WetDiscFilm[0]);
+        const float SqGR = D.BrakeSquealGainR * BA::SquealMasterGain * (1.f - 0.55f * D.WetDiscFilm[1]);
 
         for (int32 I = 0; I < Count; ++I)
         {

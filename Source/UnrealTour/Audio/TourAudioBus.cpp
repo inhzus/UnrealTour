@@ -66,7 +66,7 @@ void FAudioBusStrip::ConfigureEq(float SampleRate, float CenterHz, float Q)
     EqBandR.Tune(SafeRate, CenterHz, Q);
 }
 
-void FAudioBusStrip::ProcessSubBlock(int32 Count, float SampleRate, float* ReverbSendAccum)
+void FAudioBusStrip::ProcessSubBlock(int32 Count, float SampleRate, float* ReverbSendAccumL, float* ReverbSendAccumR)
 {
     const int32 N = FMath::Clamp(Count, 0, TourSound::SubBlockMax);
     if (N <= 0) return;
@@ -95,7 +95,8 @@ void FAudioBusStrip::ProcessSubBlock(int32 Count, float SampleRate, float* Rever
     }
 
     const bool bWidthAdjust = FMath::Abs(StereoWidth - 1.f) > 1e-4f;
-    const bool bSendReverb = (ReverbSendAccum != nullptr && ReverbSend > 1e-5f && !bMuted);
+    const bool bSendReverb = (ReverbSendAccumL != nullptr && ReverbSend > 1e-5f && !bMuted);
+    const bool bSendStereo = (ReverbSendAccumR != nullptr);
     float Gain = StartGain;
     float SumSqL = 0.f, SumSqR = 0.f;
     float BlockPeakL = 0.f, BlockPeakR = 0.f;
@@ -122,7 +123,17 @@ void FAudioBusStrip::ProcessSubBlock(int32 Count, float SampleRate, float* Rever
         if (bEnableLimiter)
             LimGain = Limiter.Process(L, R);
         if (bSendReverb)
-            ReverbSendAccum[I] += 0.5f * (L + R) * ReverbSend;
+        {
+            if (bSendStereo)
+            {
+                ReverbSendAccumL[I] += L * ReverbSend;
+                ReverbSendAccumR[I] += R * ReverbSend;
+            }
+            else
+            {
+                ReverbSendAccumL[I] += 0.5f * (L + R) * ReverbSend;
+            }
+        }
 
         BufL[I] = L;
         BufR[I] = R;
@@ -191,16 +202,20 @@ void FAudioMixerGraph::Init(float SampleRate)
     EgoLowMidBand.Tune(Rate, DefMud.CenterHz, DefMud.SenseQ);
     RivalMudBandL.Tune(Rate, DefMud.CenterHz, DefMud.CarveQ);
     RivalMudBandR.Tune(Rate, DefMud.CenterHz, DefMud.CarveQ);
+    RivalMudBandFarL.Tune(Rate, DefMud.CenterHz, DefMud.CarveQ);
+    RivalMudBandFarR.Tune(Rate, DefMud.CenterHz, DefMud.CarveQ);
     ActiveMudProfile = TourSound::EVehicleProfile::GT3_V10;
     ActiveMudCarveHz = DefMud.CenterHz;
     ActiveMudMaxCutDb = DefMud.MaxCutDb;
     ActiveMudMaxCutK = DefMud.MaxCutK;
     MasterLimiter.Init(Rate, PA::MasterLimiterAttackMs, PA::MasterLimiterReleaseMs, PA::MasterLimiterThreshold, PA::MasterLimiterHeadroom);
-    EgoUltrasonicLp.SetLowPass(Rate, 8600.f, 0.7071f);
+    EgoUltrasonicLp.SetLowPass(Rate, 8200.f, 0.7071f);
     RivalUltrasonicLp.SetLowPass(Rate, 10200.f, 0.7071f);
+    FarRivalLpCoef = ComputeOnePoleLpCoef(Rate, 9500.f);
     TireUltrasonicLp.SetLowPass(Rate, 9200.f, 0.7071f);
     WindUltrasonicLp.SetLowPass(Rate, 9200.f, 0.7071f);
-    SubMonoHpCoef = ComputeOnePoleLpCoef(Rate, 165.f);
+    AmbUltrasonicLp.SetLowPass(Rate, 8800.f, 0.7071f);
+    SubMonoHpCoef = ComputeOnePoleLpCoef(Rate, 225.f);
     Reset();
 }
 
@@ -214,12 +229,17 @@ void FAudioMixerGraph::Reset()
         Strips[B].bEnableLimiter = bLim;
         Strips[B].bEnableEq = bEq;
     }
-    FMemory::Memzero(ReverbSendBuf, sizeof(ReverbSendBuf));
+    FMemory::Memzero(ReverbSendBufL, sizeof(ReverbSendBufL));
+    FMemory::Memzero(ReverbSendBufR, sizeof(ReverbSendBufR));
+    FMemory::Memzero(FarRivalBufL, sizeof(FarRivalBufL));
+    FMemory::Memzero(FarRivalBufR, sizeof(FarRivalBufR));
     FdnReverb.Reset();
     FdnParams = {};
     EgoLowMidBand.Reset();
     RivalMudBandL.Reset();
     RivalMudBandR.Reset();
+    RivalMudBandFarL.Reset();
+    RivalMudBandFarR.Reset();
     EgoLowMidEnv = 0.f;
     LastMudCarveDb = 0.f;
 
@@ -233,11 +253,16 @@ void FAudioMixerGraph::Reset()
     bHdrKerbPriority = false;
     bHdrShiftOrBackfireActive = false;
 
+    FarRivalLpL = FarRivalLpR = 0.f;
+    FarRivalPrevFader = 1.f;
+    bCloseRivalActive = false;
+    bFarRivalActive = false;
     MasterLimiter.Reset();
     EgoUltrasonicLp.Reset();
     RivalUltrasonicLp.Reset();
     TireUltrasonicLp.Reset();
     WindUltrasonicLp.Reset();
+    AmbUltrasonicLp.Reset();
     SubMonoSideLp1 = 0.f;
     LastMasterLimGain = 1.f;
     DcLpL = DcLpR = DcOutL = DcOutR = 0.f;
@@ -256,8 +281,15 @@ void FAudioMixerGraph::BeginSubBlock(int32 Count)
         Strips[B].ClearSubBlock(N);
         Strips[B].ReverbSend = 0.f;
     }
+    bCloseRivalActive = false;
+    bFarRivalActive = false;
     if (N > 0)
-        FMemory::Memzero(ReverbSendBuf, sizeof(float) * N);
+    {
+        FMemory::Memzero(ReverbSendBufL, sizeof(float) * N);
+        FMemory::Memzero(ReverbSendBufR, sizeof(float) * N);
+        FMemory::Memzero(FarRivalBufL, sizeof(float) * N);
+        FMemory::Memzero(FarRivalBufR, sizeof(float) * N);
+    }
 }
 
 void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState,
@@ -293,9 +325,13 @@ void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState
         EgoLowMidBand.Reset();
         RivalMudBandL.Reset();
         RivalMudBandR.Reset();
+        RivalMudBandFarL.Reset();
+        RivalMudBandFarR.Reset();
         EgoLowMidBand.Tune(Rate, MudProf.CenterHz, MudProf.SenseQ);
         RivalMudBandL.Tune(Rate, MudProf.CenterHz, MudProf.CarveQ);
         RivalMudBandR.Tune(Rate, MudProf.CenterHz, MudProf.CarveQ);
+        RivalMudBandFarL.Tune(Rate, MudProf.CenterHz, MudProf.CarveQ);
+        RivalMudBandFarR.Tune(Rate, MudProf.CenterHz, MudProf.CarveQ);
         ActiveMudProfile = SmoothedState.Profile;
         ActiveMudCarveHz = MudProf.CenterHz;
         ActiveMudMaxCutDb = MudProf.MaxCutDb;
@@ -318,14 +354,15 @@ void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState
     FdnParams.HoodAmt = Unit(SmoothedState.Hood);
     FdnParams.FarAmt = Unit(SmoothedState.Far);
     FdnParams.TrackWetness = Unit(FMath::IsFinite(SmoothedState.TrackWetnessGlobal) ? SmoothedState.TrackWetnessGlobal : 0.f);
+    FdnParams.SpeedKph = FMath::Clamp(FMath::IsFinite(SmoothedState.SpeedKph) ? SmoothedState.SpeedKph : 0.f, 0.f, 380.f);
     FdnParams.bHasRivals = (SmoothedState.NumRivals > 0);
 
-    // Detect active Pillar IV priority transient contexts (close < 6 m Hero rival, kerb strike, shift/backfire).
+    // Detect active Pillar IV priority transient contexts (close < 10 m Hero rival, kerb strike, shift/backfire).
     bHdrHasCloseHeroRival = false;
     const int32 RivalN = FMath::Clamp(int32(SmoothedState.NumRivals), 0, TourSound::MaxHeroRivals);
     for (int32 R = 0; R < RivalN; ++R)
     {
-        if (SmoothedState.RivalSlots[R].DistanceM < DoorToDoorAcoustics::MaxDistM)
+        if (SmoothedState.RivalSlots[R].DistanceM < PackAcoustics::CloseHeroHdrMaxDistM)
         {
             bHdrHasCloseHeroRival = true;
             break;
@@ -353,9 +390,9 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
     const int32 N = FMath::Clamp(Count, 0, TourSound::SubBlockMax);
     if (N <= 0 || !OutStereo) return;
 
-    // 1) Process EgoPowertrain strip (with GT3 post-OneShot 8.6 kHz ultrasonic AA LPF, zero EV impact).
+    // 1) Process EgoPowertrain strip (with GT3 post-OneShot 8.2 kHz ultrasonic AA LPF, zero EV impact).
     FAudioBusStrip& EgoStrip = Bus(EAudioBus::EgoPowertrain);
-    EgoStrip.ProcessSubBlock(N, Rate, ReverbSendBuf);
+    EgoStrip.ProcessSubBlock(N, Rate, ReverbSendBufL, ReverbSendBufR);
     if (ActiveMudProfile != TourSound::EVehicleProfile::EV_SU7Ultra
         && (EgoStrip.MeterPeakL > 1.e-6f || EgoStrip.MeterPeakR > 1.e-6f))
     {
@@ -363,14 +400,40 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
             EgoUltrasonicLp.Process(EgoStrip.BufL[I], EgoStrip.BufR[I]);
     }
 
-    // 2) Process RivalPowertrain strip + vehicle-adaptive Ego->Rival mud-carve Dynamic EQ.
+    // 2) Process RivalPowertrain strip (Close-Hero + Far-Pack) with SHARED pack limiter + vehicle-adaptive mud-carve.
+    //    Only keep Close/Far split when HDR needs foreground vs bed separation; otherwise merge pre-EQ to save 2 biquads/sample!
     FAudioBusStrip& RivalStrip = Bus(EAudioBus::RivalPowertrain);
-    RivalStrip.ProcessSubBlock(N, Rate, nullptr);
+    const bool bKeepRivalSplit = (ActiveSoloMask == 0) && bHdrHasCloseHeroRival && bCloseRivalActive && bFarRivalActive;
+    const float FarTargetGain = RivalStrip.bMuted ? 0.f : FMath::Max(RivalStrip.Fader, 0.f);
+    const float FarStartGain = FarRivalPrevFader;
+    const float FarStepGain = (FarTargetGain - FarStartGain) * (1.f / float(N));
+    FarRivalPrevFader = FarTargetGain;
+    const bool bSavedRivalLim = RivalStrip.bEnableLimiter;
+    if (!bKeepRivalSplit && bFarRivalActive)
+    {
+        for (int32 I = 0; I < N; ++I)
+        {
+            RivalStrip.BufL[I] += FarRivalBufL[I];
+            RivalStrip.BufR[I] += FarRivalBufR[I];
+            FarRivalBufL[I] = 0.f;
+            FarRivalBufR[I] = 0.f;
+        }
+        bCloseRivalActive = true;
+        bFarRivalActive = false;
+    }
+    RivalStrip.bEnableLimiter = false;
+    RivalStrip.ProcessSubBlock(N, Rate, nullptr, nullptr);
+    RivalStrip.bEnableLimiter = bSavedRivalLim;
+    const bool bRunClose = bCloseRivalActive || RivalMudBandL.Y1 != 0.f || RivalMudBandR.Y1 != 0.f;
+    const bool bRunFar = bFarRivalActive || RivalMudBandFarL.Y1 != 0.f || RivalMudBandFarR.Y1 != 0.f;
     {
         float CarveSumSqL = 0.f, CarveSumSqR = 0.f;
         float CarvePeakL = 0.f, CarvePeakR = 0.f;
+        float FarGain = FarStartGain;
+        float SharedLimGain = 1.f;
         for (int32 I = 0; I < N; ++I)
         {
+            FarGain += FarStepGain;
             const float EgoMid = 0.5f * (EgoStrip.BufL[I] + EgoStrip.BufR[I]);
             const float EgoLowMid = EgoLowMidBand.Tick(EgoMid);
             const float EgoLowMidAbs = FMath::Abs(EgoLowMid);
@@ -380,9 +443,22 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
             const float CarveK = ActiveMudMaxCutK * CarveDepth;
             LastMudCarveDb = -ActiveMudMaxCutDb * CarveDepth;
 
-            float RL = RivalStrip.BufL[I];
-            float RR = RivalStrip.BufR[I];
-            if (RL != 0.f || RR != 0.f || RivalMudBandL.Y1 != 0.f || RivalMudBandR.Y1 != 0.f)
+            float RL = bRunClose ? RivalStrip.BufL[I] : 0.f;
+            float RR = bRunClose ? RivalStrip.BufR[I] : 0.f;
+            float FL = bRunFar ? (FarRivalBufL[I] * FarGain) : 0.f;
+            float FR = bRunFar ? (FarRivalBufR[I] * FarGain) : 0.f;
+
+            if (bSavedRivalLim && (bRunClose || bRunFar))
+            {
+                float CombL = RL + FL;
+                float CombR = RR + FR;
+                SharedLimGain = RivalStrip.Limiter.Process(CombL, CombR);
+                RL *= SharedLimGain;
+                RR *= SharedLimGain;
+                FL *= SharedLimGain;
+                FR *= SharedLimGain;
+            }
+            if (bRunClose)
             {
                 RL += CarveK * RivalMudBandL.Tick(RL);
                 RR += CarveK * RivalMudBandR.Tick(RR);
@@ -390,16 +466,30 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
                 RivalStrip.BufL[I] = RL;
                 RivalStrip.BufR[I] = RR;
             }
-            CarveSumSqL += RL * RL;
-            CarveSumSqR += RR * RR;
-            CarvePeakL = FMath::Max(CarvePeakL, FMath::Abs(RL));
-            CarvePeakR = FMath::Max(CarvePeakR, FMath::Abs(RR));
+            if (bRunFar)
+            {
+                // Far rivals (>= 10 m) use 1-pole 9.5 kHz AA LP (1 FMA/sample instead of a 2nd-order biquad)
+                FL += CarveK * RivalMudBandFarL.Tick(FL);
+                FR += CarveK * RivalMudBandFarR.Tick(FR);
+                FarRivalLpL += FarRivalLpCoef * (FL - FarRivalLpL);
+                FarRivalLpR += FarRivalLpCoef * (FR - FarRivalLpR);
+                FarRivalBufL[I] = FarRivalLpL;
+                FarRivalBufR[I] = FarRivalLpR;
+            }
+
+            const float TotRL = RL + FL;
+            const float TotRR = RR + FR;
+            CarveSumSqL += TotRL * TotRL;
+            CarveSumSqR += TotRR * TotRR;
+            CarvePeakL = FMath::Max(CarvePeakL, FMath::Abs(TotRL));
+            CarvePeakR = FMath::Max(CarvePeakR, FMath::Abs(TotRR));
         }
         const float InvN = 1.f / float(N);
         RivalStrip.MeterRmsL = FMath::Sqrt(CarveSumSqL * InvN);
         RivalStrip.MeterRmsR = FMath::Sqrt(CarveSumSqR * InvN);
         RivalStrip.MeterPeakL = FMath::Max(RivalStrip.MeterPeakL, CarvePeakL);
         RivalStrip.MeterPeakR = FMath::Max(RivalStrip.MeterPeakR, CarvePeakR);
+        RivalStrip.LastLimiterGain = SharedLimGain;
     }
 
     // 3) Process TiresAndSurface, BrakesAndAssists, ImpactsAndScrapes, and AeroWind strips.
@@ -407,10 +497,10 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
     FAudioBusStrip& BrakeStrip  = Bus(EAudioBus::BrakesAndAssists);
     FAudioBusStrip& ImpactStrip = Bus(EAudioBus::ImpactsAndScrapes);
     FAudioBusStrip& WindStrip   = Bus(EAudioBus::AeroWind);
-    TireStrip.ProcessSubBlock(N, Rate, ReverbSendBuf);
-    BrakeStrip.ProcessSubBlock(N, Rate, ReverbSendBuf);
-    ImpactStrip.ProcessSubBlock(N, Rate, ReverbSendBuf);
-    WindStrip.ProcessSubBlock(N, Rate, ReverbSendBuf);
+    TireStrip.ProcessSubBlock(N, Rate, ReverbSendBufL, ReverbSendBufR);
+    BrakeStrip.ProcessSubBlock(N, Rate, ReverbSendBufL, ReverbSendBufR);
+    ImpactStrip.ProcessSubBlock(N, Rate, ReverbSendBufL, ReverbSendBufR);
+    WindStrip.ProcessSubBlock(N, Rate, ReverbSendBufL, ReverbSendBufR);
     const bool bGt3FullMix = (ActiveMudProfile != TourSound::EVehicleProfile::EV_SU7Ultra && ActiveSoloMask == 0);
     if (bGt3FullMix)
     {
@@ -426,14 +516,19 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
         }
     }
 
-    // 4) Pillar III: 8x8 Hadamard FDN Track Spatial Engine + Asymmetric L/R Walls + Wet Specular.
+    // 4) Pillar III / D: SIMD 8x8 Hadamard FDN Track Spatial Engine + Stereo L/R Walls + Wet Specular + Bridge Portal Slap.
     FAudioBusStrip& AmbStrip = Bus(EAudioBus::AmbienceReverbBus);
-    FdnReverb.ProcessSubBlock(N, ReverbSendBuf, FdnParams, AmbStrip.BufL, AmbStrip.BufR);
-    AmbStrip.ProcessSubBlock(N, Rate, nullptr);
+    FdnReverb.ProcessSubBlock(N, ReverbSendBufL, ReverbSendBufR, FdnParams, AmbStrip.BufL, AmbStrip.BufR);
+    AmbStrip.ProcessSubBlock(N, Rate, nullptr, nullptr);
+    if (bGt3FullMix && (AmbStrip.MeterPeakL > 1.e-6f || AmbStrip.MeterPeakR > 1.e-6f))
+    {
+        for (int32 I = 0; I < N; ++I)
+            AmbUltrasonicLp.Process(AmbStrip.BufL[I], AmbStrip.BufR[I]);
+    }
 
     // 5) Process UIAndRaceSignals strip (summed POST-vehicle-limiter).
     FAudioBusStrip& UiStrip = Bus(EAudioBus::UIAndRaceSignals);
-    UiStrip.ProcessSubBlock(N, Rate, nullptr);
+    UiStrip.ProcessSubBlock(N, Rate, nullptr, nullptr);
 
     // 6) Sum active vehicle buses through Pillar IV 3-Band Psychoacoustic HDR Priority Sidechain:
     //    High-priority transients (Impacts/Scrapes, Backfire/Shift, Kerb strikes, <6 m Close Hero Rival)
@@ -515,8 +610,12 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
             }
             if (bRivalOn)
             {
+                // Audio 2.1 Pillar C: Split Close-Hero rivals (< 10 m) into Foreground and Far-Pack (>= 10 m) into Bed
+                // so distant pack drone ducks cleanly while close overtakes stay punchy!
                 if (bHdrHasCloseHeroRival) { FgL += RivalStrip.BufL[I]; FgR += RivalStrip.BufR[I]; }
                 else                       { BedL += RivalStrip.BufL[I]; BedR += RivalStrip.BufR[I]; }
+                BedL += FarRivalBufL[I];
+                BedR += FarRivalBufR[I];
             }
 
             float DetMono = (bImpactOn ? 0.5f * (ImpactStrip.BufL[I] + ImpactStrip.BufR[I]) * 1.35f : 0.f);
@@ -577,6 +676,11 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
                     L += Strips[B].BufL[I];
                     R += Strips[B].BufR[I];
                 }
+            }
+            if (bRivalOn)
+            {
+                L += FarRivalBufL[I];
+                R += FarRivalBufR[I];
             }
         }
 

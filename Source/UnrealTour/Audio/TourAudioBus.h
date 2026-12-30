@@ -43,7 +43,7 @@ struct FAudioBusStrip
     void ClearSubBlock(int32 Count);
     void ConfigureLimiter(float SampleRate, float AttackMs, float ReleaseMs, float Threshold, float Headroom);
     void ConfigureEq(float SampleRate, float CenterHz, float Q);
-    void ProcessSubBlock(int32 Count, float SampleRate, float* ReverbSendAccum);
+    void ProcessSubBlock(int32 Count, float SampleRate, float* ReverbSendAccumL, float* ReverbSendAccumR = nullptr);
     TourSound::FBusMeterSnapshot ReadMeter() const;
 };
 
@@ -71,7 +71,13 @@ public:
         return Strips[static_cast<int32>(Id)];
     }
 
-    FORCEINLINE float* GetReverbSendBuffer() { return ReverbSendBuf; }
+    FORCEINLINE float* GetReverbSendBufferL() { return ReverbSendBufL; }
+    FORCEINLINE float* GetReverbSendBufferR() { return ReverbSendBufR; }
+    FORCEINLINE float* GetReverbSendBuffer()  { return ReverbSendBufL; }
+    FORCEINLINE float* GetFarRivalBufL()      { return FarRivalBufL; }
+    FORCEINLINE float* GetFarRivalBufR()      { return FarRivalBufR; }
+    FORCEINLINE void MarkCloseRivalActive()   { bCloseRivalActive = true; }
+    FORCEINLINE void MarkFarRivalActive()     { bFarRivalActive = true; }
 
     void ConfigureFromState(const TourSound::FFrame& SmoothedState, uint16 MuteMask, uint16 SoloMask, const float (&Trim)[TourSound::NumAudioBuses]);
 
@@ -83,12 +89,25 @@ public:
     float GetHdrMidDuckDb() const { return LastHdrMidDuckDb; }
     float GetHdrPresDuckDb() const { return LastHdrPresDuckDb; }
     float GetFdnEarlyCutoffHz() const { return FdnReverb.GetActiveEarlyCutoffHz(); }
+    float GetFdnPortalSlapEnv() const { return FdnReverb.GetPortalSlapEnv(); }
     float GetMasterLimiterGain() const { return LastMasterLimGain; }
     void PopulateMeters(TourSound::FAudioMetersSnapshot& Out) const;
 
 private:
     FAudioBusStrip Strips[TourSound::NumAudioBuses];
-    float ReverbSendBuf[TourSound::SubBlockMax] = {};
+    float ReverbSendBufL[TourSound::SubBlockMax] = {};
+    float ReverbSendBufR[TourSound::SubBlockMax] = {};
+    // Audio 2.1 Pillar C: Split Close-Hero (RivalPowertrain.Buf) vs Far-Pack (FarRivalBuf) for 3-band HDR.
+    float FarRivalBufL[TourSound::SubBlockMax] = {};
+    float FarRivalBufR[TourSound::SubBlockMax] = {};
+    TourSound::FBand RivalMudBandFarL;
+    TourSound::FBand RivalMudBandFarR;
+    float FarRivalLpL = 0.f;
+    float FarRivalLpR = 0.f;
+    float FarRivalLpCoef = 0.72f;
+    float FarRivalPrevFader = 1.f;
+    bool bCloseRivalActive = false;
+    bool bFarRivalActive = false;
 
     // Pillar III: Zero-heap-allocation 8x8 Hadamard FDN + asymmetric L/R walls + wet road specular.
     FHadamardFdnReverb8 FdnReverb;
@@ -130,6 +149,7 @@ private:
     FStereoBiquad RivalUltrasonicLp;
     FStereoBiquad TireUltrasonicLp;
     FStereoBiquad WindUltrasonicLp;
+    FStereoBiquad AmbUltrasonicLp;
     float SubMonoSideLp1 = 0.f;
     float SubMonoHpCoef = 0.f;
     FBallisticLimiter MasterLimiter;

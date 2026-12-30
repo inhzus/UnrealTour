@@ -75,6 +75,7 @@ struct FFdnReverbParams
     float HoodAmt          = 0.f;
     float FarAmt           = 0.f;
     float TrackWetness     = 0.f;
+    float SpeedKph         = 0.f;   // Audio 2.1 Pillar D: Bridge/underpass portal pressure slap gate (> 120 kph)
     bool  bHasRivals       = false;
 };
 
@@ -95,6 +96,8 @@ public:
         OpenAirCoef = ComputeOnePoleLpCoef(Rate, PackAcoustics::OpenAirCutoffHz);
         ForestAirCoef = ComputeOnePoleLpCoef(Rate, PackAcoustics::ForestCanopyCutoffHz);
         ValleyAirCoef = ComputeOnePoleLpCoef(Rate, PackAcoustics::ValleyAirDampHz);
+        PortalSlapBpL.Tune(Rate, 210.f, 1.35f);
+        PortalSlapBpR.Tune(Rate, 232.f, 1.35f);
         Reset();
     }
 
@@ -102,7 +105,8 @@ public:
     {
         namespace FA = FdnReverbAcoustics;
         FMemory::Memzero(DelayMem, sizeof(DelayMem));
-        FMemory::Memzero(WallRing, sizeof(WallRing));
+        FMemory::Memzero(WallRingL, sizeof(WallRingL));
+        FMemory::Memzero(WallRingR, sizeof(WallRingR));
         for (int32 C = 0; C < FA::NumChannels; ++C)
         {
             WriteIdx[C] = 0;
@@ -123,25 +127,49 @@ public:
         WetSpecularSmooth = 0.f;
         ContourRng.Reset(0x3b81d4a7u);
         ContourLpL = ContourLpR = 0.f;
+        bWasInUnderpass = false;
+        PortalSlapEnv = 0.f;
+        PortalSlapTime = 0.f;
+        PortalSlapBpL.Reset();
+        PortalSlapBpR.Reset();
         bDirty = false;
     }
 
     bool IsDirty() const { return bDirty; }
     float GetActiveEarlyCutoffHz() const { return LastEarlyCutoffHz; }
+    float GetPortalSlapEnv() const { return PortalSlapEnv; }
 
-    // Process one sub-block (<= 32 samples): adds stereo early wall reflections + wet road specular +
-    // 8x8 Hadamard FDN diffuse tail into OutL / OutR. Exact 0.0 & zero-CPU bypass when silent.
-    void ProcessSubBlock(int32 Count, const float* RESTRICT SendMono, const FFdnReverbParams& P,
+    // Audio 2.1 Pillar D: 2x VectorRegister4Float SIMD 8x8 Hadamard FDN + stereo early wall reflections +
+    // wet road specular + bridge/underpass portal pressure slap. Exact 0.0 & zero-CPU bypass when silent.
+    void ProcessSubBlock(int32 Count, const float* RESTRICT SendL, const float* RESTRICT SendR, const FFdnReverbParams& P,
         float* RESTRICT OutL, float* RESTRICT OutR)
     {
         namespace FA = FdnReverbAcoustics;
         namespace PA = PackAcoustics;
         using TourSound::ESpatialZoneKind;
 
-        bool bHasInput = false;
-        for (int32 I = 0; I < Count; ++I)
+        const bool bIsUnderpassNow = (P.Zone == ESpatialZoneKind::UnderpassBridge) || (P.UnderpassBoost >= 0.10f);
+        if (bIsUnderpassNow && !bWasInUnderpass && P.SpeedKph > 120.f)
         {
-            if (FMath::Abs(SendMono[I]) > 1e-7f) { bHasInput = true; break; }
+            PortalSlapEnv = FMath::Clamp((P.SpeedKph - 100.f) / 160.f, 0.25f, 1.0f);
+            PortalSlapTime = 0.f;
+        }
+        if (bIsUnderpassNow)
+        {
+            bWasInUnderpass = true;
+        }
+        else if (P.UnderpassBoost < 0.04f && P.Zone != ESpatialZoneKind::UnderpassBridge)
+        {
+            bWasInUnderpass = false;
+        }
+
+        bool bHasInput = (PortalSlapEnv > 1e-4f);
+        if (!bHasInput)
+        {
+            for (int32 I = 0; I < Count; ++I)
+            {
+                if (FMath::Abs(SendL[I]) > 1e-7f || FMath::Abs(SendR[I]) > 1e-7f) { bHasInput = true; break; }
+            }
         }
         if (bHasInput) bDirty = true;
         if (!bDirty) return;
@@ -283,7 +311,7 @@ public:
             ? ComputeOnePoleLpCoef(Rate, bIsUnderpass ? 180.f : (bIsForest ? 1650.f : 620.f)) : 0.f;
         const float ContourGain = PA::ZoneAmbientFloorGain * ContourBlend;
 
-        // Hoist per-channel ring pointers, masks, delays & 1-pole states into scalar registers for hot-loop speed.
+        // Hoist per-channel ring pointers, masks, delays & 2x VectorRegister4Float SIMD states for hot-loop speed.
         float* RESTRICT B0 = DelayMem + FA::ChanBufOffset[0];
         float* RESTRICT B1 = DelayMem + FA::ChanBufOffset[1];
         float* RESTRICT B2 = DelayMem + FA::ChanBufOffset[2];
@@ -300,79 +328,131 @@ public:
         int32 I4 = WriteIdx[4], I5 = WriteIdx[5], I6 = WriteIdx[6], I7 = WriteIdx[7];
         const int32 D0 = DelayLen[0], D1 = DelayLen[1], D2 = DelayLen[2], D3 = DelayLen[3];
         const int32 D4 = DelayLen[4], D5 = DelayLen[5], D6 = DelayLen[6], D7 = DelayLen[7];
-        float Lp0 = DampLp[0], Lp1 = DampLp[1], Lp2 = DampLp[2], Lp3 = DampLp[3];
-        float Lp4 = DampLp[4], Lp5 = DampLp[5], Lp6 = DampLp[6], Lp7 = DampLp[7];
+        VectorRegister4Float VLo = VectorLoadAligned(DampLp);
+        VectorRegister4Float VHi = VectorLoadAligned(DampLp + 4);
+        const VectorRegister4Float VDampShort = VectorSetFloat1(FdnDampShort);
+        const VectorRegister4Float VDampLong  = VectorSetFloat1(FdnDampLong);
+        const VectorRegister4Float VFbScale   = VectorSetFloat1(FeedbackSmooth * FA::InvSqrt8);
+        const VectorRegister4Float VSign1     = MakeVectorRegister(1.f, -1.f, 1.f, -1.f);
+        const VectorRegister4Float VSign2     = MakeVectorRegister(1.f, 1.f, -1.f, -1.f);
+        const VectorRegister4Float VNegClamp  = VectorSetFloat1(-1.5f);
+        const VectorRegister4Float VPosClamp  = VectorSetFloat1(1.5f);
+
         float ELpL = EarlyLpL, ELpR = EarlyLpR;
         int32 WCur = WallCursor;
         constexpr int32 WallMask = FA::WallRingSize - 1;
         float BlockEnergy = 0.f;
-        const float FbScale = FeedbackSmooth * FA::InvSqrt8;
+        const bool bRunPortalSlap = (PortalSlapEnv > 1e-4f);
+        const float PortalDt = 1.f / Rate;
+        const float PortalDecay = bRunPortalSlap ? FMath::Exp(-PortalDt / 0.022f) : 1.f;
+        const float PortalPerspGain = 0.24f * (1.f - 0.35f * P.HoodAmt);
+
+        alignas(16) float RawLo[4];
+        alignas(16) float RawHi[4];
+        alignas(16) float TapLo[4];
+        alignas(16) float TapHi[4];
+        alignas(16) float OutLo[4];
+        alignas(16) float OutHi[4];
+
+        const bool bAnyEarly = bUseLeftWall || bUseRightWall || bUseWetGround;
 
         for (int32 I = 0; I < Count; ++I)
         {
-            const float InSmp = SendMono[I];
-            WallRing[WCur] = InSmp;
+            const float InL = SendL[I];
+            const float InR = SendR[I];
+            WallRingL[WCur] = InL;
+            WallRingR[WCur] = InR;
 
-            // 1) Asymmetric Left & Right wall early reflections + wet road specular ground bounce.
-            float EarlyL = 0.f, EarlyR = 0.f;
-            if (bUseLeftWall)
+            // 1) Stereo-preserving asymmetric Left & Right wall early reflections + wet road specular ground bounce.
+            if (bAnyEarly)
             {
-                const float WL = (WallRing[(WCur - WallTapL1) & WallMask]
-                    + FA::WallSecondTapWeight * WallRing[(WCur - WallTapL2) & WallMask]) * LeftWallGainSmooth;
-                EarlyL += WL * FA::WallMainEarWeight;
-                EarlyR += WL * FA::WallCrossEarWeight;
+                float EarlyL = 0.f, EarlyR = 0.f;
+                if (bUseLeftWall)
+                {
+                    const float WL = (WallRingL[(WCur - WallTapL1) & WallMask]
+                        + FA::WallSecondTapWeight * WallRingL[(WCur - WallTapL2) & WallMask]) * LeftWallGainSmooth;
+                    EarlyL += WL * FA::WallMainEarWeight;
+                    EarlyR += WL * FA::WallCrossEarWeight;
+                }
+                if (bUseRightWall)
+                {
+                    const float WR = (WallRingR[(WCur - WallTapR1) & WallMask]
+                        + FA::WallSecondTapWeight * WallRingR[(WCur - WallTapR2) & WallMask]) * RightWallGainSmooth;
+                    EarlyR += WR * FA::WallMainEarWeight;
+                    EarlyL += WR * FA::WallCrossEarWeight;
+                }
+                if (bUseWetGround)
+                {
+                    EarlyL += WallRingL[(WCur - WetTapSmpL) & WallMask] * WetGroundGain;
+                    EarlyR += WallRingR[(WCur - WetTapSmpR) & WallMask] * WetGroundGain;
+                }
+                ELpL += EarlyLpCoef * (EarlyL - ELpL);
+                ELpR += EarlyLpCoef * (EarlyR - ELpR);
             }
-            if (bUseRightWall)
+            else if (ELpL != 0.f || ELpR != 0.f)
             {
-                const float WR = (WallRing[(WCur - WallTapR1) & WallMask]
-                    + FA::WallSecondTapWeight * WallRing[(WCur - WallTapR2) & WallMask]) * RightWallGainSmooth;
-                EarlyR += WR * FA::WallMainEarWeight;
-                EarlyL += WR * FA::WallCrossEarWeight;
-            }
-            if (bUseWetGround)
-            {
-                EarlyL += WallRing[(WCur - WetTapSmpL) & WallMask] * WetGroundGain;
-                EarlyR += WallRing[(WCur - WetTapSmpR) & WallMask] * WetGroundGain;
+                ELpL *= (1.f - EarlyLpCoef);
+                ELpR *= (1.f - EarlyLpCoef);
             }
             WCur = (WCur + 1) & WallMask;
-            ELpL += EarlyLpCoef * (EarlyL - ELpL);
-            ELpR += EarlyLpCoef * (EarlyR - ELpR);
 
-            // 2) Read 8 mutually coprime delay lines & apply per-channel physical 1-pole damping (unrolled XMM registers).
-            Lp0 += FdnDampShort * (B0[(I0 - D0) & M0] - Lp0);
-            Lp1 += FdnDampShort * (B1[(I1 - D1) & M1] - Lp1);
-            Lp2 += FdnDampShort * (B2[(I2 - D2) & M2] - Lp2);
-            Lp3 += FdnDampShort * (B3[(I3 - D3) & M3] - Lp3);
-            Lp4 += FdnDampLong  * (B4[(I4 - D4) & M4] - Lp4);
-            Lp5 += FdnDampLong  * (B5[(I5 - D5) & M5] - Lp5);
-            Lp6 += FdnDampLong  * (B6[(I6 - D6) & M6] - Lp6);
-            Lp7 += FdnDampLong  * (B7[(I7 - D7) & M7] - Lp7);
+            // 2) SIMD 2x4 read + 1-pole physical damping across all 8 coprime delay lines.
+            RawLo[0] = B0[(I0 - D0) & M0];
+            RawLo[1] = B1[(I1 - D1) & M1];
+            RawLo[2] = B2[(I2 - D2) & M2];
+            RawLo[3] = B3[(I3 - D3) & M3];
+            RawHi[0] = B4[(I4 - D4) & M4];
+            RawHi[1] = B5[(I5 - D5) & M5];
+            RawHi[2] = B6[(I6 - D6) & M6];
+            RawHi[3] = B7[(I7 - D7) & M7];
 
-            // 3) Decorrelated stereo tap output from the 8 channels (polarity-matched shortest taps B0/+ and B1/-).
-            const float FdnL =  Lp0 * W0 - Lp2 * W2 + Lp4 * W4 - Lp6 * W6 + 0.22f * (-Lp1 * W1 + Lp5 * W5);
-            const float FdnR = -Lp1 * W1 + Lp3 * W3 - Lp5 * W5 + Lp7 * W7 + 0.22f * ( Lp0 * W0 - Lp4 * W4);
+            VLo = VectorMultiplyAdd(VDampShort, VectorSubtract(VectorLoadAligned(RawLo), VLo), VLo);
+            VHi = VectorMultiplyAdd(VDampLong,  VectorSubtract(VectorLoadAligned(RawHi), VHi), VHi);
 
-            // 4) Unitary 8x8 Fast Walsh-Hadamard Butterfly (H8 / sqrt(8): 24 adds/subs + 8 muls, 0 divides).
-            const float A0 = Lp0 + Lp1, A1 = Lp0 - Lp1;
-            const float A2 = Lp2 + Lp3, A3 = Lp2 - Lp3;
-            const float A4 = Lp4 + Lp5, A5 = Lp4 - Lp5;
-            const float A6 = Lp6 + Lp7, A7 = Lp6 - Lp7;
+            // 3) Fast aligned store + stereo tap extraction (avoids 4x SSE2 VectorDot4 shuffle chains).
+            VectorStoreAligned(VLo, TapLo);
+            VectorStoreAligned(VHi, TapHi);
+            const float FdnL =  TapLo[0] * W0 - TapLo[2] * W2 + TapHi[0] * W4 - TapHi[2] * W6 + 0.22f * (-TapLo[1] * W1 + TapHi[1] * W5);
+            const float FdnR = -TapLo[1] * W1 + TapLo[3] * W3 - TapHi[1] * W5 + TapHi[3] * W7 + 0.22f * ( TapLo[0] * W0 - TapHi[0] * W4);
 
-            const float X0 = A0 + A2, X1 = A1 + A3, X2 = A0 - A2, X3 = A1 - A3;
-            const float X4 = A4 + A6, X5 = A5 + A7, X6 = A4 - A6, X7 = A5 - A7;
+            // 4) SIMD Unitary 8x8 Fast Walsh-Hadamard Butterfly (H8 / sqrt(8)).
+            const VectorRegister4Float ALo = VectorMultiplyAdd(VLo, VSign1, VectorSwizzle(VLo, 1, 0, 3, 2));
+            const VectorRegister4Float AHi = VectorMultiplyAdd(VHi, VSign1, VectorSwizzle(VHi, 1, 0, 3, 2));
+            const VectorRegister4Float XLo = VectorMultiplyAdd(ALo, VSign2, VectorSwizzle(ALo, 2, 3, 0, 1));
+            const VectorRegister4Float XHi = VectorMultiplyAdd(AHi, VSign2, VectorSwizzle(AHi, 2, 3, 0, 1));
 
-            const float InScaled = InSmp * 0.50f;
-            B0[I0] = FMath::Clamp( InScaled + (X0 + X4) * FbScale, -1.5f, 1.5f); I0 = (I0 + 1) & M0;
-            B1[I1] = FMath::Clamp(-InScaled + (X1 + X5) * FbScale, -1.5f, 1.5f); I1 = (I1 + 1) & M1;
-            B2[I2] = FMath::Clamp( InScaled + (X2 + X6) * FbScale, -1.5f, 1.5f); I2 = (I2 + 1) & M2;
-            B3[I3] = FMath::Clamp(-InScaled + (X3 + X7) * FbScale, -1.5f, 1.5f); I3 = (I3 + 1) & M3;
-            B4[I4] = FMath::Clamp( InScaled + (X0 - X4) * FbScale, -1.5f, 1.5f); I4 = (I4 + 1) & M4;
-            B5[I5] = FMath::Clamp(-InScaled + (X1 - X5) * FbScale, -1.5f, 1.5f); I5 = (I5 + 1) & M5;
-            B6[I6] = FMath::Clamp( InScaled + (X2 - X6) * FbScale, -1.5f, 1.5f); I6 = (I6 + 1) & M6;
-            B7[I7] = FMath::Clamp(-InScaled + (X3 - X7) * FbScale, -1.5f, 1.5f); I7 = (I7 + 1) & M7;
+            const float InHalfL = InL * 0.50f;
+            const float InHalfR = -InR * 0.50f;
+            const VectorRegister4Float VIn = MakeVectorRegister(InHalfL, InHalfR, InHalfL, InHalfR);
+            const VectorRegister4Float VWriteLo = VectorMin(VectorMax(VectorMultiplyAdd(VectorAdd(XLo, XHi), VFbScale, VIn), VNegClamp), VPosClamp);
+            const VectorRegister4Float VWriteHi = VectorMin(VectorMax(VectorMultiplyAdd(VectorSubtract(XLo, XHi), VFbScale, VIn), VNegClamp), VPosClamp);
+            VectorStoreAligned(VWriteLo, OutLo);
+            VectorStoreAligned(VWriteHi, OutHi);
+
+            B0[I0] = OutLo[0]; I0 = (I0 + 1) & M0;
+            B1[I1] = OutLo[1]; I1 = (I1 + 1) & M1;
+            B2[I2] = OutLo[2]; I2 = (I2 + 1) & M2;
+            B3[I3] = OutLo[3]; I3 = (I3 + 1) & M3;
+            B4[I4] = OutHi[0]; I4 = (I4 + 1) & M4;
+            B5[I5] = OutHi[1]; I5 = (I5 + 1) & M5;
+            B6[I6] = OutHi[2]; I6 = (I6 + 1) & M6;
+            B7[I7] = OutHi[3]; I7 = (I7 + 1) & M7;
 
             float SumL = ELpL + FdnL * WetBoost;
             float SumR = ELpR + FdnR * WetBoost;
+
+            if (bRunPortalSlap && PortalSlapEnv > 1e-4f)
+            {
+                PortalSlapTime += PortalDt;
+                const float Atk = FMath::Min(PortalSlapTime / 0.004f, 1.f);
+                const float NzL = ContourRng.NextSigned();
+                const float NzR = ContourRng.NextSigned();
+                const float Env = PortalSlapEnv * Atk * PortalPerspGain;
+                SumL += PortalSlapBpL.Tick(NzL * 1.4f + InL * 0.65f) * Env;
+                SumR += PortalSlapBpR.Tick(NzR * 1.4f + InR * 0.65f) * Env;
+                PortalSlapEnv *= PortalDecay;
+                if (PortalSlapEnv < 1e-4f) PortalSlapEnv = 0.f;
+            }
 
             if (ContourBlend > 0.05f)
             {
@@ -389,20 +469,21 @@ public:
 
         WriteIdx[0] = I0; WriteIdx[1] = I1; WriteIdx[2] = I2; WriteIdx[3] = I3;
         WriteIdx[4] = I4; WriteIdx[5] = I5; WriteIdx[6] = I6; WriteIdx[7] = I7;
-        DampLp[0] = Lp0; DampLp[1] = Lp1; DampLp[2] = Lp2; DampLp[3] = Lp3;
-        DampLp[4] = Lp4; DampLp[5] = Lp5; DampLp[6] = Lp6; DampLp[7] = Lp7;
+        VectorStoreAligned(VLo, DampLp);
+        VectorStoreAligned(VHi, DampLp + 4);
         EarlyLpL = ELpL; EarlyLpR = ELpR;
         WallCursor = WCur;
 
         if (!bHasInput && BlockEnergy < FA::FdnSilenceEps)
         {
-            float TailAbs = FMath::Abs(EarlyLpL) + FMath::Abs(EarlyLpR);
+            float TailAbs = FMath::Abs(EarlyLpL) + FMath::Abs(EarlyLpR) + PortalSlapEnv;
             for (int32 C = 0; C < FA::NumChannels; ++C) TailAbs += FMath::Abs(DampLp[C]);
             if (TailAbs < FA::FdnSilenceEps)
             {
                 bDirty = false;
                 EarlyLpL = EarlyLpR = OutLpL = OutLpR = 0.f;
                 ContourLpL = ContourLpR = 0.f;
+                PortalSlapEnv = 0.f;
                 for (int32 C = 0; C < FA::NumChannels; ++C) DampLp[C] = 0.f;
             }
         }
@@ -411,10 +492,11 @@ public:
 private:
     float Rate = PackAcoustics::NominalSampleRateHz;
     float DelayMem[FdnReverbAcoustics::TotalDelayFloats] = {};
-    float WallRing[FdnReverbAcoustics::WallRingSize] = {};
+    float WallRingL[FdnReverbAcoustics::WallRingSize] = {};
+    float WallRingR[FdnReverbAcoustics::WallRingSize] = {};
     int32 DelayLen[FdnReverbAcoustics::NumChannels] = { 547, 1039, 1693, 2477, 3581, 4973, 6689, 8831 };
     int32 WriteIdx[FdnReverbAcoustics::NumChannels] = {};
-    float DampLp[FdnReverbAcoustics::NumChannels] = {};
+    alignas(16) float DampLp[FdnReverbAcoustics::NumChannels] = {};
     int32 WallCursor = 0;
     int32 WetTapSmpL = 307;
     int32 WetTapSmpR = 389;
@@ -437,6 +519,11 @@ private:
     float OutLpL = 0.f, OutLpR = 0.f;
     FRng ContourRng = { 0x3b81d4a7u };
     float ContourLpL = 0.f, ContourLpR = 0.f;
+    bool bWasInUnderpass = false;
+    float PortalSlapEnv = 0.f;
+    float PortalSlapTime = 0.f;
+    TourSound::FBand PortalSlapBpL;
+    TourSound::FBand PortalSlapBpR;
     bool bDirty = false;
 };
 }

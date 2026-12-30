@@ -176,6 +176,10 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             const float SideDetune = (S == 0) ? 1.0f : TS::SideDetuneKerb;
             D.AxleKerbChassisBp[0][S].Tune(Rate, TA::KerbFrontChassisHz * SideDetune, TA::KerbChassisQ);
             D.AxleKerbChassisBp[1][S].Tune(Rate, TA::KerbRearChassisHz * SideDetune, TA::KerbChassisQ);
+            D.KerbSidewallBp[0][S].Tune(Rate, 220.f * SideDetune, 2.2f);
+            D.KerbSidewallBp[1][S].Tune(Rate, 195.f * SideDetune, 2.1f);
+            D.FlatSpotBp[S].Tune(Rate, (S == 0 ? 80.f : 86.f), 2.4f);
+            D.RearPuddleFloorBp[S].Tune(Rate, (S == 0 ? 255.f : 272.f), 1.45f);
             D.AxleCarcassBp[0][S].Tune(Rate, TS::CarcassFrontInitHz * SideDetune, TA::CarcassFrontQ);
             D.AxleCarcassBp[1][S].Tune(Rate, TS::CarcassRearInitHz * SideDetune, TA::CarcassRearQ);
             D.AxleChatterBp0[0][S].Tune(Rate, TS::ChatterFrontInitHz0 * SideDetune, TA::ChatterFrontQ0);
@@ -245,8 +249,12 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     float TargetAquaWash[2] = {0.f, 0.f};
     float TargetMarbles[2] = {0.f, 0.f};
     float SideMaxPuddleDepthMm[2] = {0.f, 0.f};
+    float AxlePuddleDepthMm[2][2] = {};
+    float AxleHardLoad[2][2] = {};
     float SideMaxAquaplane[2] = {0.f, 0.f};
     float SideHardLoad[2] = {0.f, 0.f};
+    float FlatSpotWheelHz[NumWheels] = {};
+    float FlatSpotWheelLoad[NumWheels] = {};
 
     float LockFreqNum[2] = {0.f, 0.f}, LockFreqDen[2] = {0.f, 0.f};
     float BurnoutTreadNum[2] = {0.f, 0.f}, BurnoutTreadDen[2] = {0.f, 0.f};
@@ -418,9 +426,12 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             if (HardW > 0.01f)
             {
                 SideMaxPuddleDepthMm[Side] = FMath::Max(SideMaxPuddleDepthMm[Side], WheelDepthMm);
+                AxlePuddleDepthMm[Axle][Side] = WheelDepthMm;
+                AxleHardLoad[Axle][Side] = LoadW * HardW;
                 SideMaxAquaplane[Side] = FMath::Max(SideMaxAquaplane[Side], WheelAquaplane);
                 SideHardLoad[Side] += LoadW * HardW;
             }
+            BrakeTargets.SideWetness[Side] = FMath::Max(BrakeTargets.SideWetness[Side], WheelWet);
 
             const float SlipDeg = FMath::RadiansToDegrees(FMath::Abs(SafeFiniteTire(W.SlipAngleRad[I], 0.f)));
             const float AlphaPeak = FMath::Clamp(SafeFiniteTire(W.EffectiveAlphaPeakDeg[I], TA::DefaultAlphaPeakDeg), TA::MinAlphaPeakDeg, TA::MaxAlphaPeakDeg);
@@ -436,6 +447,24 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 ? FMath::Max(0.95f, FMath::SmoothStep(TS::LockNegSlipLo, TS::LockNegSlipHiLocked, NegSlip))
                 : FMath::SmoothStep(TS::LockNegSlipLo, TS::LockNegSlipHiFree, NegSlip);
             const float LockupAmt = FMath::Max(LockupIn, LegacyLockAmt) * RoadLockGate;
+
+            // Audio 2.1 Pillar D: Post-lockup persistent wheel-synchronous flat-spot accumulation & rolling self-heal.
+            if (LockupAmt > 0.35f && WheelRoadSpeedMps > 12.f && HardW > 0.25f)
+            {
+                D.FlatSpotSeverity[I] = FMath::Min(1.f, D.FlatSpotSeverity[I] + 0.35f * (LockupAmt - 0.35f) * SubDt);
+            }
+            else if (D.FlatSpotSeverity[I] > 0.f && LockupAmt < 0.10f && WheelRoadSpeedMps > 2.f)
+            {
+                D.FlatSpotSeverity[I] = FMath::Max(0.f, D.FlatSpotSeverity[I] - (WheelRoadSpeedMps * SubDt) / 1200.f);
+            }
+            if (D.FlatSpotSeverity[I] > 0.03f && WheelRoadSpeedMps > 5.f && LockupAmt < 0.55f)
+            {
+                const float RevHz = (WheelOmegaAbs > 1.f)
+                    ? (WheelOmegaAbs / (2.f * UE_PI))
+                    : (WheelRoadSpeedMps / (2.f * UE_PI * RCorner));
+                FlatSpotWheelHz[I] = FMath::Clamp(RevHz, 1.f, 45.f);
+                FlatSpotWheelLoad[I] = LoadW * HardW;
+            }
 
             const float BurnoutVelProxy = (VSlipLon > TS::BurnoutSlipRefMps && HardW > 0.f)
                 ? (FMath::SmoothStep(TS::BurnoutSlipRefMps, 14.0f, VSlipLon) * TS::SurfKerbMinWeight)
@@ -570,6 +599,30 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
             TargetAxleKerb[Axle][Side] = LoadW * KerbW * KerbRelief * Moving * (TS::LegacyKerbBase + TS::LegacyKerbSpan * SpeedNorm);
             AxleKerbRelief[Axle][Side] = KerbRelief;
+            // Audio 2.1 Pillar D: Distance-locked per-wheel kerb rib-strike phase trigger.
+            if (KerbW > 0.20f && WheelRoadSpeedMps > 2.f)
+            {
+                const float WheelRibPitchM = FMath::Clamp(SafeFiniteTire(W.KerbRibPitchM, TA::KerbDefaultRibPitchM), TA::KerbMinRibPitchM, TA::KerbMaxRibPitchM);
+                if (bKerbImpactEdge)
+                {
+                    D.WheelKerbPhase[I] = 0.f;
+                    D.WheelKerbImpactEnv[I] = FMath::Max(D.WheelKerbImpactEnv[I], FMath::Clamp(KerbW * KerbRelief * 0.95f, 0.25f, 1.35f));
+                }
+                else
+                {
+                    const float PrevPhase = D.WheelKerbPhase[I];
+                    D.WheelKerbPhase[I] += (WheelRoadSpeedMps * SubDt) / WheelRibPitchM;
+                    if (FMath::FloorToInt(D.WheelKerbPhase[I]) > FMath::FloorToInt(PrevPhase))
+                    {
+                        D.WheelKerbPhase[I] -= FMath::FloorToFloat(D.WheelKerbPhase[I]);
+                        D.WheelKerbImpactEnv[I] = FMath::Max(D.WheelKerbImpactEnv[I], FMath::Clamp(KerbW * KerbRelief * 0.85f, 0.20f, 1.25f));
+                    }
+                }
+            }
+            else
+            {
+                D.WheelKerbPhase[I] = 0.f;
+            }
 
             const float EffGravelNorm = FMath::Clamp(EffGravelMotionMps / (TA::RefMaxSpeedKph * TA::KphToMps), 0.f, 1.2f);
             const float TurfMotionGate = FMath::SmoothStep(TA::GrassMinSpeedMps, TA::GrassFullSpeedMps, EffGravelMotionMps);
@@ -743,6 +796,8 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
     const bool bAnyPuddleState = (SideMaxPuddleDepthMm[0] > 0.f || SideMaxPuddleDepthMm[1] > 0.f
         || D.PuddleSplashEnvL > 0.f || D.PuddleSplashEnvR > 0.f
+        || D.AxlePuddleSplashEnv[0][0] > 0.f || D.AxlePuddleSplashEnv[0][1] > 0.f
+        || D.AxlePuddleSplashEnv[1][0] > 0.f || D.AxlePuddleSplashEnv[1][1] > 0.f
         || D.PuddleWhooshL > 0.f || D.PuddleWhooshR > 0.f
         || D.PuddleDebounceL > 0.f || D.PuddleDebounceR > 0.f
         || D.bInPuddleL || D.bInPuddleR);
@@ -753,6 +808,29 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         const float PuddleWhooshAtk = ComputeTauEnvCoef(SubDt, TA::PuddleWhooshAttackSec);
         const float PuddleWhooshRel = ComputeTauEnvCoef(SubDt, TA::PuddleWhooshReleaseSec);
         const float PuddleSpeedScale = FMath::Clamp(SpeedMps / 50.f, 0.f, 1.30f);
+
+        // Audio 2.1 Pillar D: Front-to-rear axle puddle stagger (independent per-axle rising-edge detection).
+        for (int32 A = 0; A < 2; ++A)
+        {
+            for (int32 S = 0; S < 2; ++S)
+            {
+                D.AxlePuddleDebounce[A][S] = FMath::Max(0.f, D.AxlePuddleDebounce[A][S] - SubDt);
+                const float DepthMm = AxlePuddleDepthMm[A][S];
+                const float LoadAmt = FMath::Min(AxleHardLoad[A][S] * 1.85f, 1.35f);
+                const bool bDeepAxle = (DepthMm >= TA::PuddleTriggerDepthMm) && (SpeedMps > TA::PuddleMinSpeedMps) && (LoadAmt > 0.01f);
+                const bool bRisingAxle = bDeepAxle && (!D.bAxleInPuddle[A][S] || (DepthMm - D.AxlePrevPuddleDepth[A][S] >= 1.2f));
+                if (bRisingAxle && D.AxlePuddleDebounce[A][S] <= 0.f)
+                {
+                    const float DepthNorm = FMath::Clamp((DepthMm - 1.1f) / 5.5f, 0.18f, 1.15f);
+                    const float Amp = FMath::Clamp(DepthNorm * FMath::Max(PuddleSpeedScale, 0.25f) * LoadAmt, 0.15f, 1.35f);
+                    D.AxlePuddleSplashEnv[A][S] = FMath::Max(D.AxlePuddleSplashEnv[A][S], Amp);
+                    if (D.AxlePuddleSplashAtk[A][S] < 0.05f) D.AxlePuddleSplashAtk[A][S] = 0.05f;
+                    D.AxlePuddleDebounce[A][S] = TA::PuddleDebounceSec;
+                }
+                D.bAxleInPuddle[A][S] = (DepthMm >= 1.1f);
+                D.AxlePrevPuddleDepth[A][S] = DepthMm;
+            }
+        }
 
         float TargetPuddleWhoosh[2] = {0.f, 0.f};
         auto UpdatePuddleSide = [&](int32 Side, float& SplashEnv, float& SplashAtk, float& Whoosh,
@@ -1146,15 +1224,18 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         }
     }
 
-    // 3) Decoupled Kerb Engine
+    // 3) Decoupled Distance-Locked Kerb Engine (procedural rib-strike impulses + TrackKerbRumble layer)
     const bool bAnyKerb =
         (D.AxleKerbGain[0][0] > TA::ActiveGainEpsilon || D.AxleKerbGain[0][1] > TA::ActiveGainEpsilon ||
-         D.AxleKerbGain[1][0] > TA::ActiveGainEpsilon || D.AxleKerbGain[1][1] > TA::ActiveGainEpsilon);
+         D.AxleKerbGain[1][0] > TA::ActiveGainEpsilon || D.AxleKerbGain[1][1] > TA::ActiveGainEpsilon ||
+         D.WheelKerbImpactEnv[0] > TA::ActiveSampleEpsilon || D.WheelKerbImpactEnv[1] > TA::ActiveSampleEpsilon ||
+         D.WheelKerbImpactEnv[2] > TA::ActiveSampleEpsilon || D.WheelKerbImpactEnv[3] > TA::ActiveSampleEpsilon);
     if (bAnyKerb)
     {
         const float RibPitchM = FMath::Clamp(SafeFiniteTire(W.KerbRibPitchM, TA::KerbDefaultRibPitchM), TA::KerbMinRibPitchM, TA::KerbMaxRibPitchM);
         const double KerbStep = double(FMath::Clamp((SpeedMps / RibPitchM) / TA::KerbNominalRibsPerSec, TA::KerbStepMin, TA::KerbStepMax)) * double(RateScale);
         const float RibEnvCoef = ComputeOnePoleLpCoef(Rate, TS::KerbRibEnvLpHz);
+        const float StrikeDecay = FMath::Exp(-Dt / 0.011f);
         const float GLTotal = D.AxleKerbGain[0][0] + D.AxleKerbGain[1][0];
         const float GRTotal = D.AxleKerbGain[0][1] + D.AxleKerbGain[1][1];
         for (int32 I = 0; I < Count; ++I)
@@ -1166,27 +1247,92 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             float OutL = 0.f, OutR = 0.f;
             for (int32 A = 0; A < 2; ++A)
             {
+                const int32 WI_L = (A << 1);
+                const int32 WI_R = (A << 1) | 1;
                 const float gL = D.AxleKerbGain[A][0];
                 const float gR = D.AxleKerbGain[A][1];
-                if (gL > TA::ActiveSampleEpsilon)
+                if (gL > TA::ActiveSampleEpsilon || D.WheelKerbImpactEnv[WI_L] > TA::ActiveSampleEpsilon)
                 {
                     const float AbsK = FMath::Abs(KL);
                     D.AxleKerbRibEnv[A][0] += RibEnvCoef * (AbsK - D.AxleKerbRibEnv[A][0]);
                     const float PulseL = FMath::Max(AbsK - D.AxleKerbRibEnv[A][0], 0.f) * AxleKerbRelief[A][0];
-                    const float ThudL = D.AxleKerbChassisBp[A][0].Tick(PulseL * Rng.NextSigned() * TS::KerbChassisExciteScale) * TA::KerbChassisThudGain;
-                    OutL += (KL * TA::KerbRibGain + ThudL) * gL;
+                    const float StrikeL = D.WheelKerbImpactEnv[WI_L];
+                    const float NzL = Rng.NextSigned();
+                    const float ThudL = D.AxleKerbChassisBp[A][0].Tick((PulseL * 0.65f + StrikeL * 0.95f) * NzL * TS::KerbChassisExciteScale) * TA::KerbChassisThudGain;
+                    const float SidewallL = (StrikeL > 0.002f) ? (D.KerbSidewallBp[A][0].Tick(StrikeL * NzL * 2.2f) * 0.55f) : 0.f;
+                    OutL += (KL * (TA::KerbRibGain * 0.65f) + ThudL + SidewallL) * FMath::Max(gL, StrikeL * 0.45f);
+                    if (StrikeL > 0.f)
+                    {
+                        D.WheelKerbImpactEnv[WI_L] = StrikeL * StrikeDecay;
+                        if (D.WheelKerbImpactEnv[WI_L] < TA::ActiveSampleEpsilon) D.WheelKerbImpactEnv[WI_L] = 0.f;
+                    }
                 }
-                if (gR > TA::ActiveSampleEpsilon)
+                if (gR > TA::ActiveSampleEpsilon || D.WheelKerbImpactEnv[WI_R] > TA::ActiveSampleEpsilon)
                 {
                     const float AbsK = FMath::Abs(KR);
                     D.AxleKerbRibEnv[A][1] += RibEnvCoef * (AbsK - D.AxleKerbRibEnv[A][1]);
                     const float PulseR = FMath::Max(AbsK - D.AxleKerbRibEnv[A][1], 0.f) * AxleKerbRelief[A][1];
-                    const float ThudR = D.AxleKerbChassisBp[A][1].Tick(PulseR * Rng.NextSigned() * TS::KerbChassisExciteScale) * TA::KerbChassisThudGain;
-                    OutR += (KR * TA::KerbRibGain + ThudR) * gR;
+                    const float StrikeR = D.WheelKerbImpactEnv[WI_R];
+                    const float NzR = Rng.NextSigned();
+                    const float ThudR = D.AxleKerbChassisBp[A][1].Tick((PulseR * 0.65f + StrikeR * 0.95f) * NzR * TS::KerbChassisExciteScale) * TA::KerbChassisThudGain;
+                    const float SidewallR = (StrikeR > 0.002f) ? (D.KerbSidewallBp[A][1].Tick(StrikeR * NzR * 2.2f) * 0.55f) : 0.f;
+                    OutR += (KR * (TA::KerbRibGain * 0.65f) + ThudR + SidewallR) * FMath::Max(gR, StrikeR * 0.45f);
+                    if (StrikeR > 0.f)
+                    {
+                        D.WheelKerbImpactEnv[WI_R] = StrikeR * StrikeDecay;
+                        if (D.WheelKerbImpactEnv[WI_R] < TA::ActiveSampleEpsilon) D.WheelKerbImpactEnv[WI_R] = 0.f;
+                    }
                 }
             }
             TireBus.BufL[I] += OutL * TA::KerbPanMain + OutR * TA::KerbPanCross;
             TireBus.BufR[I] += OutR * TA::KerbPanMain + OutL * TA::KerbPanCross;
+        }
+    }
+
+    // 3b) Audio 2.1 Pillar D: Post-Lockup Persistent Wheel-Synchronous Flat-Spot Carcass Thump (0 CPU when undamaged)
+    const bool bAnyFlatSpot =
+        (FlatSpotWheelHz[0] > 0.f || FlatSpotWheelHz[1] > 0.f || FlatSpotWheelHz[2] > 0.f || FlatSpotWheelHz[3] > 0.f ||
+         D.FlatSpotPulseEnv[0] > TA::ActiveSampleEpsilon || D.FlatSpotPulseEnv[1] > TA::ActiveSampleEpsilon);
+    if (bAnyFlatSpot)
+    {
+        const float FlatDecay = FMath::Exp(-Dt / 0.014f);
+        const float FlatHoodBoost = FMath::Lerp(1.0f, 1.38f, Unit(State.Hood));
+        for (int32 WIdx = 0; WIdx < NumWheels; ++WIdx)
+        {
+            if (FlatSpotWheelHz[WIdx] > 0.f && D.FlatSpotSeverity[WIdx] > 0.03f)
+            {
+                const float PrevPh = D.FlatSpotPhase[WIdx];
+                D.FlatSpotPhase[WIdx] += FlatSpotWheelHz[WIdx] * SubDt;
+                if (FMath::FloorToInt(D.FlatSpotPhase[WIdx]) > FMath::FloorToInt(PrevPh))
+                {
+                    D.FlatSpotPhase[WIdx] -= FMath::FloorToFloat(D.FlatSpotPhase[WIdx]);
+                    const int32 S = (WIdx & 1);
+                    const float ThumpAmp = D.FlatSpotSeverity[WIdx] * FMath::Clamp(FlatSpotWheelLoad[WIdx] * 1.4f, 0.25f, 1.2f)
+                        * FMath::SmoothStep(3.f, 14.f, FlatSpotWheelHz[WIdx]);
+                    D.FlatSpotPulseEnv[S] = FMath::Max(D.FlatSpotPulseEnv[S], ThumpAmp);
+                }
+            }
+        }
+        if (D.FlatSpotPulseEnv[0] > TA::ActiveSampleEpsilon || D.FlatSpotPulseEnv[1] > TA::ActiveSampleEpsilon)
+        {
+            for (int32 I = 0; I < Count; ++I)
+            {
+                float FL = 0.f, FR = 0.f;
+                if (D.FlatSpotPulseEnv[0] > TA::ActiveSampleEpsilon)
+                {
+                    FL = D.FlatSpotBp[0].Tick(Rng.NextSigned() * 2.4f) * D.FlatSpotPulseEnv[0] * 0.42f * FlatHoodBoost;
+                    D.FlatSpotPulseEnv[0] *= FlatDecay;
+                    if (D.FlatSpotPulseEnv[0] < TA::ActiveSampleEpsilon) D.FlatSpotPulseEnv[0] = 0.f;
+                }
+                if (D.FlatSpotPulseEnv[1] > TA::ActiveSampleEpsilon)
+                {
+                    FR = D.FlatSpotBp[1].Tick(Rng.NextSigned() * 2.4f) * D.FlatSpotPulseEnv[1] * 0.42f * FlatHoodBoost;
+                    D.FlatSpotPulseEnv[1] *= FlatDecay;
+                    if (D.FlatSpotPulseEnv[1] < TA::ActiveSampleEpsilon) D.FlatSpotPulseEnv[1] = 0.f;
+                }
+                TireBus.BufL[I] += FL * TA::SidePanMain + FR * TA::SidePanCross;
+                TireBus.BufR[I] += FR * TA::SidePanMain + FL * TA::SidePanCross;
+            }
         }
     }
 
@@ -1371,6 +1517,8 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     const bool bRunWetGroove = (D.WetGrooveGainL > TA::ActiveGainEpsilon || D.WetGrooveGainR > TA::ActiveGainEpsilon);
     const bool bRunAquaWash  = (D.AquaplaneWashGainL > TA::ActiveGainEpsilon || D.AquaplaneWashGainR > TA::ActiveGainEpsilon);
     const bool bRunPuddle    = (D.PuddleSplashEnvL > TA::ActiveGainEpsilon || D.PuddleSplashEnvR > TA::ActiveGainEpsilon
+        || D.AxlePuddleSplashEnv[0][0] > TA::ActiveGainEpsilon || D.AxlePuddleSplashEnv[0][1] > TA::ActiveGainEpsilon
+        || D.AxlePuddleSplashEnv[1][0] > TA::ActiveGainEpsilon || D.AxlePuddleSplashEnv[1][1] > TA::ActiveGainEpsilon
         || D.PuddleWhooshL > TA::ActiveGainEpsilon || D.PuddleWhooshR > TA::ActiveGainEpsilon);
     if (bRunWetHiss || bRunWetGroove || bRunAquaWash || bRunPuddle)
     {
@@ -1457,25 +1605,47 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
             if (bRunPuddle)
             {
-                if (D.PuddleSplashEnvL > TA::ActiveSampleEpsilon || D.PuddleWhooshL > TA::ActiveSampleEpsilon)
+                if (D.PuddleSplashEnvL > TA::ActiveSampleEpsilon || D.PuddleWhooshL > TA::ActiveSampleEpsilon
+                    || D.AxlePuddleSplashEnv[0][0] > TA::ActiveSampleEpsilon || D.AxlePuddleSplashEnv[1][0] > TA::ActiveSampleEpsilon)
                 {
                     D.PuddleSplashAttackL += SplashAtkCoef * (1.f - D.PuddleSplashAttackL);
-                    const float SplashL = D.PuddleSplashEnvL * D.PuddleSplashAttackL;
-                    const float WhooshSigL = D.PuddleWhooshBpL.Tick(PinkL * TA::BurnoutBodyQ + NL * TS::PackerPanSpread) * (D.PuddleWhooshL * TS::PuddleWhooshShare + SplashL * TS::PuddleSplashShare);
-                    const float BurstSigL = D.PuddleSplashBpL.Tick(NL * TS::SurfWetFallbackMin + PinkL * TS::ShearL3Weight) * (SplashL * TS::PuddleBurstShare);
-                    OutL += FastTanh((WhooshSigL + BurstSigL) * TS::BurnoutDriveScale) * TS::PuddleMasterScale;
+                    D.AxlePuddleSplashAtk[0][0] += SplashAtkCoef * (1.f - D.AxlePuddleSplashAtk[0][0]);
+                    D.AxlePuddleSplashAtk[1][0] += SplashAtkCoef * (1.f - D.AxlePuddleSplashAtk[1][0]);
+                    const float FrontSplashL = FMath::Max(D.PuddleSplashEnvL * D.PuddleSplashAttackL * 0.55f,
+                        D.AxlePuddleSplashEnv[0][0] * D.AxlePuddleSplashAtk[0][0] * 0.85f);
+                    const float RearSlapL = D.AxlePuddleSplashEnv[1][0] * D.AxlePuddleSplashAtk[1][0];
+                    const float WhooshSigL = D.PuddleWhooshBpL.Tick(PinkL * TA::BurnoutBodyQ + NL * TS::PackerPanSpread) * (D.PuddleWhooshL * TS::PuddleWhooshShare + FrontSplashL * TS::PuddleSplashShare);
+                    const float BurstSigL = D.PuddleSplashBpL.Tick(NL * TS::SurfWetFallbackMin + PinkL * TS::ShearL3Weight) * (FrontSplashL * TS::PuddleBurstShare);
+                    const float FloorSlapL = (RearSlapL > TA::ActiveSampleEpsilon)
+                        ? (D.RearPuddleFloorBp[0].Tick(PinkL * 2.4f + NL * 0.45f) * RearSlapL * 0.58f) : 0.f;
+                    OutL += FastTanh((WhooshSigL + BurstSigL + FloorSlapL) * TS::BurnoutDriveScale) * TS::PuddleMasterScale;
                     D.PuddleSplashEnvL *= SplashDecay;
                     if (D.PuddleSplashEnvL < TA::ActiveSampleEpsilon) { D.PuddleSplashEnvL = 0.f; D.PuddleSplashAttackL = 0.f; }
+                    D.AxlePuddleSplashEnv[0][0] *= SplashDecay;
+                    if (D.AxlePuddleSplashEnv[0][0] < TA::ActiveSampleEpsilon) { D.AxlePuddleSplashEnv[0][0] = 0.f; D.AxlePuddleSplashAtk[0][0] = 0.f; }
+                    D.AxlePuddleSplashEnv[1][0] *= SplashDecay;
+                    if (D.AxlePuddleSplashEnv[1][0] < TA::ActiveSampleEpsilon) { D.AxlePuddleSplashEnv[1][0] = 0.f; D.AxlePuddleSplashAtk[1][0] = 0.f; }
                 }
-                if (D.PuddleSplashEnvR > TA::ActiveSampleEpsilon || D.PuddleWhooshR > TA::ActiveSampleEpsilon)
+                if (D.PuddleSplashEnvR > TA::ActiveSampleEpsilon || D.PuddleWhooshR > TA::ActiveSampleEpsilon
+                    || D.AxlePuddleSplashEnv[0][1] > TA::ActiveSampleEpsilon || D.AxlePuddleSplashEnv[1][1] > TA::ActiveSampleEpsilon)
                 {
                     D.PuddleSplashAttackR += SplashAtkCoef * (1.f - D.PuddleSplashAttackR);
-                    const float SplashR = D.PuddleSplashEnvR * D.PuddleSplashAttackR;
-                    const float WhooshSigR = D.PuddleWhooshBpR.Tick(PinkR * TA::BurnoutBodyQ + NR * TS::PackerPanSpread) * (D.PuddleWhooshR * TS::PuddleWhooshShare + SplashR * TS::PuddleSplashShare);
-                    const float BurstSigR = D.PuddleSplashBpR.Tick(NR * TS::SurfWetFallbackMin + PinkR * TS::ShearL3Weight) * (SplashR * TS::PuddleBurstShare);
-                    OutR += FastTanh((WhooshSigR + BurstSigR) * TS::BurnoutDriveScale) * TS::PuddleMasterScale;
+                    D.AxlePuddleSplashAtk[0][1] += SplashAtkCoef * (1.f - D.AxlePuddleSplashAtk[0][1]);
+                    D.AxlePuddleSplashAtk[1][1] += SplashAtkCoef * (1.f - D.AxlePuddleSplashAtk[1][1]);
+                    const float FrontSplashR = FMath::Max(D.PuddleSplashEnvR * D.PuddleSplashAttackR * 0.55f,
+                        D.AxlePuddleSplashEnv[0][1] * D.AxlePuddleSplashAtk[0][1] * 0.85f);
+                    const float RearSlapR = D.AxlePuddleSplashEnv[1][1] * D.AxlePuddleSplashAtk[1][1];
+                    const float WhooshSigR = D.PuddleWhooshBpR.Tick(PinkR * TA::BurnoutBodyQ + NR * TS::PackerPanSpread) * (D.PuddleWhooshR * TS::PuddleWhooshShare + FrontSplashR * TS::PuddleSplashShare);
+                    const float BurstSigR = D.PuddleSplashBpR.Tick(NR * TS::SurfWetFallbackMin + PinkR * TS::ShearL3Weight) * (FrontSplashR * TS::PuddleBurstShare);
+                    const float FloorSlapR = (RearSlapR > TA::ActiveSampleEpsilon)
+                        ? (D.RearPuddleFloorBp[1].Tick(PinkR * 2.4f + NR * 0.45f) * RearSlapR * 0.58f) : 0.f;
+                    OutR += FastTanh((WhooshSigR + BurstSigR + FloorSlapR) * TS::BurnoutDriveScale) * TS::PuddleMasterScale;
                     D.PuddleSplashEnvR *= SplashDecay;
                     if (D.PuddleSplashEnvR < TA::ActiveSampleEpsilon) { D.PuddleSplashEnvR = 0.f; D.PuddleSplashAttackR = 0.f; }
+                    D.AxlePuddleSplashEnv[0][1] *= SplashDecay;
+                    if (D.AxlePuddleSplashEnv[0][1] < TA::ActiveSampleEpsilon) { D.AxlePuddleSplashEnv[0][1] = 0.f; D.AxlePuddleSplashAtk[0][1] = 0.f; }
+                    D.AxlePuddleSplashEnv[1][1] *= SplashDecay;
+                    if (D.AxlePuddleSplashEnv[1][1] < TA::ActiveSampleEpsilon) { D.AxlePuddleSplashEnv[1][1] = 0.f; D.AxlePuddleSplashAtk[1][1] = 0.f; }
                 }
             }
 

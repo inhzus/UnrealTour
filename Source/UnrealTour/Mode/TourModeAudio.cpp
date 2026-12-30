@@ -1274,6 +1274,23 @@ void ATourDriver::PublishFocusedAudio()
     Sound.bTvBroadcast = bTvAudioMode ? 1u : 0u;
     Sound.NumRivals = 0;
 
+    // Audio 2.1 Pillar B: Read-only continuous camera-relative yaw & distance for 3-point Ego radiation.
+    if (!bTvAudioMode)
+    {
+        FVector RadCamPos, RadCamVel;
+        FRotator RadCamRot;
+        ComputeAudioListener(RadCamPos, RadCamRot, RadCamVel);
+        const float RelYawDeg = FRotator::NormalizeAxis(float(RadCamRot.Yaw - Focus->GetActorRotation().Yaw));
+        Sound.CameraYawRelRad = FMath::IsFinite(RelYawDeg) ? FMath::DegreesToRadians(RelYawDeg) : 0.f;
+        const double CamDistM = ((RadCamPos - Focus->GetActorLocation()) * 0.01).Size();
+        Sound.CameraDistM = FMath::IsFinite(CamDistM) ? float(FMath::Clamp(CamDistM, 0.0, 50.0)) : 0.f;
+    }
+    else
+    {
+        Sound.CameraYawRelRad = 0.f;
+        Sound.CameraDistM = 0.f;
+    }
+
     // 3D Listener overhead rain occlusion: independently query the active camera/listener position
     // so TV broadcast cameras and chase cameras decouple cleanly from EgoRainOcclusion & ConcretePitWall.
     if (Focus->Route.Survey.IsValid())

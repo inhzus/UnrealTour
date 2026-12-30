@@ -395,7 +395,8 @@ void UTourMenuBgmComponent::PublishFromCvars(bool bMenuActive, bool bUseOverride
     if (!bUseOverrideGains)
     {
         Master = 1.0f;
-        if (const IConsoleVariable* MasterVar = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Master")))
+        static const IConsoleVariable* const MasterVar = IConsoleManager::Get().FindConsoleVariable(TEXT("tour.Audio.Master"));
+        if (MasterVar)
         {
             Master = MasterVar->GetFloat();
         }

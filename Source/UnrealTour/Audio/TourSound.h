@@ -72,6 +72,15 @@ public:
     uint8 GetLastBackfireTriggerKind() const { return LastConsumedBackfireKind; }
     float GetPackPowerNormGain() const { return PackNormGainSmooth; }
     float GetMasterLimiterGain() const { return Mixer.GetMasterLimiterGain(); }
+    uint64 GetPerCylinderCutCount() const { return PowertrainDsp.Waveguide.GetPerCylinderCutCount(); }
+    float GetMaxFlatSpotSeverity() const
+    {
+        return FMath::Max(
+            FMath::Max(TiresBrakes.FlatSpotSeverity[0], TiresBrakes.FlatSpotSeverity[1]),
+            FMath::Max(TiresBrakes.FlatSpotSeverity[2], TiresBrakes.FlatSpotSeverity[3]));
+    }
+    float GetBridgePortalSlapEnv() const { return Mixer.GetFdnPortalSlapEnv(); }
+    float GetWetDiscFilmMax() const { return FMath::Max(TiresBrakes.WetDiscFilm[0], TiresBrakes.WetDiscFilm[1]); }
     const FAudioMetersSnapshot& GetBusMetersSnapshot() const { return Meters; }
     static float DetuneForCar(int32 CarIndex);
 
@@ -127,12 +136,13 @@ private:
         float StealFadeOut = 0.f;
         float StealFadeTime = 0.f;
 
-        // Playback cursors (mono point-source lookup; sized to FEngineAudioProfile::MaxOnBands/MaxOffBands).
-        double Gt3OnPos[TourAudio::FEngineAudioProfile::MaxOnBands] = {};
-        double Gt3OffPos[TourAudio::FEngineAudioProfile::MaxOffBands] = {};
+        // Playback cursors (mono point-source lookup; sized to FEngineAudioProfile::MaxIntakeBands).
         double Gt3IntakePos[TourAudio::FEngineAudioProfile::MaxIntakeBands] = {};
         double Gt3TurboSpoolPos = 0.0;
-        double Gt3GearboxPos = 0.0;
+        // Audio 2.1 Pillar C: Procedural Hero rival straight-cut tooth-mesh resonator (replaces shrill WAV loop).
+        float GbPhase0 = 0.f;
+        float GbPhase1 = 0.f;
+        FBand GbMeshBp;
         double EvLowPos = 0.0, EvHighPos = 0.0, EvRegenPos = 0.0;
         double SquealPos = 0.0, KerbPos = 0.0;
         FRivalOneShot OneShots[MaxRivalOneShots] = {};
@@ -223,6 +233,7 @@ private:
         bool bAbsSideActive[2] = {false, false};
         float AbsSideDuty[2] = {0.f, 0.f};
         bool bAbsValveEdge[2] = {false, false};
+        float SideWetness[2] = {0.f, 0.f};
     };
 
     // Modular 32-sample sub-block DSP processors (implemented in TourAudio*.cpp).
@@ -297,6 +308,16 @@ private:
         // Decoupled speed-independent kerb chassis thud resonators (Front 86 Hz / Rear 68 Hz).
         FBand AxleKerbChassisBp[2][2];
         float AxleKerbRibEnv[2][2] = {};
+        // Audio 2.1 Pillar D: Distance-locked per-wheel kerb rib-strike phase & sidewall impact resonators.
+        float WheelKerbPhase[NumWheels] = {};
+        float WheelKerbImpactEnv[NumWheels] = {};
+        FBand KerbSidewallBp[2][2];
+
+        // Audio 2.1 Pillar D: Post-lockup persistent wheel-synchronous flat-spot carcass thump (0 CPU when undamaged).
+        float FlatSpotSeverity[NumWheels] = {};
+        float FlatSpotPhase[NumWheels] = {};
+        float FlatSpotPulseEnv[2] = {};
+        FBand FlatSpotBp[2];
 
         // Wet WHB drainage groove resonance (260-620 Hz) & aquaplane hollow water-film wash.
         float WetGrooveGainL = 0.f, WetGrooveGainR = 0.f;
@@ -348,6 +369,18 @@ private:
         bool bInPuddleL = false, bInPuddleR = false;
         FBand PuddleWhooshBpL, PuddleWhooshBpR;
         FBand PuddleSplashBpL, PuddleSplashBpR;
+        // Audio 2.1 Pillar D: Front-to-rear axle puddle stagger (0=Front crisp splash, 1=Rear underfloor slap).
+        float AxlePuddleSplashEnv[2][2] = {};
+        float AxlePuddleSplashAtk[2][2] = {};
+        float AxlePuddleDebounce[2][2] = {};
+        float AxlePrevPuddleDepth[2][2] = {};
+        bool bAxleInPuddle[2][2] = {};
+        FBand RearPuddleFloorBp[2];
+
+        // Audio 2.1 Pillar D: Wet brake disc water-film clearing wipe (0 CPU on dry tracks).
+        float WetDiscFilm[2] = {};
+        float WetFilmHpLp[2] = {};
+        float WetFilmLp[2] = {};
 
         // Stochastic gravel wheelwell pebble-ping transients (1.8-5.6 kHz stone click + panel tick).
         float PingEnvL = 0.f, PingEnvR = 0.f;
@@ -428,12 +461,7 @@ private:
     // Round-robin variation cursors for sample groups.
     uint32 GroupCursors[NumSampleGroups] = {};
 
-    // Loop playback cursors (double precision for drift-free long sessions; sized to FEngineAudioProfile::MaxOnBands/MaxOffBands/MaxIntakeBands).
-    double Gt3OnPos[TourAudio::FEngineAudioProfile::MaxOnBands] = {};
-    double Gt3OffPos[TourAudio::FEngineAudioProfile::MaxOffBands] = {};
-    double Gt3IntakePos[TourAudio::FEngineAudioProfile::MaxIntakeBands] = {};
-    double Gt3GearboxPos = 0.0;
-    double Gt3GearboxInputPos = 1973.0;
+    // Loop playback cursors (double precision for drift-free long sessions).
     double Gt3TurboSpoolPos = 0.0;
 
     double EvLowPos = 0.0;
@@ -544,6 +572,10 @@ private:
         TourAudio::FStereoBiquad CabinRes;
         TourAudio::FStereoBiquad IntakeBp;
         TourAudio::FStereoBiquad TurboAirBp;
+        // Audio 2.1 Pillars A & B: 3-point radiation Look-Back / fender HF split + turbo air 5.4 kHz post-LPF.
+        float LookBackLpL = 0.f, LookBackLpR = 0.f;
+        float FenderHpLpL = 0.f, FenderHpLpR = 0.f;
+        float TurboAirPostLpL = 0.f, TurboAirPostLpR = 0.f;
 
         TourAudio::FStereoBiquad EvFormants[TourAudio::FEngineAudioProfile::NumFormants];
         TourAudio::FStereoBiquad EvHousingLp;

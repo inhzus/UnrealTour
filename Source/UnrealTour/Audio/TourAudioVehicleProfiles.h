@@ -11,24 +11,18 @@ namespace TourAudio
 inline constexpr float Gt3OnRpms[TourSound::FSampleBank::Gt3OnCount] = {1450.f, 2800.f, 4400.f, 6200.f, 7800.f};
 inline constexpr float Gt3OffRpms[TourSound::FSampleBank::Gt3OffCount] = {2600.f, 4800.f, 7200.f};
 
-// Crank-phase-locked 8-order combustion core recipe (720-deg 4-stroke cycle -> Order2x = int(Order * 2)).
-struct FCombustionOrderSpec
+// Audio 2.1 Pillar B: Physical vehicle acoustic radiation layout (matches TourExhaustBackfire.cpp LOD0 tips).
+enum class EVehicleIntakeLayout : uint8
 {
-    static constexpr int32 NumOrders = 8;
-    // Huracan 5.2L NA V10 (54/90 odd-fire equal-length 5-into-1 collector): strong 2.5/5.0x low-mid chest
-    // transitioning smoothly into screaming 7.5/10/12.5/15/25/30x F1 upper-harmonic howl near redline.
-    uint8 Order2x[NumOrders] = { 5, 10, 15, 20, 25, 30, 50, 60 };
-    float BaseWeight[NumOrders] = { 0.48f, 0.22f, 0.34f, 0.24f, 0.28f, 0.28f, 0.36f, 0.30f };
-    float LowLoadScale[NumOrders] = { 0.78f, 0.66f, 0.16f, 0.12f, 0.09f, 0.07f, 0.05f, 0.04f };
-    float RevBoost[NumOrders] = { 0.00f, -0.78f, 0.20f, 0.16f, 0.32f, 0.38f, 0.76f, 0.72f };
-    uint32 PhaseOffset[NumOrders] = {
-        0x00000000u, 0x1a3c0000u, 0x4e710000u, 0x82b40000u,
-        0xb1290000u, 0xd84f0000u, 0x35920000u, 0x6f180000u
-    };
-    uint32 StereoPhaseDelta[NumOrders] = {
-        0x04800000u, 0x09000000u, 0x0e000000u, 0x12000000u,
-        0x16000000u, 0x19000000u, 0x1c000000u, 0x1e000000u
-    };
+    MidRear = 0,  // Huracan V10, Porsche 992 Flat-6, McLaren 720S (behind-ear plenum)
+    Front   = 1   // Mercedes-AMG V8, BMW M4 TT-I6 (long-hood front airbox)
+};
+
+enum class EVehicleExhaustLayout : uint8
+{
+    RearTwin         = 0, // Huracan, Porsche 992, McLaren 720S (rear deck/diffuser exits)
+    BilateralSide    = 1, // Mercedes-AMG GT3 Evo (bilateral lower rocker sill exits Y=+/-99.4 cm)
+    RightFrontFender = 2  // BMW M4 GT3 (single right front-fender exit X=+86.0, Y=+99.4 cm)
 };
 
 struct FFormantBand
@@ -95,7 +89,7 @@ struct FEngineAudioProfile
     float LoadBoostScale = 0.72f;
     float MasterEngineGain = 0.71f;
     float EgoFormantMakeupGain = 0.93f;
-    float HoodMakeupGain = 0.77f;
+    float HoodMakeupGain = 0.80f;
     float SatDriveBase = 0.32f;
     float SatDriveRev = 0.68f;
     float SatAsym = 0.04f;
@@ -118,9 +112,8 @@ struct FEngineAudioProfile
     float ExhaustLpBoostDropHz = 0.f;
     float ExhaustLpQ = 0.7071f;
 
-    FCombustionOrderSpec Orders{};
-    float CoreMixWeight = 0.50f;
-    float TextureMixWeight = 0.46f;
+    EVehicleIntakeLayout IntakeLayout = EVehicleIntakeLayout::MidRear;
+    EVehicleExhaustLayout ExhaustLayout = EVehicleExhaustLayout::RearTwin;
     float IntakeHelmholtzGain = 0.12f;
     float ShiftCutDepth = 0.900f;
     float TcCutPeriodSec = 0.021f;
@@ -134,15 +127,15 @@ struct FEngineAudioProfile
     float GearboxInputRpmSlope = 0.96f;
     float GearboxCoastBrightness = 0.12f;
 
-    float CabinLpHz = 5200.f;
-    float CabinLpWet = 0.30f;
-    float CabinResHz = 2150.f;
-    float CabinResQ = 1.10f;
-    float CabinResDb = 3.4f;
+    float CabinLpHz = 4600.f;
+    float CabinLpWet = 0.28f;
+    float CabinResHz = 1850.f;
+    float CabinResQ = 1.05f;
+    float CabinResDb = 2.2f;
     float IntakeBandLoHz = 1250.f;
     float IntakeBandHiHz = 5200.f;
-    float IntakeLoadBoost = 1.15f;
-    float RearExhaustHoodAtten = 0.48f;
+    float IntakeLoadBoost = 1.32f;
+    float RearExhaustHoodAtten = 0.58f;
 
     float PrimaryFiringOrder = 5.0f;
     float RoughnessAmpDepth = 0.085f;
@@ -216,7 +209,7 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
 
         P.MinRpm = 950.f; P.MaxRpm = 9600.f; P.RevBaseRpm = 1350.f; P.RevSpanRpm = 7900.f;
         P.IdleFloorBase = 0.14f; P.MasterEngineGain = 0.70f; P.EgoFormantMakeupGain = 0.92f;
-        P.HoodMakeupGain = 0.94f; P.SatDriveBase = 0.36f; P.SatDriveRev = 0.78f;
+        P.HoodMakeupGain = 0.90f; P.SatDriveBase = 0.36f; P.SatDriveRev = 0.78f;
         P.SatAsym = 0.19f; P.IntakePresence = 1.85f;
 
         P.LimiterBaseHz = 21.0f; P.LimiterRevHz = 5.5f; P.LimiterDutyCycle = 0.46f;
@@ -228,23 +221,17 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.Formants[2] = {6200.f, 0.85f, -1.8f};
         P.ExhaustLpBaseHz = 9200.f; P.ExhaustLpBoostDropHz = 0.f;
 
-        P.Orders.Order2x[0] = 6;  P.Orders.Order2x[1] = 12; P.Orders.Order2x[2] = 18; P.Orders.Order2x[3] = 24;
-        P.Orders.Order2x[4] = 30; P.Orders.Order2x[5] = 36; P.Orders.Order2x[6] = 42; P.Orders.Order2x[7] = 48;
-        P.Orders.BaseWeight[0] = 0.32f; P.Orders.BaseWeight[1] = 0.56f; P.Orders.BaseWeight[2] = 0.86f; P.Orders.BaseWeight[3] = 0.76f;
-        P.Orders.BaseWeight[4] = 0.72f; P.Orders.BaseWeight[5] = 0.64f; P.Orders.BaseWeight[6] = 0.54f; P.Orders.BaseWeight[7] = 0.44f;
-        P.Orders.LowLoadScale[0] = 0.68f; P.Orders.LowLoadScale[1] = 0.46f; P.Orders.LowLoadScale[2] = 0.24f; P.Orders.LowLoadScale[3] = 0.20f;
-        P.Orders.LowLoadScale[4] = 0.16f; P.Orders.LowLoadScale[5] = 0.14f; P.Orders.LowLoadScale[6] = 0.12f; P.Orders.LowLoadScale[7] = 0.10f;
-        P.Orders.RevBoost[0] = 0.00f; P.Orders.RevBoost[1] = 0.20f; P.Orders.RevBoost[2] = 0.48f; P.Orders.RevBoost[3] = 0.64f;
-        P.Orders.RevBoost[4] = 0.76f; P.Orders.RevBoost[5] = 0.86f; P.Orders.RevBoost[6] = 0.86f; P.Orders.RevBoost[7] = 0.80f;
-        P.CoreMixWeight = 0.78f; P.TextureMixWeight = 0.24f; P.IntakeHelmholtzGain = 0.22f;
+        P.IntakeLayout = EVehicleIntakeLayout::MidRear;
+        P.ExhaustLayout = EVehicleExhaustLayout::RearTwin;
+        P.IntakeHelmholtzGain = 0.22f;
         P.ShiftCutDepth = 0.911f; P.TcCutPeriodSec = 0.018f; P.ReboundHz = 17.5f;
         P.OverrunEvacTauSec = 0.022f; P.OverrunBurbleGain = 0.18f; P.OverrunHollowHz = 420.f;
         P.GearboxFinalBasePitch = 0.42f; P.GearboxFinalSpeedSlope = 1.62f;
         P.GearboxInputBasePitch = 0.46f; P.GearboxInputRpmSlope = 1.04f;
 
-        P.CabinLpHz = 6200.f; P.CabinLpWet = 0.24f; P.CabinResHz = 2650.f;
-        P.CabinResQ = 1.05f; P.CabinResDb = 3.2f; P.IntakeBandLoHz = 1450.f;
-        P.IntakeBandHiHz = 6200.f; P.IntakeLoadBoost = 0.92f; P.RearExhaustHoodAtten = 0.56f;
+        P.CabinLpHz = 5400.f; P.CabinLpWet = 0.24f; P.CabinResHz = 2250.f;
+        P.CabinResQ = 1.05f; P.CabinResDb = 2.0f; P.IntakeBandLoHz = 1450.f;
+        P.IntakeBandHiHz = 6200.f; P.IntakeLoadBoost = 1.48f; P.RearExhaustHoodAtten = 0.58f;
 
         P.PrimaryFiringOrder = 3.0f; P.RoughnessAmpDepth = 0.080f; P.RoughnessPitchDepth = 0.0040f;
         P.ThroatClosedHz = 620.f; P.ThroatOpenHz = 12000.f; P.OffLoadGainScale = 0.18f;
@@ -296,28 +283,22 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterCutDepth = 0.90f; P.LimiterPopRate = 0.94f; P.LimiterPopCooldownSec = 0.056f;
         P.ExhaustPopProbScale = 1.36f;
 
-        P.Formants[0] = {105.f,  0.90f,  2.8f};
-        P.Formants[1] = {860.f,  0.95f,  1.8f};
-        P.Formants[2] = {3200.f, 0.80f, -2.8f};
-        P.ExhaustLpBaseHz = 4800.f; P.ExhaustLpBoostDropHz = 0.f;
+        P.Formants[0] = {105.f,  0.90f,  2.4f};
+        P.Formants[1] = {920.f,  0.92f,  2.2f};
+        P.Formants[2] = {3200.f, 0.80f, -1.8f};
+        P.ExhaustLpBaseHz = 5600.f; P.ExhaustLpBoostDropHz = 0.f;
 
-        P.Orders.Order2x[0] = 3;  P.Orders.Order2x[1] = 4;  P.Orders.Order2x[2] = 5;  P.Orders.Order2x[3] = 7;
-        P.Orders.Order2x[4] = 8;  P.Orders.Order2x[5] = 12; P.Orders.Order2x[6] = 16; P.Orders.Order2x[7] = 20;
-        P.Orders.BaseWeight[0] = 0.68f; P.Orders.BaseWeight[1] = 0.72f; P.Orders.BaseWeight[2] = 0.66f; P.Orders.BaseWeight[3] = 0.54f;
-        P.Orders.BaseWeight[4] = 0.96f; P.Orders.BaseWeight[5] = 0.40f; P.Orders.BaseWeight[6] = 0.24f; P.Orders.BaseWeight[7] = 0.12f;
-        P.Orders.LowLoadScale[0] = 0.76f; P.Orders.LowLoadScale[1] = 0.72f; P.Orders.LowLoadScale[2] = 0.62f; P.Orders.LowLoadScale[3] = 0.44f;
-        P.Orders.LowLoadScale[4] = 0.56f; P.Orders.LowLoadScale[5] = 0.22f; P.Orders.LowLoadScale[6] = 0.16f; P.Orders.LowLoadScale[7] = 0.12f;
-        P.Orders.RevBoost[0] = 0.08f; P.Orders.RevBoost[1] = 0.10f; P.Orders.RevBoost[2] = 0.14f; P.Orders.RevBoost[3] = 0.20f;
-        P.Orders.RevBoost[4] = 0.26f; P.Orders.RevBoost[5] = 0.32f; P.Orders.RevBoost[6] = 0.26f; P.Orders.RevBoost[7] = 0.18f;
-        P.CoreMixWeight = 0.76f; P.TextureMixWeight = 0.26f; P.IntakeHelmholtzGain = 0.08f;
-        P.ShiftCutDepth = 0.888f; P.TcCutPeriodSec = 0.022f; P.ReboundHz = 14.5f;
+        P.IntakeLayout = EVehicleIntakeLayout::Front;
+        P.ExhaustLayout = EVehicleExhaustLayout::BilateralSide;
+        P.IntakeHelmholtzGain = 0.14f;
+        P.ShiftCutDepth = 0.910f; P.TcCutPeriodSec = 0.022f; P.ReboundHz = 14.5f;
         P.OverrunEvacTauSec = 0.030f; P.OverrunBurbleGain = 0.30f; P.OverrunHollowHz = 210.f;
         P.GearboxFinalBasePitch = 0.32f; P.GearboxFinalSpeedSlope = 1.32f;
         P.GearboxInputBasePitch = 0.35f; P.GearboxInputRpmSlope = 0.84f;
 
-        P.CabinLpHz = 2800.f; P.CabinLpWet = 0.36f; P.CabinResHz = 420.f;
-        P.CabinResQ = 1.15f; P.CabinResDb = 2.6f; P.IntakeBandLoHz = 340.f;
-        P.IntakeBandHiHz = 2200.f; P.IntakeLoadBoost = 0.86f; P.RearExhaustHoodAtten = 0.54f;
+        P.CabinLpHz = 3800.f; P.CabinLpWet = 0.24f; P.CabinResHz = 1180.f;
+        P.CabinResQ = 1.00f; P.CabinResDb = 3.2f; P.IntakeBandLoHz = 340.f;
+        P.IntakeBandHiHz = 2600.f; P.IntakeLoadBoost = 0.96f; P.RearExhaustHoodAtten = 0.32f;
 
         P.PrimaryFiringOrder = 4.0f; P.RoughnessAmpDepth = 0.135f; P.RoughnessPitchDepth = 0.0055f;
         P.ThroatClosedHz = 195.f; P.ThroatOpenHz = 6500.f; P.OffLoadGainScale = 0.40f;
@@ -375,23 +356,17 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.Formants[2] = {3200.f, 0.80f, -2.6f};
         P.ExhaustLpBaseHz = 3400.f; P.ExhaustLpBoostDropHz = 550.f;
 
-        P.Orders.Order2x[0] = 3;  P.Orders.Order2x[1] = 6;  P.Orders.Order2x[2] = 12; P.Orders.Order2x[3] = 18;
-        P.Orders.Order2x[4] = 24; P.Orders.Order2x[5] = 30; P.Orders.Order2x[6] = 36; P.Orders.Order2x[7] = 42;
-        P.Orders.BaseWeight[0] = 0.14f; P.Orders.BaseWeight[1] = 0.98f; P.Orders.BaseWeight[2] = 0.82f; P.Orders.BaseWeight[3] = 0.34f;
-        P.Orders.BaseWeight[4] = 0.16f; P.Orders.BaseWeight[5] = 0.08f; P.Orders.BaseWeight[6] = 0.04f; P.Orders.BaseWeight[7] = 0.02f;
-        P.Orders.LowLoadScale[0] = 0.58f; P.Orders.LowLoadScale[1] = 0.70f; P.Orders.LowLoadScale[2] = 0.42f; P.Orders.LowLoadScale[3] = 0.22f;
-        P.Orders.LowLoadScale[4] = 0.14f; P.Orders.LowLoadScale[5] = 0.12f; P.Orders.LowLoadScale[6] = 0.10f; P.Orders.LowLoadScale[7] = 0.10f;
-        P.Orders.RevBoost[0] = 0.04f; P.Orders.RevBoost[1] = 0.16f; P.Orders.RevBoost[2] = 0.28f; P.Orders.RevBoost[3] = 0.30f;
-        P.Orders.RevBoost[4] = 0.20f; P.Orders.RevBoost[5] = 0.12f; P.Orders.RevBoost[6] = 0.08f; P.Orders.RevBoost[7] = 0.06f;
-        P.CoreMixWeight = 0.78f; P.TextureMixWeight = 0.24f; P.IntakeHelmholtzGain = 0.16f;
-        P.ShiftCutDepth = 0.850f; P.TcCutPeriodSec = 0.019f; P.ReboundHz = 15.0f;
+        P.IntakeLayout = EVehicleIntakeLayout::Front;
+        P.ExhaustLayout = EVehicleExhaustLayout::RightFrontFender;
+        P.IntakeHelmholtzGain = 0.16f;
+        P.ShiftCutDepth = 0.895f; P.TcCutPeriodSec = 0.019f; P.ReboundHz = 15.0f;
         P.OverrunEvacTauSec = 0.028f; P.OverrunBurbleGain = 0.15f; P.OverrunHollowHz = 270.f;
         P.GearboxFinalBasePitch = 0.35f; P.GearboxFinalSpeedSlope = 1.42f;
         P.GearboxInputBasePitch = 0.38f; P.GearboxInputRpmSlope = 0.92f;
 
-        P.CabinLpHz = 2400.f; P.CabinLpWet = 0.52f; P.CabinResHz = 195.f;
-        P.CabinResQ = 1.15f; P.CabinResDb = 2.6f; P.IntakeBandLoHz = 320.f;
-        P.IntakeBandHiHz = 1650.f; P.IntakeLoadBoost = 0.92f; P.RearExhaustHoodAtten = 0.54f;
+        P.CabinLpHz = 2800.f; P.CabinLpWet = 0.42f; P.CabinResHz = 240.f;
+        P.CabinResQ = 1.10f; P.CabinResDb = 2.2f; P.IntakeBandLoHz = 320.f;
+        P.IntakeBandHiHz = 1850.f; P.IntakeLoadBoost = 0.92f; P.RearExhaustHoodAtten = 0.34f;
 
         P.PrimaryFiringOrder = 3.0f; P.RoughnessAmpDepth = 0.058f; P.RoughnessPitchDepth = 0.0034f;
         P.ThroatClosedHz = 480.f; P.ThroatOpenHz = 6200.f; P.OffLoadGainScale = 0.50f;
@@ -407,7 +382,7 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.TurboSpoolMinRpm = 1600.f; P.TurboSpoolFullRpm = 2700.f;
         P.TurboSpoolTauSec = 0.14f; P.TurboDumpTauSec = 0.040f;
         P.TurboPitchMin = 0.76f; P.TurboPitchMax = 1.44f;
-        P.TurboSpoolGain = 0.16f; P.TurboHoodBoost = 4.80f;
+        P.TurboSpoolGain = 0.16f; P.TurboHoodBoost = 2.40f;
         P.TurboFlutterGain = 0.74f; P.TurboFlutterShiftGain = 0.44f;
         P.TurboAirBandLoHz = 1800.f; P.TurboAirBandHiHz = 4800.f; P.TurboAirGain = 0.05f;
         return P;
@@ -458,23 +433,17 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.Formants[2] = {4200.f, 0.80f, -2.6f};
         P.ExhaustLpBaseHz = 4400.f; P.ExhaustLpBoostDropHz = 650.f;
 
-        P.Orders.Order2x[0] = 8;  P.Orders.Order2x[1] = 16; P.Orders.Order2x[2] = 24; P.Orders.Order2x[3] = 32;
-        P.Orders.Order2x[4] = 40; P.Orders.Order2x[5] = 48; P.Orders.Order2x[6] = 56; P.Orders.Order2x[7] = 64;
-        P.Orders.BaseWeight[0] = 0.56f; P.Orders.BaseWeight[1] = 1.00f; P.Orders.BaseWeight[2] = 0.44f; P.Orders.BaseWeight[3] = 0.24f;
-        P.Orders.BaseWeight[4] = 0.10f; P.Orders.BaseWeight[5] = 0.06f; P.Orders.BaseWeight[6] = 0.03f; P.Orders.BaseWeight[7] = 0.02f;
-        P.Orders.LowLoadScale[0] = 1.00f; P.Orders.LowLoadScale[1] = 0.95f; P.Orders.LowLoadScale[2] = 0.24f; P.Orders.LowLoadScale[3] = 0.16f;
-        P.Orders.LowLoadScale[4] = 0.12f; P.Orders.LowLoadScale[5] = 0.10f; P.Orders.LowLoadScale[6] = 0.10f; P.Orders.LowLoadScale[7] = 0.10f;
-        P.Orders.RevBoost[0] = 0.10f; P.Orders.RevBoost[1] = 0.34f; P.Orders.RevBoost[2] = 0.38f; P.Orders.RevBoost[3] = 0.28f;
-        P.Orders.RevBoost[4] = 0.16f; P.Orders.RevBoost[5] = 0.10f; P.Orders.RevBoost[6] = 0.06f; P.Orders.RevBoost[7] = 0.04f;
-        P.CoreMixWeight = 0.80f; P.TextureMixWeight = 0.22f; P.IntakeHelmholtzGain = 0.16f;
-        P.ShiftCutDepth = 0.859f; P.TcCutPeriodSec = 0.018f; P.ReboundHz = 16.5f;
+        P.IntakeLayout = EVehicleIntakeLayout::MidRear;
+        P.ExhaustLayout = EVehicleExhaustLayout::RearTwin;
+        P.IntakeHelmholtzGain = 0.16f;
+        P.ShiftCutDepth = 0.895f; P.TcCutPeriodSec = 0.018f; P.ReboundHz = 16.5f;
         P.OverrunEvacTauSec = 0.024f; P.OverrunBurbleGain = 0.19f; P.OverrunHollowHz = 380.f;
         P.GearboxFinalBasePitch = 0.38f; P.GearboxFinalSpeedSlope = 1.54f;
         P.GearboxInputBasePitch = 0.42f; P.GearboxInputRpmSlope = 0.98f;
 
-        P.CabinLpHz = 2600.f; P.CabinLpWet = 0.46f; P.CabinResHz = 310.f;
-        P.CabinResQ = 1.15f; P.CabinResDb = 2.4f; P.IntakeBandLoHz = 780.f;
-        P.IntakeBandHiHz = 3800.f; P.IntakeLoadBoost = 0.88f; P.RearExhaustHoodAtten = 0.52f;
+        P.CabinLpHz = 3000.f; P.CabinLpWet = 0.36f; P.CabinResHz = 340.f;
+        P.CabinResQ = 1.10f; P.CabinResDb = 2.0f; P.IntakeBandLoHz = 780.f;
+        P.IntakeBandHiHz = 3400.f; P.IntakeLoadBoost = 0.88f; P.RearExhaustHoodAtten = 0.32f;
 
         P.PrimaryFiringOrder = 4.0f; P.RoughnessAmpDepth = 0.062f; P.RoughnessPitchDepth = 0.0036f;
         P.ThroatClosedHz = 1200.f; P.ThroatOpenHz = 6800.f; P.OffLoadGainScale = 0.56f;
@@ -490,9 +459,9 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.TurboSpoolMinRpm = 2000.f; P.TurboSpoolFullRpm = 3600.f;
         P.TurboSpoolTauSec = 0.12f; P.TurboDumpTauSec = 0.038f;
         P.TurboPitchMin = 0.80f; P.TurboPitchMax = 1.54f;
-        P.TurboSpoolGain = 0.22f; P.TurboHoodBoost = 2.80f;
+        P.TurboSpoolGain = 0.20f; P.TurboHoodBoost = 1.45f;
         P.TurboFlutterGain = 0.72f; P.TurboFlutterShiftGain = 0.46f;
-        P.TurboAirBandLoHz = 2300.f; P.TurboAirBandHiHz = 6200.f; P.TurboAirGain = 0.13f;
+        P.TurboAirBandLoHz = 1900.f; P.TurboAirBandHiHz = 4600.f; P.TurboAirGain = 0.065f;
         return P;
     }();
     switch (Profile)

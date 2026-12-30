@@ -23,9 +23,9 @@ inline constexpr float MinSampleRateHz          = 8000.0f;
 // Prevents RivalLimiter -> MasterLimiter double-stage breathing/pumping on 8-car grid starts.
 inline constexpr float PackNormRefDistM         = 9.0f;   // m, near-field full-weight radius
 inline constexpr float PackNormMinWeight        = 0.14f;  // dimensionless, distant car weight floor
-inline constexpr float PackNormSlopeK           = 0.42f;  // dimensionless, density coupling factor (preserves 2-car incoherent sum >= 1.22x)
+inline constexpr float PackNormSlopeK           = 0.48f;  // dimensionless, density coupling factor (preserves 2-car incoherent sum >= 1.22x)
 inline constexpr float PackNormExponentGamma    = 0.48f;  // dimensionless, acoustic power root (~1/sqrt(N_eff))
-inline constexpr float PackNormMinGain          = 0.52f;  // dimensionless, floor preventing over-attenuation
+inline constexpr float PackNormMinGain          = 0.46f;  // dimensionless, floor preventing over-attenuation
 inline constexpr float PackNormSmoothRateHz     = 28.0f;  // 1/s, smooth pack gain tracking (tau ~35 ms)
 // Hero rival one-shots (upshift barks, downshift blips, Option A backfires) partially bypass
 // pack attenuation so sharp exhaust transients pierce cleanly through an 8-car continuous wall.
@@ -45,8 +45,10 @@ inline constexpr float SlotSilenceEpsilon       = 0.0015f;
 inline constexpr float RivalFormantBaseScale    = 0.15f;
 inline constexpr float RivalFormantRearScale    = 0.55f;
 inline constexpr float RivalNoseLpOpenHz        = 6800.0f; // Hz
-inline constexpr float RivalNoseLpClosedHz      = 1350.0f; // Hz
-inline constexpr float RivalNoseAttenMax        = 0.34f;
+inline constexpr float RivalNoseLpClosedHz      = 1350.0f; // Hz (turbocharged rivals)
+inline constexpr float RivalNoseLpClosedNaHz    = 1150.0f; // Hz (Audio 2.1 Pillar C: NA rivals stay vivid on approach)
+inline constexpr float CloseHeroHdrMaxDistM     = 10.0f;   // m (Audio 2.1 Pillar C: Close-Hero Fg vs Far-Pack Bed split)
+inline constexpr float RivalNoseAttenMax        = 0.36f;
 inline constexpr float RivalMidFieldNoseLpHz    = 1850.0f; // Hz, Tier-2 directional front-lobe darkening
 inline constexpr float RivalMidFieldRearBoost   = 0.16f;   // dimensionless, Tier-2 rear tailpipe emphasis
 inline constexpr float RivalZoneWallMaxDistM    = 36.0f;   // m, rival-to-listener range for pit-wall/bridge echo
@@ -67,7 +69,7 @@ inline constexpr float WhooshQ                  = 0.92f;
 inline constexpr float WhooshBowLpHz            = 165.0f;  // Hz
 inline constexpr float WhooshAttackSec          = 0.018f;  // s
 inline constexpr float WhooshReleaseSec         = 0.110f;  // s
-inline constexpr float WhooshMasterGain         = 0.95f;
+inline constexpr float WhooshMasterGain         = 1.18f;
 
 // Rival Wet Wake Spray & Puddle Burst Constants
 inline constexpr float SprayMaxDistM            = 85.0f;   // m
@@ -235,7 +237,7 @@ namespace SpatialTuning
 inline constexpr float MinSafeDistM            = 0.5f;
 inline constexpr float PanMinDenomM            = 1.5f;
 inline constexpr float MaxClosingMps           = 95.0f;
-inline constexpr float RivalGt3Directivity     = 0.24f;
+inline constexpr float RivalGt3Directivity     = 0.25f;
 inline constexpr float RivalEvDirectivity      = 0.10f;
 inline constexpr float FarPerspAtten           = 0.24f;
 inline constexpr float HoodPerspAtten          = 0.25f;
@@ -337,8 +339,6 @@ inline constexpr float SprayGainSpan           = 0.95f;
 inline constexpr float SprayMasterGain         = 0.62f;
 inline constexpr float PuddleMasterGain        = 0.42f;
 inline constexpr float SprayRetuneDeltaHz      = 35.f;
-inline constexpr float HeroCoreWeight          = 0.44f;
-inline constexpr float HeroTexWeight           = 0.68f;
 inline constexpr float RivalOffOverrunW        = 0.88f;
 inline constexpr float RivalOffLoadW           = 0.28f;
 inline constexpr float RivalOffRpmBase         = 1800.f;
@@ -358,7 +358,7 @@ inline constexpr float RivalPopDistMaxM        = 65.f;
 inline constexpr float RivalPopOverrunDistM    = 55.f;
 inline constexpr float RivalFlutterBoostGate   = 0.42f;
 inline constexpr float RivalFlutterCooldownSec = 0.42f;
-inline constexpr float RivalUpBarkGain         = 0.72f;
+inline constexpr float RivalUpBarkGain         = 0.38f;
 inline constexpr float RivalDnBlipGain         = 0.56f;
 inline constexpr float RivalFlat6IntakeScale   = 0.30f;
 inline constexpr float RivalAmgIntakeScale     = 0.18f;

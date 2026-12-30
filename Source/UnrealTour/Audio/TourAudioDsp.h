@@ -460,53 +460,6 @@ struct FWallSlapbackDelay
     }
 };
 
-// Shared crank-phase-locked firing-order gain computation helper template.
-FORCEINLINE float ComputeOrderSpecCoreNorm(const FCombustionOrderSpec& Orders)
-{
-    float RefSumSq = 0.f;
-    for (int32 K = 0; K < FCombustionOrderSpec::NumOrders; ++K)
-    {
-        const float RefW = Orders.BaseWeight[K] * FMath::Max(0.15f, 1.f + Orders.RevBoost[K] * 0.85f);
-        RefSumSq += RefW * RefW;
-    }
-    return 0.38f / FMath::Sqrt(FMath::Max(0.5f * RefSumSq, 1e-6f));
-}
-
-template <bool bWithCoastThin>
-FORCEINLINE void ComputeCrankOrderGains(
-    const FCombustionOrderSpec& Orders,
-    float CoreNorm,
-    float HalfOrderHz,
-    float SampleRate,
-    float BloomEnv,
-    float Rev,
-    float Overrun,
-    float CoastZone,
-    float ClutchSmooth,
-    float OutGain[FCombustionOrderSpec::NumOrders])
-{
-    const float NyquistFadeLo = 0.41f * SampleRate;
-    const float NyquistFadeSpan = FMath::Max(0.04f * SampleRate, 100.f);
-    for (int32 K = 0; K < FCombustionOrderSpec::NumOrders; ++K)
-    {
-        const float OrderHz = HalfOrderHz * float(Orders.Order2x[K]);
-        const float AaGain = (OrderHz <= NyquistFadeLo) ? 1.f : Unit((NyquistFadeLo + NyquistFadeSpan - OrderHz) / NyquistFadeSpan);
-        const float LoadWeight = FMath::Lerp(Orders.LowLoadScale[K], 1.f, BloomEnv);
-        const float RevWeight = FMath::Max(0.15f, 1.f + Orders.RevBoost[K] * Rev);
-        const float OverrunThin = (K == 0) ? (1.f - 0.14f * Overrun)
-            : ((K >= 2) ? (1.f - 0.74f * Overrun) : (1.f - 0.28f * Overrun));
-        float G = Orders.BaseWeight[K] * LoadWeight * RevWeight * OverrunThin * AaGain * CoreNorm;
-        if constexpr (bWithCoastThin)
-        {
-            if (K >= 2)
-            {
-                G *= (1.f - 0.34f * CoastZone * (1.f - ClutchSmooth));
-            }
-        }
-        OutGain[K] = G;
-    }
-}
-
 // Deterministic lock-free xorshift32 noise generator for audio-thread synthesis.
 struct FRng
 {

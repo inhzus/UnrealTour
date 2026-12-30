@@ -231,9 +231,7 @@ inline constexpr float RivalCloseOverrunGain      = 0.30f;
 inline constexpr float RivalCloseCrackleDecayS    = 0.012f;   // s
 inline constexpr float RivalCloseCrackleRateHz    = 12.0f;    // pulses/s
 
-// Tier-2 Mid-Field (Slots 3-6) Lightweight Waveguide + Gentle Fingerprint Trim (<= +/-2.5 dB)
-inline constexpr float Tier2CoreMixWeight         = 0.34f;
-inline constexpr float Tier2SampleMixWeight       = 0.74f;
+// Tier-2 Mid-Field (Slots 4-6) Lightweight Asymmetric Waveguide + Gentle Fingerprint Trim (<= +/-2.5 dB)
 
 struct FTier2SignatureSpec
 {
@@ -397,7 +395,7 @@ inline constexpr float DogLockUpGain                = 0.48f;
 inline constexpr float DogLockDnGain                = 0.44f;
 inline constexpr float UpshiftBarkPitchBase         = 0.96f;
 inline constexpr float UpshiftBarkPitchRev          = 0.12f;
-inline constexpr float UpshiftBarkGain              = 0.68f;
+inline constexpr float UpshiftBarkGain              = 0.28f;
 inline constexpr float UpshiftBarkPriority          = 0.82f;
 inline constexpr float LegacyUpPopPitchBase         = 0.98f;
 inline constexpr float LegacyUpPopPitchJitter       = 0.10f;

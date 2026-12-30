@@ -40,11 +40,11 @@ void FVoice::FRivalVoice::Reset()
     bJustSnapped = false;
     StealFadeOut = 0.f;
     StealFadeTime = 0.f;
-    for (int32 I = 0; I < FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = 0.0;
-    for (int32 I = 0; I < FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = 0.0;
     for (int32 I = 0; I < FEngineAudioProfile::MaxIntakeBands; ++I) Gt3IntakePos[I] = 0.0;
     Gt3TurboSpoolPos = 0.0;
-    Gt3GearboxPos = 0.0;
+    GbPhase0 = 0.f;
+    GbPhase1 = 0.f;
+    GbMeshBp.Reset();
     EvLowPos = EvHighPos = EvRegenPos = SquealPos = KerbPos = 0.0;
     Waveguide.Reset(0x952ce931u);
     Gt3CrankPhase720 = 0.0;
@@ -157,11 +157,10 @@ void FVoice::FRivalVoice::BindNewCar(const FRivalFrame& Target, bool bInHeroTier
     bBlipEngaged = Blip > PowertrainSynthTuning::ShiftEdgeBlipOn || (IsGt3IceProfile(Profile) && Target.ShiftPhase == uint8(EShiftPhase::DownshiftBlip));
 
     const uint32 Seed = uint32(FMath::Max(CarIndex, 0) + 1);
-    for (int32 I = 0; I < FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(Seed * 7919u + uint32(I) * 2311u);
-    for (int32 I = 0; I < FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(Seed * 6131u + uint32(I) * 1997u);
     for (int32 I = 0; I < FEngineAudioProfile::MaxIntakeBands; ++I) Gt3IntakePos[I] = double(Seed * 5233u + uint32(I) * 1741u);
     Gt3TurboSpoolPos = double(Seed * 4817u);
-    Gt3GearboxPos = double(Seed * 3923u);
+    GbPhase0 = float(Seed & 7u) * 0.125f;
+    GbPhase1 = float((Seed + 3u) & 7u) * 0.125f;
     if (IsGt3IceProfile(Profile))
     {
         Waveguide.Reset(0x952ce931u ^ (Seed * 2654435761u));
@@ -319,9 +318,12 @@ void FVoice::RenderRivalSubBlock(int32 Count)
     namespace PS = PowertrainSynthTuning;
     FAudioBusStrip& RivalBus = Mixer.Bus(EAudioBus::RivalPowertrain);
     FAudioBusStrip& AeroBus  = Mixer.Bus(EAudioBus::AeroWind);
-    float* OutL = RivalBus.BufL;
-    float* OutR = RivalBus.BufR;
-    float* RevSendBuf = Mixer.GetReverbSendBuffer();
+    float* CloseOutL = RivalBus.BufL;
+    float* CloseOutR = RivalBus.BufR;
+    float* FarOutL   = Mixer.GetFarRivalBufL();
+    float* FarOutR   = Mixer.GetFarRivalBufR();
+    float* RevSendBufL = Mixer.GetReverbSendBufferL();
+    float* RevSendBufR = Mixer.GetReverbSendBufferR();
 
     const float SubDt = Dt * float(Count);
     const float InvCount = 1.f / float(FMath::Max(Count, 1));
@@ -534,9 +536,10 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 if (Src.BackfireEventId > RV.LastBackfireEventId && Src.BackfireEventId != 0u)
                 {
                     RV.LastBackfireEventId = Src.BackfireEventId;
+                    RV.Waveguide.TriggerRelightShockwave(0.68f * PopRearScale);
                     if (const FSample* PopS = PickOneShot(EngProf.ExhaustPopGroup))
                         RV.TriggerOneShot(*PopS, (PS::DownBlipPitchBase + PS::GbClutchFloor * Rev + PS::DriveZoneOffset * Rng.NextSigned()) * RV.Detune * RV.Doppler,
-                            PS::LegacyUpPopGain * PopRearScale);
+                            PS::LegacyUpPopGain * 0.55f * PopRearScale);
                 }
 
                 bool bRivTriggeredUp = false;
@@ -564,6 +567,7 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                         RV.bCutEngaged = false;
                         bRivTriggeredUp = true;
                         TriggerRivalMech(true, PS::DogLockUpGain);
+                        RV.Waveguide.TriggerRelightShockwave(0.75f * PopRearScale);
                         if (const FSample* UpS = PickOneShot(EngProf.UpshiftBarkGroup))
                             RV.TriggerOneShot(*UpS, (PS::LashMonoNegScale + PS::UpshiftBarkPitchRev * Rev) * RV.Detune * RV.Doppler, RS::RivalUpBarkGain * PopRearScale);
                     }
@@ -687,6 +691,16 @@ void FVoice::RenderRivalSubBlock(int32 Count)
 
         const float TargetGainL = Sp.GainL * RV.SlotEnv;
         const float TargetGainR = Sp.GainR * RV.SlotEnv;
+        // Audio 2.1 Pillar C: Split Close-Hero (< 10 m) vs Far-Pack (>= 10 m) outputs for 3-band HDR,
+        // and preserve stereo rival pan into the FDN reverb send!
+        const bool bRouteCloseHdr = bHero && (RV.DistanceM < PA::CloseHeroHdrMaxDistM);
+        if (bRouteCloseHdr) Mixer.MarkCloseRivalActive();
+        else                Mixer.MarkFarRivalActive();
+        float* OutL = bRouteCloseHdr ? CloseOutL : FarOutL;
+        float* OutR = bRouteCloseHdr ? CloseOutR : FarOutR;
+        const float InvSpGain = (Sp.SpatialGain > 1e-5f) ? (1.f / Sp.SpatialGain) : 0.70710678f;
+        const float RevPanL = FMath::Clamp(Sp.GainL * InvSpGain * 1.41421356f, 0.f, 1.41421356f);
+        const float RevPanR = FMath::Clamp(Sp.GainR * InvSpGain * 1.41421356f, 0.f, 1.41421356f);
         const float RivalUnderpass = FMath::Clamp(RV.UnderpassBoost, 0.f, UnderpassReverbBoostMax);
         const float ZoneDistGate = (bZoneReflective && RV.DistanceM < PA::RivalZoneWallMaxDistM)
             ? (1.f - FMath::SmoothStep(RS::ZoneDistFadeStartM, PA::RivalZoneWallMaxDistM, RV.DistanceM))
@@ -778,9 +792,9 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 const float LoadBoost = EngProf.LoadBoostBase + EngProf.LoadBoostScale * RV.LoadSmooth;
                 const float EngGain = (IdleFloor + RpmBuild * LoadBoost) * EngProf.MasterEngineGain;
 
-                // Item 555 Clean Fusion tiering:
-                // Hero Slots 0-2: Full per-cylinder waveguide + coherent mono sub + 1st-order ADAA.
-                // Slot 3 (distant 4th hero): Lightweight folded waveguide (keeps 8-car pack well under 0.45 ms!).
+                // Audio 2.1 Pillar C: Hero Slots 0-2 run full per-cylinder waveguide + ADAA1;
+                // Slot 3 runs the upgraded asymmetric-firing + IMEP-jitter Far waveguide (eliminates Slot 2->3
+                // tonal sine cliff while keeping full 8-car wet Spa CPU comfortably under 0.35-0.45 ms!).
                 float WaveMono[SubBlockMax];
                 if (V < 3)
                 {
@@ -816,7 +830,7 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     RV.ExhaustFormant1.SetPeaking(Rate, SigF1.Hz, SigF1.Q, SigF1.GainDb * FormantScale);
                     if (NoseFactor > PS::DriveZoneOffset)
                     {
-                        const float ClosedHz = EngProf.bTurbocharged ? PA::RivalNoseLpClosedHz : 540.f;
+                        const float ClosedHz = EngProf.bTurbocharged ? PA::RivalNoseLpClosedHz : PA::RivalNoseLpClosedNaHz;
                         RV.NoseLp.SetLowPass(Rate, FMath::Lerp(PA::RivalNoseLpOpenHz, ClosedHz, NoseFactor), PS::ButterworthQ);
                     }
                     else
@@ -866,8 +880,10 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                         * EngProf.TurboSpoolGain * RS::RivalTurboGainScale * TurboOrientScale * CutMul)
                     : 0.f;
 
-                const FSample* RivGbSample = nullptr;
-                double RivGbStep = 0.0;
+                // Audio 2.1 Pillar C: Procedural Hero rival straight-cut tooth-mesh resonator (660-1,620 Hz),
+                // replacing legacy shrill gearbox WAV loop for cleaner GT7/ACC pack fidelity.
+                float RivGbHz0 = 860.f;
+                float RivGbHz1 = 1280.f;
                 float RivGbGain = 0.f;
                 float RivCloseCrackleGain = 0.f;
                 if (RV.DistanceM < PTA::RivalCloseLayerMaxDistM)
@@ -875,17 +891,13 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     const float CloseProx = 1.f - FMath::SmoothStep(PTA::RivalCloseLayerFadeStartM, PTA::RivalCloseLayerMaxDistM, RV.DistanceM);
                     if (RV.Gear > 0 && RV.SpeedKph > RS::RivalGbMinKph)
                     {
-                        RivGbSample = Bank->GetSample(EngProf.GearboxSample);
-                        if (RivGbSample && RivGbSample->bLoaded)
-                        {
-                            const float RivGbPitch = FMath::Clamp(
-                                EngProf.GearboxFinalBasePitch + EngProf.GearboxFinalSpeedSlope * Unit(RV.SpeedKph / RS::RivalGbRefKph),
-                                PS::SamplePitchMin, PS::SamplePitchMax);
-                            RivGbStep = double(RivGbPitch * PitchMul);
-                            RivGbGain = CloseProx * PTA::RivalCloseGearboxGain * EngProf.GearboxGainScale
-                                * (PS::IntakeMixBase + PS::BfZoneHoodScale * FMath::Max(RV.LoadSmooth, RV.Overrun * 0.75f))
-                                * (CutMul * CutMul);
-                        }
+                        const float RivGbNorm = Unit(RV.SpeedKph / RS::RivalGbRefKph);
+                        RivGbHz0 = FMath::Clamp((660.f + 920.f * RivGbNorm) * EngProf.GearboxFinalBasePitch * RV.Detune * RV.Doppler, 520.f, 1850.f);
+                        RivGbHz1 = FMath::Clamp(RivGbHz0 * 1.498f, 760.f, 2650.f);
+                        RV.GbMeshBp.Tune(Rate, FMath::Clamp(RivGbHz0 * 1.18f, 650.f, 2200.f), 2.1f);
+                        RivGbGain = CloseProx * PTA::RivalCloseGearboxGain * 0.42f * EngProf.GearboxGainScale
+                            * (PS::IntakeMixBase + PS::BfZoneHoodScale * FMath::Max(RV.LoadSmooth, RV.Overrun * 0.75f))
+                            * (CutMul * CutMul);
                     }
                     if (RV.Overrun > PS::ShiftEdgeCutOff && RV.Throttle < PS::GbClutchFloor)
                     {
@@ -924,10 +936,9 @@ void FVoice::RenderRivalSubBlock(int32 Count)
 
                 const bool bUseRivNoseLp = !RV.NoseLp.bBypass;
                 const bool bUseRivTurbo = (RivTurboSample && RivTurboSample->bLoaded && RivTurboGain > 0.002f);
-                const bool bUseRivGb = (RivGbSample && RivGbSample->bLoaded && RivGbGain > 0.002f);
-                const float* RESTRICT RivGbBuf = bUseRivGb ? RivGbSample->Left.GetData() : nullptr;
-                const int32 RivGbN = bUseRivGb ? RivGbSample->NumFrames : 0;
-                const double RivGbDN = double(RivGbN);
+                const bool bUseRivGb = (RivGbGain > 0.002f);
+                const float RivGbStep0 = RivGbHz0 * Dt;
+                const float RivGbStep1 = RivGbHz1 * Dt;
                 const bool bUseRivCrackle = (RivCloseCrackleGain > 0.002f);
                 const bool bUseRivTire = (RivalTireGain > 0.002f);
                 const bool bUseRivKerb = (KerbGain > 0.002f);
@@ -991,7 +1002,14 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     if (bUseRivTurbo)
                         ContMono += SampleLoopAntiAliasedMono(*RivTurboSample, RV.Gt3TurboSpoolPos, RivTurboStep) * RivTurboGain;
                     if (bUseRivGb)
-                        ContMono += ReadLoopMonoFast(RivGbBuf, RivGbN, RivGbDN, RV.Gt3GearboxPos, RivGbStep) * RivGbGain;
+                    {
+                        RV.GbPhase0 += RivGbStep0; if (RV.GbPhase0 >= 1.f) RV.GbPhase0 -= 1.f;
+                        RV.GbPhase1 += RivGbStep1; if (RV.GbPhase1 >= 1.f) RV.GbPhase1 -= 1.f;
+                        const float MeshExc = 0.65f * GSineLut2048.Table[uint32(RV.GbPhase0 * 2048.f) & 2047u]
+                            + 0.35f * GSineLut2048.Table[uint32(RV.GbPhase1 * 2048.f) & 2047u]
+                            + 0.14f * RV.SprayRng.NextSigned();
+                        ContMono += RV.GbMeshBp.Tick(MeshExc) * RivGbGain;
+                    }
                     if (bUseRivCrackle)
                         ContMono += FastTanh(RV.CloseCrackleBp.Tick(RV.SprayRng.NextSigned()) * 2.0f) * RivCloseCrackleGain;
 
@@ -1084,7 +1102,9 @@ void FVoice::RenderRivalSubBlock(int32 Count)
 
                     OutL[I] += ItdL * GainL;
                     OutR[I] += ItdR * GainR;
-                    RevSendBuf[I] += Filt * RefGain + (bHasAnyTrans ? (TransMono * TransPackGain * TransWallSendBonus) : 0.f);
+                    const float RevSig = Filt * RefGain + (bHasAnyTrans ? (TransMono * TransPackGain * TransWallSendBonus) : 0.f);
+                    RevSendBufL[I] += RevSig * RevPanL;
+                    RevSendBufR[I] += RevSig * RevPanR;
                 }
                 // Advance 64-bit crank-phase integrator cleanly across sub-blocks (strictly GT3 ICE).
                 RV.Gt3CrankPhase720 += RivCrankInc720 * double(Count);
@@ -1150,15 +1170,20 @@ void FVoice::RenderRivalSubBlock(int32 Count)
 
                     OutL[I] += ItdL * GainL;
                     OutR[I] += ItdR * GainR;
-                    RevSendBuf[I] += Filt * RefGain;
+                    const float RevSig = Filt * RefGain;
+                    RevSendBufL[I] += RevSig * RevPanL;
+                    RevSendBufR[I] += RevSig * RevPanR;
                 }
             }
 
-            // Audio 1.1: Multi-Car Aero Bypass Whoosh (close high-speed rival pass-by air displacement).
+            // Audio 1.1 + Audio 2.1 Pillar C: Multi-Car Aero Bypass Whoosh (close high-speed rival pass-by air displacement).
             // Routed cleanly to AeroWind bus so it never triggers or muddies RivalPowertrain mud-carve!
-            // Zero extra cycles when DistanceM >= 14.0 m or relative passing speed < 10.0 m/s!
+            // In static TV broadcast mode, listener velocity is 0 so abeam passing speed is the car's ground speed
+            // (fixes abeam whoosh collapse when radial velocity passes through 0 and State.SpeedKph == RV.SpeedKph!).
             {
-                const float PassSpeedMps = FMath::Max(FMath::Abs(Closing), FMath::Abs(RV.SpeedKph - State.SpeedKph) * (1.f / 3.6f));
+                const float PassSpeedMps = (State.bTvBroadcast != 0u)
+                    ? (RV.SpeedKph * (1.f / 3.6f))
+                    : FMath::Max(FMath::Abs(Closing), FMath::Abs(RV.SpeedKph - State.SpeedKph) * (1.f / 3.6f));
                 const float SpeedGate = FMath::SmoothStep(PA::WhooshMinPassMps, PA::WhooshFullPassMps, PassSpeedMps);
                 float TargetWhoosh = 0.f;
                 if (RV.DistanceM < PA::WhooshMaxDistM && SpeedGate > 0.001f)
@@ -1255,7 +1280,9 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     RV.Itd.Process(Filt, Sp.ItdDelaySamples, Sp.bDelayLeft, ItdL, ItdR);
                     OutL[I] += ItdL * GainL;
                     OutR[I] += ItdR * GainR;
-                    RevSendBuf[I] += Filt * RefGain;
+                    const float RevSig = Filt * RefGain;
+                    RevSendBufL[I] += RevSig * RevPanL;
+                    RevSendBufR[I] += RevSig * RevPanR;
                 }
                 RV.Gt3CrankPhase720 += T2CrankInc * double(Count);
                 RV.Gt3CrankPhase720 -= FMath::FloorToDouble(RV.Gt3CrankPhase720);
@@ -1285,7 +1312,9 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     RV.Itd.Process(Filt, Sp.ItdDelaySamples, Sp.bDelayLeft, ItdL, ItdR);
                     OutL[I] += ItdL * GainL;
                     OutR[I] += ItdR * GainR;
-                    RevSendBuf[I] += Filt * RefGain;
+                    const float RevSig = Filt * RefGain;
+                    RevSendBufL[I] += RevSig * RevPanL;
+                    RevSendBufR[I] += RevSig * RevPanR;
                 }
             }
         }

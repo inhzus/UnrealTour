@@ -28,9 +28,6 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     int32 DisplayTrackLimitWarnings = View->GetPenaltyLedger().WarningCount;
     bool bNextLapInvalid = bQualifyingMode && (Lap.bNextLapInvalid || View->GetPenaltyLedger().bNextLapInvalid);
     bool bFinalLapBanner = (Car.GetFinalLapBannerRemainingS() > 0.0);
-    bool bCheckeredBanner = Car.IsCheckeredBannerActive();
-    int32 CheckeredRank = Car.GetCheckeredBannerRank();
-    double CheckeredElapsedS = Car.GetCheckeredBannerElapsedS();
     const TourRaceRules::FStewardEvent* ActiveStewardPtr = &View->GetActiveStewardEvent();
     const TourCircuitSignals::FLiveCircuitSignalSnapshot* ActiveLiveSignalsPtr = &Car.GetLiveCircuitSignals();
     const TourHudLayout::FTourFastestLapToast* ActiveFastestLapPtr = &Car.GetFastestLapToast();
@@ -82,14 +79,6 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
             DisplayLap = TotalLaps;
             bFinalLapBanner = true;
-        }
-        else if (PreviewMode.Equals(TEXT("checkered"), ESearchCase::IgnoreCase))
-        {
-            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
-            DisplayLap = TotalLaps;
-            bCheckeredBanner = true;
-            CheckeredRank = 2;
-            CheckeredElapsedS = 0.6;
         }
         else if (PreviewMode.Equals(TEXT("nogain"), ESearchCase::IgnoreCase))
         {
@@ -257,10 +246,14 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         constexpr float FooterY = TY + TH - 32.f;          // 136.f
         constexpr float FooterH = 32.f;
 
-        // P1.2-C: Fixed-width Timing header with MaxWidthDesign-clamped text; redundant FScopedClip pruned for Slate batching.
+        // P1.2-C: Fixed-width Timing header with MaxWidthDesign-clamped text + HUD 2.3A 1 px #414144 perimeter frame.
         TimingP.HudBox(TX, TY, TW, TH, RaceHud::Surface, 0);
         TimingP.HudBox(TX, TY, TW, HeaderH, RaceHud::Header, 1);
         TimingP.HudBox(TX, FooterY, TW, FooterH, RaceHud::Header, 1);
+        TimingP.HudRuleH(TX, TY, TW, RaceHud::Rule, 5);
+        TimingP.HudRuleH(TX, TY + TH - 1.f, TW, RaceHud::Rule, 5);
+        TimingP.HudRuleV(TX, TY, TH, RaceHud::Rule, 5);
+        TimingP.HudRuleV(TX + TW - 1.f, TY, TH, RaceHud::Rule, 5);
 
         // Row 1 Header (y=32..77, baseline y=62): LAP 1 / 3, 3 sector bars (Purple SB / Green PB / Caution / Yellow / Double-Yellow twin bar), S1.
         TimingP.HudText(TX + 16.f, TY + 30.f, TourHudLayout::FormatLapHeader(DisplayLap, TotalLaps),
@@ -532,76 +525,8 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     };
 
     // =========================================================================
-    // Upper-Center 1.8 s Checkered Flag Finish Banner (770, 70, 380 x 56 nominal)
-    // =========================================================================
-    if (bCheckeredBanner)
-    {
-        const bool bSpectate = Car.IsSpectatorSession();
-        const FString FullBanner = TourHudLayout::FormatCheckeredBannerText(bSpectate, CheckeredRank);
-        FString MainText, RightTag;
-        SplitBannerHeadline(FullBanner, MainText, RightTag);
-
-        constexpr float BannerEm = 22.f;
-        FHudFontMetricsEntry& BannerFontEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, BannerEm, FName("Bold"));
-        const float MainW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, BannerFontEntry, FStringView(MainText)).X) / K;
-        const float RightW = RightTag.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, BannerFontEntry, FStringView(RightTag)).X) / K);
-        // Flag (32 px) + paddings (20 + 18 + 20 + 20) = 110 px.
-        const float PillW = FMath::Clamp(MainW + RightW + 124.f,
-            TourHudLayout::CheckeredBannerDesignW, TourHudLayout::AlertDesignMaxW);
-        const float BX = 960.f - PillW * 0.5f;
-        const float BY = TourHudLayout::CheckeredBannerDesignY; // 70.f
-        const float BH = TourHudLayout::CheckeredBannerDesignH; // 56.f
-        const bool bWinHighlight = !bSpectate && (CheckeredRank <= 1);
-        const C CountCol = bWinHighlight ? RaceHud::FocusAmber : RaceHud::Primary;
-
-        // P1.2-C: Dynamically sized banner with MaxWidthDesign-clamped text; redundant FScopedClip pruned.
-        HudBox(BX, BY, PillW, BH, RaceHud::Surface, 0);
-
-        // Crisp 4x3 black-and-white checkered flag silhouette (32 x 26 at +20, +15).
-        const float Fx = BX + 20.f;
-        const float Fy = BY + 15.f;
-        const float Fw = 32.f;
-        const float Fh = 26.f;
-        constexpr int32 Cols = 4;
-        constexpr int32 Rows = 3;
-        const float CellW = Fw / float(Cols);
-        const float CellH = Fh / float(Rows);
-        for (int32 R = 0; R < Rows; ++R)
-        {
-            for (int32 Col = 0; Col < Cols; ++Col)
-            {
-                const bool bWhite = ((R + Col) % 2) == 0;
-                HudBox(Fx + float(Col) * CellW, Fy + float(R) * CellH, CellW + 0.25f, CellH + 0.25f,
-                    bWhite ? RaceHud::Primary : RaceHud::Socket, 2);
-            }
-        }
-        HudRuleH(Fx, Fy, Fw, RaceHud::NeutralBar, 3);
-        HudRuleH(Fx, Fy + Fh - 1.f, Fw, RaceHud::NeutralBar, 3);
-        HudRuleV(Fx, Fy, Fh, RaceHud::NeutralBar, 3);
-        HudRuleV(Fx + Fw - 1.f, Fy, Fh, RaceHud::NeutralBar, 3);
-
-        // Smooth 2 px bottom countdown bar across the 1.8 s finish window.
-        const float RemainFrac = FMath::Clamp(1.f - float(CheckeredElapsedS / FMath::Max(0.1, TourRace::CheckeredBannerDurationS)), 0.f, 1.f);
-        HudBox(BX, BY + BH - 2.f, PillW, 2.f, RaceHud::Rule, 2);
-        if (RemainFrac > 0.01f)
-        {
-            HudBox(BX + PillW * 0.5f * (1.f - RemainFrac), BY + BH - 2.f, PillW * RemainFrac, 2.f, CountCol, 3);
-        }
-
-        if (RightTag.IsEmpty())
-        {
-            HudText(BX + 70.f, BY + 36.f, MainText, BannerEm, RaceHud::Primary, -1, "Bold", false, 3, PillW - 90.f, 14.f);
-        }
-        else
-        {
-            HudText(BX + 70.f, BY + 36.f, MainText, BannerEm, RaceHud::Primary, -1, "Bold", false, 3, PillW - 148.f, 14.f);
-            HudText(BX + PillW - 20.f, BY + 36.f, RightTag, BannerEm, CountCol, 1, "Bold", true, 3, 92.f, 14.f);
-        }
-        return;
-    }
-
-    // =========================================================================
     // Top-Center Single Priority Banner (770, 70, 380 x 56 nominal; symmetrical expansion)
+    // (Note: Choreographed Checkered Flag Banner is owned exclusively by DrawFinishOverlays.)
     // =========================================================================
     if (Alert.Kind != ETourHudAlertKind::None)
     {
@@ -975,8 +900,12 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     //    (Square edges, zero glow/gradients/blur, instant same-frame state switch.)
     // =========================================================================
     {
-    // P1.2-C: Fixed-width 920x152 instrument strip with bounded geometry/text; redundant FScopedClip pruned.
+    // P1.2-C: Fixed-width 920x152 instrument strip + HUD 2.3A crisp 1 px #414144 perimeter frame.
     HudBox(OX, OY, SW, SH, HudV4.BackgroundColor, 0);
+    HudRuleH(OX, OY, SW, RaceHud::Rule, 5);
+    HudRuleH(OX, OY + SH - 1.f, SW, RaceHud::Rule, 5);
+    HudRuleV(OX, OY, SH, RaceHud::Rule, 5);
+    HudRuleV(OX + SW - 1.f, OY, SH, RaceHud::Rule, 5);
 
     // Vertical 1 px divider rules at local x=232 and x=688, y=12..140 (height 128).
     HudRuleV(OX + 232.f, OY + 12.f, 128.f, Pal.RuleTrack, 1);

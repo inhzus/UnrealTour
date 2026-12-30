@@ -315,7 +315,7 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
                 CV.LifeFrac01 < 0.35f ? RaceHud::Caution : RaceHud::Positive, 3);
         }
 
-        // Front Brake Disc / Pad / Fluid thermal footer band (Y = BodyY + 109 .. FootY - 4)
+        // Front & Rear Brake Disc / Pad / Fluid thermal footer band (Y = BodyY + 109 .. FootY - 4)
         const float BrkY = GridY + 2.f * CellH + GapY + 4.f;
         const float BrkH = 38.f;
         P.HudBox(GridX, BrkY, PW - 16.f, BrkH, RaceHud::Header, 1);
@@ -323,9 +323,10 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
         P.HudText(GridX + 9.f, BrkY + 14.f, TEXT("BRAKES"), 10.5f, RaceHud::Secondary, -1, "Bold", false, 3, 64.f, 9.f);
         P.HudText(GridX + PW - 24.f, BrkY + 14.f, TV.BrakeStatusText, 10.5f, TV.BrakeStatusColor, 1, "Bold", false, 3, 56.f, 9.f);
 
-        P.HudText(GridX + 9.f, BrkY + 31.f, TV.DiscTempText, 11.5f, TV.DiscColor, -1, "Bold", true, 3, 92.f, 9.f);
-        P.HudText(GridX + 106.f, BrkY + 31.f, TV.PadTempText, 11.5f, RaceHud::Primary, -1, "Regular", true, 3, 86.f, 9.f);
-        P.HudText(GridX + PW - 24.f, BrkY + 31.f, TV.FluidTempText, 11.5f, RaceHud::Secondary, 1, "Regular", true, 3, 82.f, 9.f);
+        P.HudText(GridX + 9.f,       BrkY + 31.f, TV.DiscTempText,     11.5f, TV.DiscColor,     -1, "Bold",    true, 3, 54.f, 9.f);
+        P.HudText(GridX + 68.f,      BrkY + 31.f, TV.RearDiscTempText, 11.5f, TV.RearDiscColor, -1, "Bold",    true, 3, 54.f, 9.f);
+        P.HudText(GridX + 128.f,     BrkY + 31.f, TV.PadTempText,      11.5f, RaceHud::Primary, -1, "Regular", true, 3, 76.f, 9.f);
+        P.HudText(GridX + PW - 24.f, BrkY + 31.f, TV.FluidTempText,    11.5f, RaceHud::Secondary, 1, "Regular", true, 3, 72.f, 9.f);
     }
     // =========================================================================
     // Page 3: RELATIVE (2 ahead + Focus + 2 behind live track-relative gap)

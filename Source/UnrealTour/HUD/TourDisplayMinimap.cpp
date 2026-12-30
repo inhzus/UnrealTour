@@ -221,6 +221,7 @@ namespace TourMinimapCacheInternal
         TArray<FVector2D> SlateLoop;
         TArray<FVector2D> SectorLoops[TourCircuitSignals::SectorCount];
         TArray<FVector2D> OverpassBridgeSegment;
+        int32 OverpassSectorIndex = 2; // 0=S1, 1=S2, 2=S3
         TArray<FVector2D> StartTick;
     };
 
@@ -313,6 +314,8 @@ namespace TourMinimapCacheInternal
                 DecimateRange(Pts, BrgFirst, BrgLast, NormTol, NormBrg);
                 Entry.OverpassBridgeSegment.Reserve(NormBrg.Num());
                 for (const FVector2D& Q : NormBrg) Entry.OverpassBridgeSegment.Add(ToSlate(Q));
+                const int32 MidIdx = (BrgFirst + BrgLast) / 2;
+                Entry.OverpassSectorIndex = (MidIdx < Split1) ? 0 : ((MidIdx < Split2) ? 1 : 2);
             }
         }
         return Cache.Add(TrackId, MoveTemp(Entry));
@@ -557,7 +560,7 @@ void FPanel::DrawMinimapStaticTrackAndWind(const ATourDriver& Car, const ATourDr
             constexpr float RingR = MinimapWindHud::DialRadiusDesign; // 8.5f
             const float TextBaselineY = FY + 18.5f;
 
-            // Opaque #232326 footer band matching the left-rail compact FPS bar.
+            // Opaque #232326 footer band matching the left-rail compact FPS bar + crisp 1 px #414144 perimeter rules.
             HudBox(FX, FY, FW, FH, RaceHud::Header, 0);
             if (WindV.bGust)
             {
@@ -567,6 +570,9 @@ void FPanel::DrawMinimapStaticTrackAndWind(const ATourDriver& Car, const ATourDr
             {
                 HudRuleH(FX, FY, FW, RaceHud::Rule, 1);
             }
+            HudRuleH(FX, FY + FH - 1.f, FW, RaceHud::Rule, 4);
+            HudRuleV(FX, FY, FH, RaceHud::Rule, 4);
+            HudRuleV(FX + FW - 1.f, FY, FH, RaceHud::Rule, 4);
             if (WindV.bIsRainState)
             {
                 HudBox(FX, FY, 3.f, FH, RaceHud::RainBlue, 2);
@@ -671,49 +677,12 @@ void FPanel::DrawMinimapStaticTrackAndWind(const ATourDriver& Car, const ATourDr
     }
 
     // Aspect-correct 4 px #DEDDD7 circuit ribbon on opaque #151517 charcoal backing (zero-copy).
+    // HUD 2.3A: Crisp 1 px #414144 left/right perimeter rules unify dusk/wet edge definition with Timing & Footer;
+    // 2 Hz pulsing FIA Yellow/Double-Yellow sector overlays moved to DrawMinimapCarMarkers (DrawFastDynamicHud)
+    // so DrawSlowRailHud stays cleanly cacheable at 2-5 Hz under Perf 2.3B dual STourInvalidationPanel.
+    HudRuleV(BoxX, BoxY, BoxH, RaceHud::Rule, 5);
+    HudRuleV(BoxX + BoxW - 1.f, BoxY, BoxH, RaceHud::Rule, 5);
     Path(Cached.SlateLoop, RaceHud::MapRibbon, 4.f * K, 1);
-
-    // HUD 2.1 (B2.3): Highlight active FIA Yellow / Double-Yellow sector(s) on the in-race minimap.
-    const TourCircuitSignals::FLiveCircuitSignalSnapshot* ActiveSignalsPtr = &Car.GetLiveCircuitSignals();
-#if WITH_DEV_AUTOMATION_TESTS
-    TourCircuitSignals::FLiveCircuitSignalSnapshot PreviewSignals;
-    {
-        FString PreviewMode;
-        if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false)
-            && (PreviewMode.Equals(TEXT("yellow_flag"), ESearchCase::IgnoreCase)
-                || PreviewMode.Equals(TEXT("fia_yellow"), ESearchCase::IgnoreCase)
-                || PreviewMode.Equals(TEXT("double_yellow"), ESearchCase::IgnoreCase)
-                || PreviewMode.Equals(TEXT("fia_double_yellow"), ESearchCase::IgnoreCase)
-                || PreviewMode.Equals(TEXT("hud22_wet_aqua"), ESearchCase::IgnoreCase)))
-        {
-            PreviewSignals.bValid = true;
-            PreviewSignals.SectorFlags[1] = (PreviewMode.Contains(TEXT("double")) || PreviewMode.Contains(TEXT("hud22_wet_aqua")))
-                ? TourCircuitSignals::EFiaFlagState::DoubleYellow
-                : TourCircuitSignals::EFiaFlagState::Yellow;
-            PreviewSignals.BlinkPhase01 = 1.0f;
-            ActiveSignalsPtr = &PreviewSignals;
-        }
-    }
-#endif
-    const FMinimapSectorVisuals MinimapSectors = EvaluateMinimapSectorVisuals(ActiveSignalsPtr);
-    for (int32 S = 0; S < TourCircuitSignals::SectorCount; ++S)
-    {
-        if (MinimapSectors.bSectorYellow[S] && Cached.SectorLoops[S].Num() >= 2)
-        {
-            const C YellowCol = ScaleAlpha(RaceHud::FiaYellow, MinimapSectors.YellowPulseAlpha);
-            if (MinimapSectors.bSectorDoubleYellow[S])
-            {
-                // HUD 2.2A: Twin parallel yellow track highlight (8.5 px yellow outer + 3.0 px charcoal center split)
-                // unmistakably distinguishes Double Yellow from single Yellow.
-                Path(Cached.SectorLoops[S], YellowCol, 8.5f * K, 2);
-                Path(Cached.SectorLoops[S], RaceHud::Surface, 3.0f * K, 2);
-            }
-            else
-            {
-                Path(Cached.SectorLoops[S], YellowCol, 5.f * K, 2);
-            }
-        }
-    }
 
     const bool bHasBridge = !Cached.OverpassBridgeSegment.IsEmpty();
     if (bHasBridge)
@@ -745,6 +714,91 @@ void FPanel::DrawMinimapCarMarkers(const ATourDriver& Car, const ATourDriver* Vi
 
     constexpr float K = TourHudLayout::DesignToSlate;
     const bool bHasBridge = !Cached.OverpassBridgeSegment.IsEmpty();
+
+    // HUD 2.3A: Render 2 Hz pulsing FIA Yellow / Double-Yellow sector highlights on the 60 Hz fast path
+    // so slow-rail caching never aliases the blink, and re-composite Suzuka overpass bridge + S/F gate tick
+    // strictly above the yellow overlay and below car markers so 3D overpass depth stays intact across dual panels.
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* ActiveSignalsPtr = &Car.GetLiveCircuitSignals();
+#if WITH_DEV_AUTOMATION_TESTS
+    TourCircuitSignals::FLiveCircuitSignalSnapshot PreviewSignals;
+    {
+        FString PreviewMode;
+        if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false)
+            && (PreviewMode.Equals(TEXT("yellow_flag"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("fia_yellow"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("double_yellow"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("fia_double_yellow"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("hud22_wet_aqua"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("hud23a_suzuka_yellow"), ESearchCase::IgnoreCase)))
+        {
+            PreviewSignals.bValid = true;
+            const bool bSuzukaTest = PreviewMode.Equals(TEXT("hud23a_suzuka_yellow"), ESearchCase::IgnoreCase);
+            if (bSuzukaTest)
+            {
+                // Highlight underpass sector (S2) with DoubleYellow to prove overpass bridge (S3) stays cleanly on top.
+                PreviewSignals.SectorFlags[1] = TourCircuitSignals::EFiaFlagState::DoubleYellow;
+                PreviewSignals.SectorFlags[0] = TourCircuitSignals::EFiaFlagState::Yellow;
+            }
+            else
+            {
+                PreviewSignals.SectorFlags[1] = (PreviewMode.Contains(TEXT("double")) || PreviewMode.Contains(TEXT("hud22_wet_aqua")))
+                    ? TourCircuitSignals::EFiaFlagState::DoubleYellow
+                    : TourCircuitSignals::EFiaFlagState::Yellow;
+            }
+            PreviewSignals.BlinkPhase01 = 1.0f;
+            ActiveSignalsPtr = &PreviewSignals;
+        }
+    }
+#endif
+    const FMinimapSectorVisuals MinimapSectors = EvaluateMinimapSectorVisuals(ActiveSignalsPtr);
+    bool bAnySectorYellow = false;
+    for (int32 S = 0; S < TourCircuitSignals::SectorCount; ++S)
+    {
+        if (MinimapSectors.bSectorYellow[S] && Cached.SectorLoops[S].Num() >= 2)
+        {
+            bAnySectorYellow = true;
+            const C YellowCol = ScaleAlpha(RaceHud::FiaYellow, MinimapSectors.YellowPulseAlpha);
+            if (MinimapSectors.bSectorDoubleYellow[S])
+            {
+                Path(Cached.SectorLoops[S], YellowCol, 8.5f * K, 2);
+                Path(Cached.SectorLoops[S], RaceHud::Surface, 3.0f * K, 2);
+            }
+            else
+            {
+                Path(Cached.SectorLoops[S], YellowCol, 5.f * K, 2);
+            }
+        }
+    }
+    if (bAnySectorYellow)
+    {
+        if (bHasBridge)
+        {
+            const int32 BrgSec = FMath::Clamp(Cached.OverpassSectorIndex, 0, TourCircuitSignals::SectorCount - 1);
+            Path(Cached.OverpassBridgeSegment, RaceHud::Surface, 10.f * K, 3);
+            if (MinimapSectors.bSectorYellow[BrgSec])
+            {
+                const C BrgYellow = ScaleAlpha(RaceHud::FiaYellow, MinimapSectors.YellowPulseAlpha);
+                if (MinimapSectors.bSectorDoubleYellow[BrgSec])
+                {
+                    Path(Cached.OverpassBridgeSegment, BrgYellow, 8.5f * K, 4);
+                    Path(Cached.OverpassBridgeSegment, RaceHud::Surface, 3.0f * K, 4);
+                }
+                else
+                {
+                    Path(Cached.OverpassBridgeSegment, BrgYellow, 5.f * K, 4);
+                }
+            }
+            else
+            {
+                Path(Cached.OverpassBridgeSegment, RaceHud::MapRibbon, 4.f * K, 4);
+            }
+        }
+        if (Cached.StartTick.Num() == 2)
+        {
+            Path(Cached.StartTick, RaceHud::Surface, 4.2f * K, 4);
+            Path(Cached.StartTick, RaceHud::Primary, 2.0f * K, 5);
+        }
+    }
     const FVector2D CenterDesign{
         static_cast<double>(MinimapWindHud::TrackCenterDesignX),
         static_cast<double>(MinimapWindHud::TrackCenterDesignY)};

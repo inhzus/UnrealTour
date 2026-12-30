@@ -1982,32 +1982,40 @@ void ATourDriver::TickParticipantCar(float Dt)
         BuildCarSoundFrame(Sound);
         LastSoundFrame = Sound;
     }
-    else if (bNeedSoundFrame)
+    else
     {
-        // Keep Gear/Rpm lightweight-synced for audible rival engine synthesis without HUD smoothing overhead.
-        if (bGT3)
+        // HUD 2.3A: Track lightweight zero-alloc sector splits for ALL unfocused participant cars
+        // (including distant cars beyond rival audio range) so RaceAwarenessTracker.SessionBestSectorS
+        // reflects true multi-car session bests and Spectate focus switches retain accurate sector history.
+        Instruments.UpdateSplit(Lap, Route.Length, /*bLightweightSectorOnly=*/true);
+
+        if (bNeedSoundFrame)
         {
-            Instruments.Gear = Powertrain.Gear;
-            Instruments.Rpm = Powertrain.EngineRpm > 0. ? Powertrain.EngineRpm : Powertrain.Rpm[0];
+            // Keep Gear/Rpm lightweight-synced for audible rival engine synthesis without HUD smoothing overhead.
+            if (bGT3)
+            {
+                Instruments.Gear = Powertrain.Gear;
+                Instruments.Rpm = Powertrain.EngineRpm > 0. ? Powertrain.EngineRpm : Powertrain.Rpm[0];
+            }
+            else if (IsStartHoldActive() && Powertrain.EngineRpm > 0.)
+            {
+                Instruments.Gear = 1;
+                Instruments.Rpm = Powertrain.EngineRpm;
+            }
+            else
+            {
+                Instruments.UpdateGear(Velocity.Dot(Forward) * 3.6, Pedal);
+            }
+            for (int32 I = 0; I < 4; ++I)
+            {
+                const auto& Patch = Patches[I];
+                const double Static = BodyKg * 9.81 * (I < 2 ? Layout.Rear : Layout.Front) / (2. * Layout.Base());
+                Sound.Road.AddWheel(Patch.LoadN / Static, Patch.SlipAngleRad, Brake,
+                    BeyondEdge[I], WheelKerb[I], bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
+            }
+            BuildCarSoundFrame(Sound);
+            LastSoundFrame = Sound;
         }
-        else if (IsStartHoldActive() && Powertrain.EngineRpm > 0.)
-        {
-            Instruments.Gear = 1;
-            Instruments.Rpm = Powertrain.EngineRpm;
-        }
-        else
-        {
-            Instruments.UpdateGear(Velocity.Dot(Forward) * 3.6, Pedal);
-        }
-        for (int32 I = 0; I < 4; ++I)
-        {
-            const auto& Patch = Patches[I];
-            const double Static = BodyKg * 9.81 * (I < 2 ? Layout.Rear : Layout.Front) / (2. * Layout.Base());
-            Sound.Road.AddWheel(Patch.LoadN / Static, Patch.SlipAngleRad, Brake,
-                BeyondEdge[I], WheelKerb[I], bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
-        }
-        BuildCarSoundFrame(Sound);
-        LastSoundFrame = Sound;
     }
 
     if (Body && bGT3)

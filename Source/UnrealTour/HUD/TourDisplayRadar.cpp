@@ -288,6 +288,7 @@ namespace
             RailY + RailH - 18.f);
 
         // 3. Soft outward bloom strictly contained within the 10 px chevron channel (zero TV CAM / Dock overlap).
+        // HUD 2.3A: Zero-alloc stack gradient stops rendered via pooled POD box strips.
         const float BloomW = bDanger ? 10.f : (bClosing ? 8.f : 6.f);
         const float BloomX = bLeft ? (RailX - BloomW) : (RailX + RailW);
         const float BloomAlpha = (bDanger ? 0.44f : (bClosing ? 0.30f : 0.16f)) * Effective;
@@ -295,19 +296,12 @@ namespace
         BloomNear.A = BloomAlpha;
         FLinearColor BloomFar = TierCol;
         BloomFar.A = 0.f;
-        TArray<FSlateGradientStop> BloomStops;
-        if (bLeft)
-        {
-            BloomStops.Add(FSlateGradientStop(FVector2D(0.0, 0.0), BloomFar));
-            BloomStops.Add(FSlateGradientStop(FVector2D(1.0, 0.0), BloomNear));
-        }
-        else
-        {
-            BloomStops.Add(FSlateGradientStop(FVector2D(0.0, 0.0), BloomNear));
-            BloomStops.Add(FSlateGradientStop(FVector2D(1.0, 0.0), BloomFar));
-        }
-        Panel.GradientBox(BloomX * K, RailY * K, BloomW * K, RailH * K,
-            MoveTemp(BloomStops), Orient_Horizontal, 0.f, 2);
+        const FSlateGradientStop BloomStops[2] = {
+            FSlateGradientStop(FVector2D(0.0, 0.0), bLeft ? BloomFar : BloomNear),
+            FSlateGradientStop(FVector2D(1.0, 0.0), bLeft ? BloomNear : BloomFar)
+        };
+        Panel.GradientBoxZeroAlloc(BloomX * K, RailY * K, BloomW * K, RailH * K,
+            MakeArrayView(BloomStops), Orient_Horizontal, 2, 6);
 
         // 4. Active LED rail bar with vertical gradient focused on HotspotCy.
         const float ActiveH = bDanger ? RailH : (bClosing ? 114.f : 78.f);
@@ -324,12 +318,13 @@ namespace
         PeakCol.A = PeakAlpha;
 
         const float PeakFrac = FMath::Clamp((HotspotCy - ActiveY) / FMath::Max(1.f, ActiveH), 0.18f, 0.82f);
-        TArray<FSlateGradientStop> BarStops;
-        BarStops.Add(FSlateGradientStop(FVector2D(0.0, 0.0), EdgeCol));
-        BarStops.Add(FSlateGradientStop(FVector2D(0.0, double(PeakFrac)), PeakCol));
-        BarStops.Add(FSlateGradientStop(FVector2D(0.0, 1.0), EdgeCol));
-        Panel.GradientBox(RailX * K, ActiveY * K, RailW * K, ActiveH * K,
-            MoveTemp(BarStops), Orient_Vertical, 0.f, 3);
+        const FSlateGradientStop BarStops[3] = {
+            FSlateGradientStop(FVector2D(0.0, 0.0), EdgeCol),
+            FSlateGradientStop(FVector2D(0.0, double(PeakFrac)), PeakCol),
+            FSlateGradientStop(FVector2D(0.0, 1.0), EdgeCol)
+        };
+        Panel.GradientBoxZeroAlloc(RailX * K, ActiveY * K, RailW * K, ActiveH * K,
+            MakeArrayView(BarStops), Orient_Vertical, 3, 12);
 
         // 5. Crisp bright LED core filament on Closing & Danger so alerts read instantly even during hard braking.
         if (bDanger || bClosing)
@@ -409,17 +404,18 @@ namespace
         {
             TourUI::FPanel::FScopedClip RailClip(Panel, RearRailDesignX, RearRailDesignY, RearRailDesignW, RearRailDesignH);
 
-            // Soft horizontal wash centered on BeaconCx.
+            // Soft horizontal wash centered on BeaconCx (HUD 2.3A zero-alloc stack gradient stops).
             FLinearColor WashEdge = TierCol;
             WashEdge.A = bDanger ? (0.36f * PeakAlpha) : (0.06f * PeakAlpha);
             FLinearColor WashPeak = TierCol;
             WashPeak.A = 0.82f * PeakAlpha;
-            TArray<FSlateGradientStop> WashStops;
-            WashStops.Add(FSlateGradientStop(FVector2D(0.0, 0.0), WashEdge));
-            WashStops.Add(FSlateGradientStop(FVector2D(double(WashPeakFrac), 0.0), WashPeak));
-            WashStops.Add(FSlateGradientStop(FVector2D(1.0, 0.0), WashEdge));
-            Panel.GradientBox(WashX * K, RearRailDesignY * K, WashW * K, RearRailDesignH * K,
-                MoveTemp(WashStops), Orient_Horizontal, 0.f, 3);
+            const FSlateGradientStop WashStops[3] = {
+                FSlateGradientStop(FVector2D(0.0, 0.0), WashEdge),
+                FSlateGradientStop(FVector2D(double(WashPeakFrac), 0.0), WashPeak),
+                FSlateGradientStop(FVector2D(1.0, 0.0), WashEdge)
+            };
+            Panel.GradientBoxZeroAlloc(WashX * K, RearRailDesignY * K, WashW * K, RearRailDesignH * K,
+                MakeArrayView(WashStops), Orient_Horizontal, 3, 16);
 
             // Solid sliding beacon hotspot tracking ClosestRearRightNorm.
             FLinearColor BeaconCol = TierCol;
@@ -629,6 +625,27 @@ FLinearColor ResolveFlankRailColor(EThreatTier Tier)
     }
 }
 
+bool IsLaunchRadarSuppressed(
+    bool bStandingStartEnabled,
+    double RaceElapsedS,
+    double FocusSpeedKph,
+    double AbsSteerDeg)
+{
+    if (!bStandingStartEnabled || !FMath::IsFinite(RaceElapsedS) || RaceElapsedS < 0.0)
+    {
+        return false;
+    }
+    if (RaceElapsedS >= LaunchSuppressDurationS)
+    {
+        return false;
+    }
+    const double SafeSpeed = FMath::IsFinite(FocusSpeedKph) ? FMath::Abs(FocusSpeedKph) : 0.0;
+    const double SafeSteer = FMath::IsFinite(AbsSteerDeg) ? FMath::Abs(AbsSteerDeg) : 0.0;
+    // Suppress while low-speed (< 25 km/h) OR accelerating straight off the staggered grid (|steer| <= 10 deg).
+    // If the driver steers aggressively (> 10 deg) above 25 km/h, wake radar immediately for side-by-side safety.
+    return (SafeSpeed < LaunchSuppressSpeedKph) || (SafeSteer <= LaunchSuppressMaxSteerDeg);
+}
+
 bool ShouldUpdateProximityRadar(
     bool bParticipantCar,
     bool bHudVisible,
@@ -643,7 +660,11 @@ bool ShouldUpdateProximityRadar(
     bool bMultiCarSession,
     bool bStartHoldActive,
     bool bSpectateBroadcastActive,
-    bool bTvBroadcastCameraActive)
+    bool bTvBroadcastCameraActive,
+    bool bStandingStartEnabled,
+    double RaceElapsedS,
+    double FocusSpeedKph,
+    double AbsSteerDeg)
 {
     return !bParticipantCar
         && bHudVisible
@@ -658,7 +679,8 @@ bool ShouldUpdateProximityRadar(
         && bMultiCarSession
         && !bStartHoldActive
         && !bSpectateBroadcastActive
-        && !bTvBroadcastCameraActive;
+        && !bTvBroadcastCameraActive
+        && !IsLaunchRadarSuppressed(bStandingStartEnabled, RaceElapsedS, FocusSpeedKph, AbsSteerDeg);
 }
 
 float ComputeRearBeaconCenterDesignX(float ClosestRearRightNorm, float HalfBeaconWidthDesign)

@@ -265,7 +265,7 @@ struct FTourTelemetry
 
     bool IsStale() const { return !bHasValidSample || SampleStaleS > 0.25; }
     void UpdateGear(double SignedKph, float Throttle);
-    void UpdateSplit(const TourDrive::FLap& Lap, double Length);
+    void UpdateSplit(const TourDrive::FLap& Lap, double Length, bool bLightweightSectorOnly = false);
     void UpdateHudAccel(double Dt, const FVector& WorldVelMps, const FVector& Forward);
     void UpdateAidHold(double Dt, bool bAbsArmed, bool bAbsRawActive, bool bTcArmed, bool bTcRawActive);
     void UpdateAlertTimers(double Dt, bool bWheelLockedRaw, bool bLapValid, double LapElapsedS);

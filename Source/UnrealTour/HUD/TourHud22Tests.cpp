@@ -251,7 +251,9 @@ bool FTourHud22Wave22ATest::RunTest(const FString&)
         WetTel.TireDisplay[0].bThermalValid = true;
         WetTel.TireDisplay[0].DisplayTempC = 65.0;
         WetTel.TireDisplay[0].HydroplaneFactor = 0.35;
+        WetTel.TireDisplay[0].bHydroplaneValid = true;
         WetTel.TireDisplay[1].HydroplaneFactor = 0.02;
+        WetTel.TireDisplay[1].bHydroplaneValid = true;
         const FMfdTyresBrakesView MfdWet = EvaluateMfdTyresBrakesView(WetTel);
         TestTrue(TEXT("MFD FL triggers aquaplane flag above HydroplaneWarnThreshold"), MfdWet.Corners[0].bAquaplaning);
         TestFalse(TEXT("MFD FR stays clear below HydroplaneWarnThreshold"), MfdWet.Corners[1].bAquaplaning);

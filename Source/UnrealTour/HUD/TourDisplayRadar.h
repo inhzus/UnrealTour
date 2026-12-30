@@ -93,6 +93,13 @@ namespace TourRadar
     inline constexpr double ImminentBumperGapM = 1.5;
     inline constexpr double ImminentBumperLatMaxM = 3.5;
 
+    // Standing-start post-lights-out low-speed straight-launch desensitization (HUD 2.3A).
+    // Suppresses noisy 3-way grid-box alerts during the first 1.5 s straight launch or < 25 km/h
+    // while immediately restoring radar if the driver steers laterally (> 10 deg) above 25 km/h.
+    inline constexpr double LaunchSuppressDurationS   = 1.5;   // s, post-lights-out launch window
+    inline constexpr double LaunchSuppressSpeedKph    = 25.0;  // km/h, low-speed grid launch floor
+    inline constexpr double LaunchSuppressMaxSteerDeg = 10.0;  // deg, straight-launch steering tolerance
+
     inline constexpr double DefaultCarLengthM = 4.68;
     inline constexpr double DefaultCarWidthM = 2.04;
 
@@ -202,6 +209,12 @@ namespace TourRadar
     };
 
     // Pure 1600x900 Slate-space bounding box contracts (matches TourHudLayout convention).
+    UNREALTOUR_API bool IsLaunchRadarSuppressed(
+        bool bStandingStartEnabled,
+        double RaceElapsedS,
+        double FocusSpeedKph,
+        double AbsSteerDeg = 0.0);
+
     UNREALTOUR_API bool ShouldUpdateProximityRadar(
         bool bParticipantCar,
         bool bHudVisible,
@@ -216,7 +229,11 @@ namespace TourRadar
         bool bMultiCarSession,
         bool bStartHoldActive,
         bool bSpectateBroadcastActive,
-        bool bTvBroadcastCameraActive);
+        bool bTvBroadcastCameraActive,
+        bool bStandingStartEnabled = false,
+        double RaceElapsedS = 999.0,
+        double FocusSpeedKph = 999.0,
+        double AbsSteerDeg = 0.0);
 
     UNREALTOUR_API FTourHudRect ComputeRadarRect(
         bool bHudVisible, bool bRadarEnabled,

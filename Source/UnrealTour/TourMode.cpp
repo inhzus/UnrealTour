@@ -1920,6 +1920,8 @@ bool ATourDriver::RecoverAiCarToTrack()
 
 void ATourDriver::UpdateProximityRadar(float Dt)
 {
+    const ATourDriver* Focus = GetFocusedCar();
+    if (!Focus) Focus = this;
     const bool bSpectateBroadcastActive = IsSpectatorSession() && TourUI::IsSpectateBroadcastHudEnabled();
     const bool bFinishBlocking = IsFinishSequenceActive() && !IsManualCooldownActive();
     const bool bAllowed = TourRadar::ShouldUpdateProximityRadar(
@@ -1936,16 +1938,17 @@ void ATourDriver::UpdateProximityRadar(float Dt)
         IsMultiCarSession(),
         IsStartHoldActive(),
         bSpectateBroadcastActive,
-        IsTvBroadcastCameraActive());
+        IsTvBroadcastCameraActive(),
+        GetStartSequence().bEnabled,
+        GetRaceElapsedSeconds(),
+        Focus->Speed,
+        FMath::Abs(Focus->Instruments.SteerDeg));
 
     if (!bAllowed)
     {
         ProximityRadar.Reset();
         return;
     }
-
-    const ATourDriver* Focus = GetFocusedCar();
-    if (!Focus) Focus = this;
 
     auto MakePose = [](const ATourDriver* Driver) -> TourRadar::FCarPoseInput
     {

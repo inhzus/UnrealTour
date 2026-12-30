@@ -377,6 +377,71 @@ struct FPanel
         FSlateDrawElement::MakeGradient(List, Z + Depth, At(X, Y, W, H), MoveTemp(Stops), Orientation, ESlateDrawEffect::None, FVector4f(Radius, Radius, Radius, Radius));
     }
 
+    // HUD 2.3A: Pure piecewise-linear gradient stop evaluator (zero heap allocations; unit-testable).
+    // Stop coordinates use normalized [0..1] positions along Orientation when called from GradientBoxZeroAlloc.
+    static C EvaluateGradientStopColor(TArrayView<const FSlateGradientStop> Stops, EOrientation Orientation, float T)
+    {
+        if (Stops.Num() <= 0) return FLinearColor::Transparent;
+        if (Stops.Num() == 1) return Stops[0].Color;
+        auto StopCoord = [Orientation](const FSlateGradientStop& S) -> float
+        {
+            return float((Orientation == Orient_Vertical) ? S.Position.Y : S.Position.X);
+        };
+        if (T <= StopCoord(Stops[0])) return Stops[0].Color;
+        for (int32 I = 1; I < Stops.Num(); ++I)
+        {
+            const float A = StopCoord(Stops[I - 1]);
+            const float B = StopCoord(Stops[I]);
+            if (T <= B || I == Stops.Num() - 1)
+            {
+                const float Span = B - A;
+                const float Alpha = (Span > 1.e-5f) ? FMath::Clamp((T - A) / Span, 0.f, 1.f) : 1.f;
+                return FMath::Lerp(Stops[I - 1].Color, Stops[I].Color, Alpha);
+            }
+        }
+        return Stops.Last().Color;
+    }
+
+    // HUD 2.3A: Zero-allocation rectangular linear gradient rendered via pooled POD FSlateBoxElement strips
+    // (eliminates both caller TArray<FSlateGradientStop> and UE 5.9 FSlateGradientElement internal heap allocs).
+    void GradientBoxZeroAlloc(float X, float Y, float W, float H, TArrayView<const FSlateGradientStop> Stops,
+        EOrientation Orientation, int Depth = 0, int32 Bands = 12) const
+    {
+        if (Opacity <= 0.002f || W <= 0.01f || H <= 0.01f || Stops.Num() <= 0) return;
+        const FSlateBrush* White = FCoreStyle::Get().GetBrush("WhiteBrush");
+        if (Stops.Num() == 1)
+        {
+            const C Col = ModColor(Stops[0].Color);
+            if (Col.A > 0.002f)
+            {
+                FSlateDrawElement::MakeBox(List, Z + Depth, At(X, Y, W, H), White, ESlateDrawEffect::None, Col);
+            }
+            return;
+        }
+        const int32 NumBands = FMath::Clamp(Bands, 2, 24);
+        const float InvBands = 1.f / float(NumBands);
+        for (int32 I = 0; I < NumBands; ++I)
+        {
+            const float T0 = float(I) * InvBands;
+            const float T1 = float(I + 1) * InvBands;
+            const float TMid = 0.5f * (T0 + T1);
+            const C Col = ModColor(EvaluateGradientStopColor(Stops, Orientation, TMid));
+            if (Col.A <= 0.002f) continue;
+            if (Orientation == Orient_Vertical)
+            {
+                const float Y0 = Y + H * T0;
+                const float BandH = (I + 1 == NumBands) ? (Y + H - Y0) : (H * InvBands + 0.25f);
+                FSlateDrawElement::MakeBox(List, Z + Depth, At(X, Y0, W, BandH), White, ESlateDrawEffect::None, Col);
+            }
+            else
+            {
+                const float X0 = X + W * T0;
+                const float BandW = (I + 1 == NumBands) ? (X + W - X0) : (W * InvBands + 0.25f);
+                FSlateDrawElement::MakeBox(List, Z + Depth, At(X0, Y, BandW, H), White, ESlateDrawEffect::None, Col);
+            }
+        }
+    }
+
     struct FScopedClip
     {
         FSlateWindowElementList& List;

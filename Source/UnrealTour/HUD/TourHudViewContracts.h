@@ -1039,13 +1039,16 @@ struct FMfdTyresBrakesView
 {
     FMfdTyreCornerView Corners[4];
     FString DiscTempText;
+    FString RearDiscTempText;
     FString PadTempText;
     FString FluidTempText;
     FString BrakeStatusText;
     bool bAnyAquaplaning = false;
+    bool bRearDiscValid = false;
     FString AquaStatusText;
     C BrakeStatusColor = RaceHud::Positive;
     C DiscColor = RaceHud::Primary;
+    C RearDiscColor = RaceHud::Secondary;
     FString FooterHint;
 };
 
@@ -1749,12 +1752,19 @@ struct FSlowHudDirtyKey
     int16 PerfMsTenths = 0;
     uint8 WeatherState = 0;
     uint8 WeatherWetnessTier = 0;
+    uint8 WeatherWetnessPct = 0;
+    uint8 WeatherForecastState = 0;
+    int16 WeatherWaterDepthTenthsMm = 0;
     int16 WeatherTrackTempC = 0;
     int16 WindSpeedKph = 0;
+    int16 WindHeadingDeg = 0;
     uint8 SectorYellowMask = 0; // 2 bits per sector: 0=none, 1=yellow, 2=double-yellow
     uint8 SafeZonePctInt = 0;
     uint8 FlagsMask = 0;        // bit0=bHud, bit1=bBroadcast, bit2=bSpectate, bit3=bAutoDrive, bit4=bGust, bit5=bForecast
+    uint8 VisibilityFlagsMask = 0; // bit0=bGridHold, bit1=bInMenu, bit2=bSettings, bit3=bPause, bit4=bResults, bit5=bInspect, bit6=bGamepad
     uint64 StandingsSignature = 0;
+    uint64 MfdContentSignature = 0;
+    uint64 PerfDetailedSignature = 0;
 
     uint64 ComputeHash() const;
     bool operator==(const FSlowHudDirtyKey& Other) const;

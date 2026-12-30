@@ -44,9 +44,13 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
         const bool bGridHold = Car.IsStartHoldActive() && Car.GetRaceElapsedSeconds() <= 0.01;
 
         // P1.2-C: Fixed-width 268 px standings tower with MaxWidthDesign-clamped columns; redundant FScopedClip pruned.
-        // Opaque charcoal body (#151517) + #232326 header band; square edges, zero glow/blur.
+        // Opaque charcoal body (#151517) + #232326 header band + crisp 1 px #414144 perimeter frame (HUD 2.3A dusk/wet clarity).
         HudBox(PanelX, PanelY, PanelW, PanelH, RaceHud::Surface, 0);
         HudBox(PanelX, PanelY, PanelW, HeaderH, RaceHud::Header, 1);
+        HudRuleH(PanelX, PanelY, PanelW, RaceHud::Rule, 4);
+        HudRuleH(PanelX, PanelY + PanelH - 1.f, PanelW, RaceHud::Rule, 4);
+        HudRuleV(PanelX, PanelY, PanelH, RaceHud::Rule, 4);
+        HudRuleV(PanelX + PanelW - 1.f, PanelY, PanelH, RaceHud::Rule, 4);
 
         // Header: P8 (amber) / 8 (primary) and right-aligned GAP or INT mode toggle (100% English).
         EStandingsGapMode GapMode = GetStandingsGapMode();
@@ -237,9 +241,12 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
         const float PanelW = TourHudLayout::LeftRailDesignW;
         const float PanelH = TourHudLayout::LeftFooterDesignH;
 
-        // P1.2-C: Fixed-width 268 px footer with MaxWidthDesign-clamped text; redundant FScopedClip pruned.
+        // P1.2-C: Fixed-width 268 px footer with MaxWidthDesign-clamped text; crisp 1 px #414144 side/bottom frame.
         HudBox(PanelX, PanelY, PanelW, PanelH, RaceHud::Header, 0);
         HudRuleH(PanelX, PanelY, PanelW, RaceHud::Rule, 1);
+        HudRuleH(PanelX, PanelY + PanelH - 1.f, PanelW, RaceHud::Rule, 4);
+        HudRuleV(PanelX, PanelY, PanelH, RaceHud::Rule, 4);
+        HudRuleV(PanelX + PanelW - 1.f, PanelY, PanelH, RaceHud::Rule, 4);
 
         if (bSpectate)
         {

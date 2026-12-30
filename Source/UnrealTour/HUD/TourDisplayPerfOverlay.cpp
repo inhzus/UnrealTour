@@ -93,7 +93,7 @@ void FPanel::DrawPerfOverlay(const ATourDriver& Car) const
     const float RightTextX = PanelX + PanelW - 16.f;   // 284.f
 
     // P1.2-C: Fixed-width 268 px perf overlay with MaxWidthDesign-clamped text; redundant FScopedClip pruned.
-    // Flush #232326 footer band for compact row, plus #151517 opaque charcoal for expanded diagnostics.
+    // Flush #232326 footer band for compact row, plus #151517 opaque charcoal for expanded diagnostics + 1 px #414144 frame.
     HudBox(PanelX, PanelY, PanelW, CompactHDesign, RaceHud::Header, 0);
     if (bDetailed)
     {
@@ -101,6 +101,9 @@ void FPanel::DrawPerfOverlay(const ATourDriver& Car) const
         HudRuleH(PanelX, PanelY + CompactHDesign, PanelW, RaceHud::Rule, 1);
     }
     HudRuleH(PanelX, PanelY, PanelW, RaceHud::Rule, 1);
+    HudRuleH(PanelX, PanelY + PanelH - 1.f, PanelW, RaceHud::Rule, 3);
+    HudRuleV(PanelX, PanelY, PanelH, RaceHud::Rule, 3);
+    HudRuleV(PanelX + PanelW - 1.f, PanelY, PanelH, RaceHud::Rule, 3);
 
     // Row 1 (Compact & Detailed): FPS, 1% low, frame time ms.
     const float Row1Y = PanelY + 21.5f;

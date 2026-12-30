@@ -24,7 +24,9 @@ void FPanel::Broadcast(const ATourDriver& Car) const
         FString PreviewMode;
         if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false)
             && (PreviewMode.Equals(TEXT("broadcast"), ESearchCase::IgnoreCase)
-                || PreviewMode.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase)))
+                || PreviewMode.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("broadcast_wet"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase)))
         {
             bBroadcastPreview = true;
         }

@@ -1,4 +1,5 @@
 #include "TourDisplayInternal.h"
+#include "Misc/App.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -378,6 +379,33 @@ void FPanel::DrawMfdSlot(const ATourDriver& Car, const ATourDriver* View) const
     P.HudText(PX + PW * 0.5f, FootY + 16.f, FooterText, 10.5f, RaceHud::Secondary, 0, "Bold", false, 3, PW - 16.f, 8.5f);
 }
 
+namespace
+{
+    TMap<const ATourDriver*, TourUI::FBroadcastBattleHysteresisState>& GetBroadcastBattleStateMap()
+    {
+        static TMap<const ATourDriver*, TourUI::FBroadcastBattleHysteresisState> Map;
+        return Map;
+    }
+
+    // Crisp diagonal amber hatch for ABS / TC modulation cut segments (matches 120 deg 3px/3px stripe spec).
+    void DrawPedalCutHatch(const TourUI::FPanel& P, float X, float Y, float W, float H, int32 BaseDepth)
+    {
+        if (W <= 0.5f || H <= 0.5f) return;
+        constexpr float K = TourHudLayout::DesignToSlate;
+        P.HudBox(X, Y, W, H, TourUI::RGB(0x493720, 1.f), BaseDepth);
+        TourUI::FPanel::FScopedClip Clip(P, X, Y, W, H);
+        const TourUI::C StripeCol = TourUI::RGB(0xfdba48, 1.f);
+        // Diagonal stripes angled ~60 deg (dx = +8 over dy = -14) spaced 6 design px apart.
+        const float Span = W + H + 8.f;
+        for (float Off = -H; Off < Span; Off += 6.f)
+        {
+            const TourUI::V A((X + Off) * K, (Y + H + 1.f) * K);
+            const TourUI::V B((X + Off + 8.f) * K, (Y - 1.f) * K);
+            P.Path({A, B}, StripeCol, 2.4f * K, BaseDepth + 1);
+        }
+    }
+}
+
 void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* View) const
 {
     if (!View) View = &Car;
@@ -390,12 +418,10 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
     double FocusGapS = 0.0;
     double FocusIntS = 0.0;
     int32 FocusLapsBehind = 0;
-    int32 FocusRowIdx = INDEX_NONE;
     for (int32 I = 0; I < Rows.Num(); ++I)
     {
         if (Rows[I].CarIndex == Car.GetFocusCarIndex())
         {
-            FocusRowIdx = I;
             FocusRank = Rows[I].Rank;
             FocusGapS = Rows[I].GapToLeaderS;
             FocusLapsBehind = Rows[I].LapsBehind;
@@ -421,13 +447,8 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
     LTIn.bIsAiDriver = (FocusId.Role == TourRace::ECarRole::AI);
     LTIn.VehicleId = View->Vehicle().Model;
     LTIn.TireCompound = FocusWx.bValid ? FocusWx.ActiveCompound : ETourTireCompound::Slick;
-    LTIn.bIsGT3 = View->IsGT3();
-    LTIn.Gear = Data.Gear;
-    LTIn.SpeedKph = Data.SignedSpeedKph;
-    LTIn.Rpm = Data.Rpm;
-    LTIn.RedlineRpm = Data.DisplayRedline;
-    LTIn.BrakeInput = View->BrakeInput;
-    LTIn.ThrottleInput = View->ThrottleInput;
+    LTIn.LiveryColor = FocusId.AccentColor;
+    LTIn.bHasLiveryColor = true;
     LTIn.CurrentLap = View->Lap.Count + 1;
     LTIn.TotalLaps = Car.GetActiveLapGoal();
     LTIn.BestLapS = View->Lap.Best;
@@ -435,68 +456,114 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
     LTIn.IntervalToAheadS = FocusIntS;
     LTIn.LapsBehind = FocusLapsBehind;
     LTIn.bGridHold = bGridHold;
-    LTIn.bStale = Data.IsStale();
     LTIn.bTvCameraActive = Car.IsTvBroadcastCameraActive();
     LTIn.bTvAutoBattle = Car.IsTvAutoBattleEnabled();
     LTIn.bTvManualHold = Car.IsTvManualOverrideHoldActive();
     LTIn.CameraTag = FormatSpectateChaseCameraTag(Car.GetChaseCameraView());
+    PopulateBroadcastTelemetryInput(LTIn, Data, View->BrakeInput, View->ThrottleInput, View->IsGT3());
 
     TArray<TourRace::FCarStanding> BattleRows = Rows;
-    int32 BattleFocusCarIdx = Car.GetFocusCarIndex();
-    bool bBattleGridHold = bGridHold;
+    const FTourTvDirectorOutput& TvOut = Car.GetTvDirector().GetLastOutput();
+    FBroadcastBattleSyncInput BattleSyncIn;
+    BattleSyncIn.FocusCarIndex = Car.GetFocusCarIndex();
+    BattleSyncIn.bGridHold = bGridHold;
+    BattleSyncIn.bTvCameraActive = Car.IsTvBroadcastCameraActive();
+    BattleSyncIn.bTvAutoBattle = Car.IsTvAutoBattleEnabled();
+    BattleSyncIn.bDirectorTwoCarBattleActive = TvOut.bValid && TvOut.bTwoCarBattleActive;
+    BattleSyncIn.DirectorBattleRivalCarIndex = TvOut.bValid ? TvOut.BattleRivalCarIndex : INDEX_NONE;
+    BattleSyncIn.TvCameraCutId = Car.GetTvCameraCutId();
+    BattleSyncIn.Dt = FApp::GetDeltaTime();
     bool bPreviewTvBadge = false;
+    bool bPreviewBattleForce = false;
 
 #if WITH_DEV_AUTOMATION_TESTS
     const FString PreviewMode = GetHudPreviewArg();
     if (PreviewMode.Equals(TEXT("broadcast"), ESearchCase::IgnoreCase)
-        || PreviewMode.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase))
+        || PreviewMode.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase)
+        || PreviewMode.Equals(TEXT("broadcast_wet"), ESearchCase::IgnoreCase)
+        || PreviewMode.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase))
     {
-        LTIn.Rank = 2;
+        const bool bWetPrev = PreviewMode.Equals(TEXT("broadcast_wet"), ESearchCase::IgnoreCase);
+        const bool bEvPrev = PreviewMode.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase);
+        LTIn.Rank = 3;
         LTIn.TotalCars = 8;
         LTIn.RacingNumber = 83;
-        LTIn.DriverNameEn = TEXT("Marco Rossi");
+        LTIn.DriverNameEn = TEXT("#83 L. Conti");
         LTIn.Archetype = TourAI::EDriverArchetype::ApexHunter;
         LTIn.bIsAiDriver = true;
-        LTIn.VehicleId = ETourVehicleId::HuracanGt3;
-        LTIn.TireCompound = ETourTireCompound::Slick;
-        LTIn.bIsGT3 = true;
-        LTIn.Gear = 4;
-        LTIn.SpeedKph = 238.0;
-        LTIn.Rpm = 7620.0;
-        LTIn.RedlineRpm = 8600.0;
-        LTIn.BrakeInput = 0.0f;
-        LTIn.ThrottleInput = 0.92f;
-        LTIn.CurrentLap = 2;
-        LTIn.TotalLaps = 3;
-        LTIn.BestLapS = 118.412;
-        LTIn.GapToLeaderS = 0.340;
-        LTIn.IntervalToAheadS = 0.340;
-        LTIn.LapsBehind = 0;
+        LTIn.VehicleId = bEvPrev ? ETourVehicleId::Su7Ultra : ETourVehicleId::MercedesAmgGt3Evo;
+        LTIn.TireCompound = bWetPrev ? ETourTireCompound::Wet : ETourTireCompound::Slick;
+        LTIn.LiveryColor = bEvPrev ? RaceHud::RainBlue : RGB(0xffba39, 1.f);
+        LTIn.bHasLiveryColor = true;
+        LTIn.bIsGT3 = !bEvPrev;
+        LTIn.Gear = bEvPrev ? 1 : 4;
+        LTIn.SpeedKph = bWetPrev ? 147.0 : 173.0;
+        LTIn.Rpm = bWetPrev ? 6310.0 : 7420.0;
+        LTIn.RedlineRpm = 8000.0;
+        LTIn.UpshiftRpm = 7000.0;
+        LTIn.EvPowerKw = bEvPrev ? -146.0 : 0.0;
+        LTIn.EvSocPct = 76.0;
+        LTIn.BrakeInput = 0.86f;
+        LTIn.ThrottleInput = bEvPrev ? 0.0f : 0.0f;
+        LTIn.LatG = bWetPrev ? 0.78 : 0.96;
+        LTIn.LongG = bWetPrev ? -0.96 : -1.15;
+        LTIn.bAccelValid = true;
+        LTIn.bUseExplicitPedalModulation = true;
+        LTIn.PedalModulation.RawBrakeInput = 0.86;
+        LTIn.PedalModulation.RawThrottleInput = 0.0;
+        LTIn.PedalModulation.MeanAbsScale = bWetPrev ? 0.58 : 0.76;
+        LTIn.PedalModulation.bAbsArmed = true;
+        LTIn.PedalModulation.bAbsActive = true;
+        LTIn.PedalModulation.bTcArmed = true;
+        LTIn.PedalModulation.bTcActive = false;
+        LTIn.PedalModulation.bIsGT3 = !bEvPrev;
+        LTIn.PedalModulation.bStale = false;
+        const double UsageDemo[4] = {0.94, 0.76, 0.42, 0.28};
+        const double TempDemo[4] = {bWetPrev ? 68.0 : 94.0, bWetPrev ? 71.0 : 91.0, bWetPrev ? 69.0 : 88.0, bWetPrev ? 73.0 : 86.0};
+        for (int32 W = 0; W < 4; ++W)
+        {
+            LTIn.Tyres[W].Usage01 = UsageDemo[W];
+            LTIn.Tyres[W].bUsageValid = true;
+            LTIn.Tyres[W].TempC = TempDemo[W];
+            LTIn.Tyres[W].bThermalValid = true;
+            LTIn.Tyres[W].bDamaged = false;
+        }
         LTIn.bGridHold = false;
         LTIn.bStale = false;
         LTIn.bTvCameraActive = true;
         LTIn.bTvAutoBattle = true;
-        LTIn.bTvManualHold = false;
+        LTIn.bTvManualHold = bWetPrev;
         bPreviewTvBadge = true;
 
         if (PreviewMode.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase))
         {
             BattleRows.SetNum(3);
-            BattleRows[0].CarIndex = 1; BattleRows[0].Rank = 1; BattleRows[0].GapToLeaderS = 0.000;
-            BattleRows[0].VehicleId = ETourVehicleId::Porsche992Gt3R; BattleRows[0].Identity.ShortCode = TEXT("VER");
+            BattleRows[0].CarIndex = 1; BattleRows[0].Rank = 2; BattleRows[0].GapToLeaderS = 0.561;
+            BattleRows[0].VehicleId = ETourVehicleId::BmwM4Gt3; BattleRows[0].Identity.ShortCode = TEXT("WEB");
+            BattleRows[0].Identity.DisplayName = TEXT("#44 M. Weber");
+            BattleRows[0].Identity.AccentColor = RGB(0x91d3a3, 1.f);
             BattleRows[0].Identity.Role = TourRace::ECarRole::AI; BattleRows[0].Identity.GridSlot = 1;
 
-            BattleRows[1].CarIndex = 2; BattleRows[1].Rank = 2; BattleRows[1].GapToLeaderS = 0.340;
-            BattleRows[1].VehicleId = ETourVehicleId::HuracanGt3; BattleRows[1].Identity.ShortCode = TEXT("ROS");
+            BattleRows[1].CarIndex = 2; BattleRows[1].Rank = 3; BattleRows[1].GapToLeaderS = 0.943;
+            BattleRows[1].VehicleId = ETourVehicleId::MercedesAmgGt3Evo; BattleRows[1].Identity.ShortCode = TEXT("CON");
+            BattleRows[1].Identity.DisplayName = TEXT("#83 L. Conti");
+            BattleRows[1].Identity.AccentColor = RGB(0xffba39, 1.f);
             BattleRows[1].Identity.Role = TourRace::ECarRole::AI; BattleRows[1].Identity.GridSlot = 2;
             BattleRows[1].RacecraftState = TourRace::ERacecraftState::Overtaking;
 
-            BattleRows[2].CarIndex = 3; BattleRows[2].Rank = 3; BattleRows[2].GapToLeaderS = 1.950;
-            BattleRows[2].VehicleId = ETourVehicleId::Su7Ultra; BattleRows[2].Identity.ShortCode = TEXT("LIN");
+            BattleRows[2].CarIndex = 3; BattleRows[2].Rank = 4; BattleRows[2].GapToLeaderS = 2.650;
+            BattleRows[2].VehicleId = ETourVehicleId::Porsche992Gt3R; BattleRows[2].Identity.ShortCode = TEXT("VAN");
+            BattleRows[2].Identity.DisplayName = TEXT("#99 D. Vance");
+            BattleRows[2].Identity.AccentColor = RGB(0xff7469, 1.f);
             BattleRows[2].Identity.Role = TourRace::ECarRole::AI; BattleRows[2].Identity.GridSlot = 3;
 
-            BattleFocusCarIdx = 2;
-            bBattleGridHold = false;
+            BattleSyncIn.FocusCarIndex = 2;
+            BattleSyncIn.bGridHold = false;
+            BattleSyncIn.bTvCameraActive = true;
+            BattleSyncIn.bTvAutoBattle = true;
+            BattleSyncIn.bDirectorTwoCarBattleActive = true;
+            BattleSyncIn.DirectorBattleRivalCarIndex = 1;
+            bPreviewBattleForce = true;
         }
     }
 #endif
@@ -509,158 +576,435 @@ void FPanel::DrawSpectateBroadcast(const ATourDriver& Car, const ATourDriver* Vi
         return;
     }
 
-    // 1. GTWC Compact BATTLE FOR Px Dual-Car Strip (670, 910, 580 x 46)
-    const FBroadcastBattleView BattleV = EvaluateBroadcastBattleView(
-        BattleRows, BattleFocusCarIdx, bBattleGridHold, Car.IsTvAutoBattleEnabled());
-    if (BattleV.bVisible)
+    constexpr float K = TourHudLayout::DesignToSlate;
+
+    // =========================================================================
+    // 1. GTWC Director-Synced BATTLE FOR Px Bar (608, 908, 704 x 44, 12 px above Lower-Third)
+    // =========================================================================
+    TMap<const ATourDriver*, FBroadcastBattleHysteresisState>& StateMap = GetBroadcastBattleStateMap();
+    if (StateMap.Num() >= 16 && !StateMap.Contains(&Car))
     {
-        const float BX = BattleV.RectDesign.X; // 670.f
-        const float BY = BattleV.RectDesign.Y; // 910.f
-        const float BW = BattleV.RectDesign.W; // 580.f
-        const float BH = BattleV.RectDesign.H; // 46.f
-        constexpr float TopH = 18.f;
+        StateMap.Reset();
+    }
+    FBroadcastBattleHysteresisState& BattleState = StateMap.FindOrAdd(&Car);
+    if (bPreviewBattleForce)
+    {
+        BattleState.Opacity = 1.f;
+    }
+    const FBroadcastBattleView BattleV = StepBroadcastBattleView(BattleState, BattleRows, BattleSyncIn);
+    if (BattleV.bVisible && BattleV.Opacity > 0.005f)
+    {
+        const FPanel BattleP = WithOpacityOffset(BattleV.Opacity, 0.f);
+        const float BX = BattleV.RectDesign.X; // 608.f
+        const float BY = BattleV.RectDesign.Y; // 908.f
+        const float BW = BattleV.RectDesign.W; // 704.f
+        const float BH = BattleV.RectDesign.H; // 44.f
+        constexpr float HeaderW = BroadcastHud::BattleHeaderColW; // 172.f
+        constexpr float RacerW  = BroadcastHud::BattleRacerColW;  // 210.f
+        constexpr float SplitW  = BroadcastHud::BattleSplitColW;  // 112.f
 
-        HudBox(BX, BY, BW, BH, RaceHud::Surface, 0);
-        HudBox(BX, BY, BW, TopH, MenuA2::Crimson, 1);
-        HudRuleH(BX, BY + BH - 1.f, BW, RaceHud::Rule, 2);
-        HudRuleV(BX, BY, BH, RaceHud::Rule, 2);
-        HudRuleV(BX + BW - 1.f, BY, BH, RaceHud::Rule, 2);
+        BattleP.HudBox(BX, BY, BW, BH, RaceHud::Surface, 0);
+        BattleP.HudBox(BX, BY, HeaderW, BH, RGB(0xbe2330, 1.f), 1);
 
-        const FString BattleTitle = BattleV.bSideBySide
-            ? FString::Printf(TEXT("%s  \u00B7  SIDE BY SIDE"), *BattleV.HeaderText)
-            : BattleV.HeaderText;
-        HudText(BX + BW * 0.5f, BY + 13.f, BattleTitle, 11.5f, RaceHud::Primary, 0, "Bold", false, 3, BW - 24.f, 9.5f);
+        // Left crimson header: "BATTLE FOR P2"
+        BattleP.HudText(BX + HeaderW * 0.5f, BY + 28.5f, BattleV.HeaderText,
+            17.5f, RaceHud::Primary, 0, "Bold", false, 3, HeaderW - 16.f, 12.f);
 
-        // Lower 28 px split: Left Defender | Center Amber Gap | Right Attacker
-        const float MidBaseY = BY + TopH + 20.f;
-        HudText(BX + 14.f, MidBaseY, BattleV.DefenderPosText, 14.f, RaceHud::FocusAmber, -1, "Bold", true, 3, 34.f, 11.f);
-        HudText(BX + 52.f, MidBaseY, BattleV.DefenderNumText, 12.5f, RaceHud::Secondary, -1, "Bold", true, 3, 42.f, 10.f);
-        HudText(BX + 98.f, MidBaseY, BattleV.DefenderCode, 15.f, RaceHud::Primary, -1, "Bold", false, 3, 66.f, 11.f);
-        HudText(BX + 170.f, MidBaseY, BattleV.DefenderVehicleTag, 12.f, RaceHud::Secondary, -1, "Bold", true, 3, 46.f, 10.f);
+        auto DrawBattleRacer = [&](float SlotX, const FString& Pos, const FString& Num,
+            const FString& Code, const C& LiveryCol, bool bIsFocus)
+        {
+            constexpr float PosEm = 19.f;
+            constexpr float NumEm = 16.f;
+            constexpr float CodeEm = 19.f;
+            FHudFontMetricsEntry& PosEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, PosEm, FName("Bold"));
+            FHudFontMetricsEntry& NumEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, NumEm, FName("Bold"));
+            FHudFontMetricsEntry& CodeEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, CodeEm, FName("Bold"));
 
-        // Center gap pill
-        constexpr float GapPillW = 92.f;
-        const float GapPillX = BX + (BW - GapPillW) * 0.5f;
-        HudBox(GapPillX, BY + TopH + 3.f, GapPillW, BH - TopH - 6.f, RaceHud::FocusAmber, 2);
-        HudText(BX + BW * 0.5f, MidBaseY, BattleV.GapText, 14.f, RaceHud::Surface, 0, "Bold", true, 3, GapPillW - 8.f, 10.5f);
+            const float PosW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, PosEntry, FStringView(Pos)).X) / K;
+            const float NumW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, NumEntry, FStringView(Num)).X) / K;
+            const float CodeW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, CodeEntry, FStringView(Code)).X) / K;
+            constexpr float Gap1 = 11.f;
+            constexpr float Gap2 = 11.f;
+            constexpr float StripeW = 3.f;
+            constexpr float Gap3 = 8.f;
+            const float TotalW = PosW + Gap1 + NumW + Gap2 + StripeW + Gap3 + CodeW;
+            float CurX = SlotX + (RacerW - TotalW) * 0.5f;
+            const C MainCol = bIsFocus ? RaceHud::FocusAmber : RaceHud::Primary;
 
-        // Right Attacker (mirrored)
-        HudText(BX + BW - 14.f, MidBaseY, BattleV.AttackerPosText, 14.f, RaceHud::FocusAmber, 1, "Bold", true, 3, 34.f, 11.f);
-        HudText(BX + BW - 52.f, MidBaseY, BattleV.AttackerNumText, 12.5f, RaceHud::Secondary, 1, "Bold", true, 3, 42.f, 10.f);
-        HudText(BX + BW - 98.f, MidBaseY, BattleV.AttackerCode, 15.f, RaceHud::Primary, 1, "Bold", false, 3, 66.f, 11.f);
-        HudText(BX + BW - 170.f, MidBaseY, BattleV.AttackerVehicleTag, 12.f, RaceHud::Secondary, 1, "Bold", true, 3, 46.f, 10.f);
+            BattleP.HudText(CurX, BY + 29.f, Pos, PosEm, MainCol, -1, "Bold", true, 3, PosW + 4.f, 13.f);
+            CurX += PosW + Gap1;
+            BattleP.HudText(CurX, BY + 28.5f, Num, NumEm, RaceHud::Secondary, -1, "Bold", true, 3, NumW + 4.f, 12.f);
+            CurX += NumW + Gap2;
+            BattleP.HudBox(CurX, BY + 13.f, StripeW, 18.f, LiveryCol, 2);
+            CurX += StripeW + Gap3;
+            BattleP.HudText(CurX, BY + 29.f, Code, CodeEm, MainCol, -1, "Bold", false, 3, CodeW + 6.f, 13.f);
+        };
+
+        // Defender slot (left of split pill)
+        DrawBattleRacer(BX + HeaderW, BattleV.DefenderPosText, BattleV.DefenderNumText,
+            BattleV.DefenderCode, BattleV.DefenderLiveryColor, BattleV.bDefenderIsFocus);
+
+        // Center split pill (+0.382 s)
+        const float SplitX = BX + HeaderW + RacerW;
+        BattleP.HudBox(SplitX, BY + 6.f, SplitW, 32.f, RaceHud::Header, 1);
+        BattleP.HudText(SplitX + SplitW * 0.5f, BY + 29.f, BattleV.GapText,
+            19.f, RaceHud::Primary, 0, "Bold", true, 3, SplitW - 10.f, 13.f);
+
+        // Attacker slot (right of split pill)
+        DrawBattleRacer(SplitX + SplitW, BattleV.AttackerPosText, BattleV.AttackerNumText,
+            BattleV.AttackerCode, BattleV.AttackerLiveryColor, BattleV.bAttackerIsFocus);
+
+        // Crisp 1 px structural perimeter border
+        BattleP.HudRuleH(BX, BY, BW, RaceHud::Rule, 4);
+        BattleP.HudRuleH(BX, BY + BH - 1.f, BW, RaceHud::Rule, 4);
+        BattleP.HudRuleV(BX, BY, BH, RaceHud::Rule, 4);
+        BattleP.HudRuleV(BX + BW - 1.f, BY, BH, RaceHud::Rule, 4);
     }
 
-    // 2. GTWC Bottom Lower-Third Focus Car Graphic (530, 964, 860 x 92)
+    // =========================================================================
+    // 2. GTWC Centered Speed Lower-Third — Variant B (564, 964, 792 x 92)
+    //    Left Flank (276) | Center Telemetry (240 @ X=960) | Right Flank (276)
+    // =========================================================================
     {
-        const float LX = LTV.RectDesign.X; // 530.f
-        const float LY = LTV.RectDesign.Y; // 964.f
-        const float LW = LTV.RectDesign.W; // 860.f
-        const float LH = LTV.RectDesign.H; // 92.f
+        const float LX = LTV.RectDesign.X;                           // 564.f
+        const float LY = LTV.RectDesign.Y;                           // 964.f
+        const float LW = LTV.RectDesign.W;                           // 792.f
+        const float LH = LTV.RectDesign.H;                           // 92.f
+        const float CenterX = BroadcastHud::LowerThirdCenterX;       // 840.f
+        const float RightX = CenterX + BroadcastHud::LowerThirdCenterW; // 1080.f
 
-        // Matte charcoal shell + 1 px structural border + top 2 px amber/crimson motorsport rule
+        // Opaque charcoal shell (#151517) + crisp 1 px #414144 perimeter & column rules
         HudBox(LX, LY, LW, LH, RaceHud::Surface, 0);
-        HudRuleH(LX, LY, LW, RaceHud::Rule, 2);
-        HudRuleH(LX, LY + LH - 1.f, LW, RaceHud::Rule, 2);
-        HudRuleV(LX, LY, LH, RaceHud::Rule, 2);
-        HudRuleV(LX + LW - 1.f, LY, LH, RaceHud::Rule, 2);
+        HudRuleH(LX, LY, LW, RaceHud::Rule, 4);
+        HudRuleH(LX, LY + LH - 1.f, LW, RaceHud::Rule, 4);
+        HudRuleV(LX, LY, LH, RaceHud::Rule, 4);
+        HudRuleV(LX + LW - 1.f, LY, LH, RaceHud::Rule, 4);
+        HudRuleV(CenterX, LY, LH, RaceHud::Rule, 3);
+        HudRuleV(RightX, LY, LH, RaceHud::Rule, 3);
 
-        // Zone A: Left Identity Block (LX .. LX + 324)
-        constexpr float PosW = 58.f;
-        HudBox(LX, LY, PosW, LH, LTV.PositionBgColor, 1);
-        HudText(LX + PosW * 0.5f, LY + 57.f, LTV.PositionText, 28.f, LTV.PositionInkColor, 0, "Bold", true, 3, PosW - 6.f, 18.f);
+        // ---------------------------------------------------------------------
+        // Zone A: Left Flank (564..840, W = 276 px)
+        //   3 px top livery stripe, P3 position column, #NN pill + stripped EN name,
+        //   car model, SLICK / WET (#5AA9E6), quiet DMG (zero filler, zero cam badge).
+        // ---------------------------------------------------------------------
+        HudBox(LX, LY, BroadcastHud::LowerThirdWingW, 3.f, LTV.LiveryStripeColor, 5);
 
-        const float IdX = LX + PosW + 14.f;
-        // Racing number pill + Driver English Name
-        HudBox(IdX, LY + 13.f, 44.f, 24.f, RaceHud::Header, 1);
-        HudRuleH(IdX, LY + 13.f, 44.f, RaceHud::Rule, 2);
-        HudRuleH(IdX, LY + 36.f, 44.f, RaceHud::Rule, 2);
-        HudText(IdX + 22.f, LY + 30.f, LTV.NumberText, 13.5f, RaceHud::FocusAmber, 0, "Bold", true, 3, 40.f, 10.f);
-        HudText(IdX + 52.f, LY + 32.f, LTV.DriverNameText, 20.f, RaceHud::Primary, -1, "Bold", false, 3, 214.f, 13.f);
+        constexpr float PosColW = 62.f;
+        HudBox(LX, LY + 3.f, PosColW, LH - 3.f, LTV.PositionBgColor, 1);
+        HudText(LX + PosColW * 0.5f, LY + 60.f, LTV.PositionText,
+            32.f, LTV.PositionInkColor, 0, "Bold", true, 3, PosColW - 6.f, 20.f);
 
-        // Vehicle model + Archetype tag
-        HudText(IdX, LY + 57.f, LTV.VehicleModelText, 12.f, RaceHud::Secondary, -1, "Bold", false, 3, 178.f, 9.5f);
-        if (!LTV.ArchetypeTag.IsEmpty())
-        {
-            HudText(IdX + 186.f, LY + 57.f, LTV.ArchetypeTag, 11.5f, RaceHud::FocusAmber, -1, "Bold", false, 3, 86.f, 9.f);
-        }
+        const float IdX = LX + PosColW + 14.f; // 640.f
+        const float IdMaxRight = CenterX - 9.f; // 831.f
+        const float IdAvailW = IdMaxRight - IdX; // 191.f
 
-        // Tyre compound pill + class strip (Item 281 RainBlue #5AA9E6 consistency — zero cyan/teal)
-        const C CompFill = LTV.bIsWetCompound ? ScaleAlpha(RaceHud::RainBlue, 0.16f) : RaceHud::Header;
+        // Row 1: #NN light pill (49 x 25) + stripped English driver name
+        constexpr float NumPillW = 49.f;
+        constexpr float NumPillH = 25.f;
+        BoxF(IdX * K, (LY + 10.f) * K, NumPillW * K, NumPillH * K, RGB(0xf3f3f4, 1.f), 2.f * K, 1);
+        HudText(IdX + NumPillW * 0.5f, LY + 29.5f, LTV.NumberText,
+            19.f, RaceHud::Surface, 0, "Bold", true, 3, NumPillW - 4.f, 12.f);
+        HudText(IdX + NumPillW + 9.f, LY + 30.5f, LTV.DriverNameText,
+            23.f, RaceHud::Primary, -1, "Bold", false, 3, IdAvailW - NumPillW - 9.f, 13.f);
+
+        // Row 2: Car model (100% English uppercase)
+        HudText(IdX, LY + 53.5f, LTV.VehicleModelText,
+            15.5f, RaceHud::Secondary, -1, "Bold", false, 3, IdAvailW, 10.5f);
+
+        // Row 3: SLICK / WET (#5AA9E6) + quiet DMG indicator
+        constexpr float CompPillW = 60.f;
+        constexpr float CompPillH = 20.f;
+        const float CompY = LY + 63.f;
+        const C CompFill = LTV.bIsWetCompound ? RGB(0x202d38, 1.f) : RGB(0x37373d, 1.f);
         const C CompInk = LTV.bIsWetCompound ? RaceHud::RainBlue : RaceHud::Primary;
-        HudBox(IdX, LY + 66.f, 56.f, 18.f, CompFill, 1);
+        HudBox(IdX, CompY, CompPillW, CompPillH, CompFill, 1);
         if (LTV.bIsWetCompound)
         {
-            HudBox(IdX, LY + 66.f, 2.f, 18.f, RaceHud::RainBlue, 2);
+            HudBox(IdX, CompY, 2.f, CompPillH, RaceHud::RainBlue, 2);
         }
-        HudText(IdX + 28.f + (LTV.bIsWetCompound ? 1.f : 0.f), LY + 79.f, LTV.CompoundText, 10.5f, CompInk, 0, "Bold", false, 3, 50.f, 9.f);
-        HudText(IdX + 64.f, LY + 79.f, TEXT("GTWC BROADCAST"), 10.5f, RaceHud::Secondary, -1, "Bold", false, 3, 140.f, 9.f);
+        HudText(IdX + CompPillW * 0.5f + (LTV.bIsWetCompound ? 1.f : 0.f), CompY + 15.f,
+            LTV.CompoundText, 13.5f, CompInk, 0, "Bold", false, 3, CompPillW - 6.f, 9.5f);
 
-        // Vertical divider -> Zone B: Center Telemetry Block (LX + 344 .. LX + 604)
-        const float Div1X = LX + 344.f;
-        HudRuleV(Div1X, LY + 8.f, LH - 16.f, RaceHud::Rule, 2);
+        HudText(IdX + CompPillW + 10.f, CompY + 15.f, LTV.DamageText,
+            13.5f, LTV.DamageColor, -1, "Bold", false, 3, IdAvailW - CompPillW - 10.f, 9.5f);
 
-        // Top RPM strip inside Center block
-        const float RpmX = Div1X + 14.f;
-        const float RpmW = 232.f;
-        HudBox(RpmX, LY + 12.f, RpmW, 6.f, RaceHud::Socket, 1);
-        if (LTV.RpmFrac01 > 0.005f)
+        // ---------------------------------------------------------------------
+        // Zone B: Center Telemetry (840..1080, W = 240 px, exact center X = 960)
+        //   216 x 10 segmented rev bar (or EV drive/regen bar) @ Y=974;
+        //   72 px Gear | 96 px Dead-Center Speed (46 px) | 72 px RPM or EV DCKW/SOC
+        // ---------------------------------------------------------------------
+        const float RevX = BroadcastHud::RevBarDesignX; // 852.f
+        const float RevY = BroadcastHud::RevBarDesignY; // 974.f
+        const float RevW = BroadcastHud::RevBarDesignW; // 216.f
+        const float RevH = BroadcastHud::RevBarDesignH; // 10.f
+
+        if (!LTV.bIsEv)
         {
-            const C RpmCol = LTV.bRedline ? RaceHud::Critical
+            // 18 crisp 10 x 10 rev segments with 2 px gaps symmetrically spanning 214 px inside 216 px slot.
+            constexpr int32 SegCount = 18;
+            constexpr float SegW = 10.f;
+            constexpr float SegPitch = 12.f;
+            const float SegStartX = RevX + 1.f;
+            const C ActiveBarCol = LTV.bRedline ? RaceHud::Critical
                 : (LTV.bShiftAlert ? RaceHud::FocusAmber : RaceHud::Primary);
-            HudBox(RpmX, LY + 12.f, FMath::Max(2.f, RpmW * LTV.RpmFrac01), 6.f, RpmCol, 2);
+            for (int32 S = 0; S < SegCount; ++S)
+            {
+                const bool bLit = !LTIn.bStale && ((float(S) + 0.5f) <= float(SegCount) * LTV.RpmFrac01);
+                C SegCol = RGB(0x3b3b40, 1.f);
+                if (bLit)
+                {
+                    if (LTV.bRedline)
+                    {
+                        SegCol = RaceHud::Critical;
+                    }
+                    else if (S >= 16)
+                    {
+                        SegCol = RaceHud::Critical;
+                    }
+                    else if (S >= 14)
+                    {
+                        SegCol = RaceHud::FocusAmber;
+                    }
+                    else
+                    {
+                        SegCol = LTV.bShiftAlert ? ActiveBarCol : RaceHud::Primary;
+                    }
+                }
+                HudBox(SegStartX + float(S) * SegPitch, RevY, SegW, RevH, SegCol, 1);
+            }
         }
-
-        // Gear + Speed + compact BRK/THR vertical bars
-        HudBox(RpmX, LY + 26.f, 44.f, 52.f, RaceHud::Header, 1);
-        HudText(RpmX + 22.f, LY + 64.f, LTV.GearText, 34.f,
-            LTV.bRedline ? RaceHud::Critical : RaceHud::FocusAmber, 0, "Bold", true, 3, 40.f, 22.f);
-
-        HudText(RpmX + 120.f, LY + 64.f, LTV.SpeedText, 40.f, RaceHud::Primary, 0, "Bold", true, 3, 104.f, 28.f);
-        HudText(RpmX + 120.f, LY + 80.f, TEXT("KM/H"), 11.5f, RaceHud::Secondary, 0, "Bold", false, 3, 80.f, 9.5f);
-
-        // Compact pedal bars (BRK left, THR right)
-        constexpr float PedW = 12.f;
-        constexpr float PedH = 44.f;
-        const float PedTopY = LY + 26.f;
-        const float BrkX = RpmX + 188.f;
-        const float ThrX = RpmX + 210.f;
-        HudBox(BrkX, PedTopY, PedW, PedH, RaceHud::Socket, 1);
-        if (LTV.BrakeFrac01 > 0.01f)
+        else
         {
-            const float FH = PedH * LTV.BrakeFrac01;
-            HudBox(BrkX, PedTopY + PedH - FH, PedW, FH, RaceHud::Critical, 2);
+            // SU7 Ultra EV bidirectional drive/regen bar (zero marker at 30% from left).
+            HudBox(RevX, RevY, RevW, RevH, RGB(0x3b3b40, 1.f), 1);
+            const float ZeroX = RevX + RevW * 0.30f;
+            if (!LTIn.bStale && FMath::Abs(LTV.EvBarSignedFrac) > 0.005f)
+            {
+                if (LTV.EvBarSignedFrac < 0.f)
+                {
+                    const float FillW = FMath::Max(2.f, (RevW * 0.30f) * (-LTV.EvBarSignedFrac));
+                    HudBox(ZeroX - FillW, RevY, FillW, RevH, RaceHud::RainBlue, 2);
+                }
+                else
+                {
+                    const float FillW = FMath::Max(2.f, (RevW * 0.70f) * LTV.EvBarSignedFrac);
+                    const C DriveCol = (LTV.EvBarSignedFrac >= 0.88f) ? RaceHud::FocusAmber : RaceHud::Positive;
+                    HudBox(ZeroX, RevY, FillW, RevH, DriveCol, 2);
+                }
+            }
+            HudBox(ZeroX - 1.f, RevY, 2.f, RevH, RaceHud::Primary, 3);
         }
-        HudText(BrkX + PedW * 0.5f, LY + 82.f, TEXT("B"), 10.f, RaceHud::Secondary, 0, "Bold", false, 3);
 
-        HudBox(ThrX, PedTopY, PedW, PedH, RaceHud::Socket, 1);
-        if (LTV.ThrottleFrac01 > 0.01f)
+        // Gear slot (840..912, center 876)
+        const float GearCenterX = CenterX + BroadcastHud::LowerThirdGearSlotW * 0.5f; // 876.f
+        if (!LTV.bIsEv)
         {
-            const float FH = PedH * LTV.ThrottleFrac01;
-            HudBox(ThrX, PedTopY + PedH - FH, PedW, FH, RaceHud::Positive, 2);
+            HudBox(GearCenterX - 25.f, LY + 31.f, 50.f, 50.f, RaceHud::Header, 1);
+            const C GearCol = LTIn.bStale ? RaceHud::Secondary
+                : (LTV.bRedline ? RaceHud::Critical : RaceHud::FocusAmber);
+            HudText(GearCenterX, LY + 70.5f, LTV.GearText, 38.f, GearCol, 0, "Bold", true, 3, 44.f, 24.f);
         }
-        HudText(ThrX + PedW * 0.5f, LY + 82.f, TEXT("T"), 10.f, RaceHud::Secondary, 0, "Bold", false, 3);
+        else
+        {
+            HudText(GearCenterX, LY + 60.f, LTV.GearText, 32.f,
+                LTIn.bStale ? RaceHud::Secondary : RaceHud::Primary, 0, "Bold", true, 3, 56.f, 20.f);
+            HudText(GearCenterX, LY + 82.f, LTV.EvFlowText, 13.f, LTV.EvFlowColor, 0, "Bold", false, 3, 64.f, 10.f);
+        }
 
-        // Vertical divider -> Zone C: Right Lap / Gap / Camera Block (LX + 604 .. LX + 860)
-        const float Div2X = LX + 604.f;
-        HudRuleV(Div2X, LY + 8.f, LH - 16.f, RaceHud::Rule, 2);
-        const float RX = Div2X + 14.f;
-        const float RW = (LX + LW - 14.f) - RX;
+        // Dead-Center Speed slot (912..1008, EXACT horizontal center X = 960.0 -> 1280.0 @ 2560)
+        const float SpeedAnchorX = LTV.SpeedCenterDesignX; // 960.f
+        HudText(SpeedAnchorX, LY + 68.f, LTV.SpeedText,
+            46.f, LTIn.bStale ? RaceHud::Secondary : RaceHud::Primary, 0, "Bold", true, 3, 94.f, 34.f);
+        HudText(SpeedAnchorX, LY + 84.f, TEXT("KM/H"),
+            13.5f, RaceHud::Secondary, 0, "Bold", false, 3, 88.f, 10.f);
 
-        HudText(RX, LY + 28.f, LTV.LapText, 14.f, RaceHud::Primary, -1, "Bold", true, 3, 110.f, 11.f);
-        // Camera mode pill top-right
-        constexpr float CamPillW = 86.f;
-        HudBox(LX + LW - 14.f - CamPillW, LY + 12.f, CamPillW, 20.f, RaceHud::Header, 1);
-        HudText(LX + LW - 14.f - CamPillW * 0.5f, LY + 26.f, LTV.CameraBadgeText, 10.5f,
-            LTIn.bTvAutoBattle && !LTIn.bTvManualHold ? RaceHud::Positive : RaceHud::FocusAmber,
-            0, "Bold", false, 3, CamPillW - 8.f, 9.f);
+        // Right RPM / EV DCKW + SOC slot (1008..1080, center 1044)
+        const float RpmCenterX = CenterX + BroadcastHud::LowerThirdGearSlotW
+            + BroadcastHud::LowerThirdSpeedSlotW + BroadcastHud::LowerThirdRpmSlotW * 0.5f; // 1044.f
+        if (!LTV.bIsEv)
+        {
+            const C RpmCol = LTIn.bStale ? RaceHud::Secondary
+                : (LTV.bRedline ? RaceHud::Critical : (LTV.bShiftAlert ? RaceHud::FocusAmber : RaceHud::Primary));
+            HudText(RpmCenterX, LY + 67.f, LTV.RpmText,
+                25.f, RpmCol, 0, "Bold", true, 3, 68.f, 16.f);
+            HudText(RpmCenterX, LY + 84.f, TEXT("RPM"),
+                13.5f, RaceHud::Secondary, 0, "Bold", false, 3, 64.f, 10.f);
+        }
+        else
+        {
+            HudText(RpmCenterX, LY + 39.5f, TEXT("DCKW"),
+                11.5f, RaceHud::Secondary, 0, "Bold", false, 3, 64.f, 9.f);
+            const C KwCol = LTIn.bStale ? RaceHud::Secondary
+                : (LTV.bEvRegen ? RaceHud::RainBlue : RaceHud::Primary);
+            HudText(RpmCenterX, LY + 63.5f, LTV.EvKwText,
+                22.f, KwCol, 0, "Bold", true, 3, 68.f, 14.f);
+            HudText(RpmCenterX, LY + 84.f, FString::Printf(TEXT("SOC %s"), *LTV.EvSocText),
+                12.5f, RaceHud::Primary, 0, "Bold", true, 3, 68.f, 9.5f);
+        }
 
-        HudText(RX, LY + 54.f, LTV.BestLapText, 13.f, RaceHud::Secondary, -1, "Bold", true, 3, RW, 10.f);
-        HudText(RX, LY + 78.f, LTV.GapText, 14.f,
-            (LTIn.Rank == 1) ? RaceHud::FocusAmber : RaceHud::Primary, -1, "Bold", true, 3, RW, 10.5f);
+        // ---------------------------------------------------------------------
+        // Zone C: Right Flank (1080..1356, W = 276 px)
+        //   80 px modulated B/T pedal bars | 64 px 2G friction circle + |G| |
+        //   4 minimal text-free dynamic tyre utilization blocks (14 x 26 each)
+        // ---------------------------------------------------------------------
+        const float PedLabelX = RightX + 10.f;                         // 1090.f
+        const float PedTrackX = RightX + 28.f;                         // 1108.f
+        constexpr float PedTrackW = BroadcastHud::PedalTrackDesignW;   // 80.f
+        constexpr float PedTrackH = 14.f;
+        const float PedTagX = PedTrackX + PedTrackW + 5.f;             // 1193.f
+        const float BrakeRowY = LY + 23.f;                             // 987.f
+        const float ThrotRowY = LY + 55.f;                             // 1019.f
+
+        // Brake pedal bar (B)
+        HudText(PedLabelX, BrakeRowY + 13.f, TEXT("B"), 17.f, RaceHud::Primary, -1, "Bold", false, 3, 16.f, 12.f);
+        HudBox(PedTrackX, BrakeRowY, PedTrackW, PedTrackH, RGB(0x38383e, 1.f), 1);
+        if (!LTIn.bStale)
+        {
+            const float EffW = PedTrackW * LTV.PedalView.EffectiveBrakeHeight;
+            const float RawW = PedTrackW * LTV.PedalView.RawBrakeHeight;
+            if (EffW > 0.4f)
+            {
+                HudBox(PedTrackX, BrakeRowY, EffW, PedTrackH, RaceHud::Critical, 2);
+            }
+            if (LTV.PedalView.bShowAbsSplit && RawW > EffW + 0.5f)
+            {
+                DrawPedalCutHatch(*this, PedTrackX + EffW, BrakeRowY, RawW - EffW, PedTrackH, 2);
+            }
+            if (LTV.PedalView.RawBrakeHeight > 0.005f)
+            {
+                const float TickX = PedTrackX + FMath::Min(PedTrackW - 2.f, RawW);
+                HudBox(TickX, BrakeRowY, 2.f, PedTrackH, RaceHud::Primary, 4);
+            }
+            if (!LTV.BrakeTagText.IsEmpty())
+            {
+                HudText(PedTagX, BrakeRowY + 12.5f, LTV.BrakeTagText,
+                    13.5f, RaceHud::FocusAmber, -1, "Bold", false, 3, 34.f, 10.f);
+            }
+        }
+
+        // Throttle pedal bar (T)
+        HudText(PedLabelX, ThrotRowY + 13.f, TEXT("T"), 17.f, RaceHud::Primary, -1, "Bold", false, 3, 16.f, 12.f);
+        HudBox(PedTrackX, ThrotRowY, PedTrackW, PedTrackH, RGB(0x38383e, 1.f), 1);
+        if (!LTIn.bStale)
+        {
+            const float EffW = PedTrackW * LTV.PedalView.EffectiveThrottleHeight;
+            const float RawW = PedTrackW * LTV.PedalView.RawThrottleHeight;
+            if (EffW > 0.4f)
+            {
+                HudBox(PedTrackX, ThrotRowY, EffW, PedTrackH, RaceHud::Positive, 2);
+            }
+            if (LTV.PedalView.bShowTcCut && RawW > EffW + 0.5f)
+            {
+                DrawPedalCutHatch(*this, PedTrackX + EffW, ThrotRowY, RawW - EffW, PedTrackH, 2);
+            }
+            if (LTV.PedalView.bShowShiftBlip)
+            {
+                const float BlipL = PedTrackW * LTV.PedalView.BlipBottom;
+                const float BlipR = PedTrackW * LTV.PedalView.BlipTop;
+                const float BlipW = FMath::Max(2.f, BlipR - BlipL);
+                HudBox(PedTrackX + BlipL, ThrotRowY, BlipW, PedTrackH, RGB(0xb8ecff, 1.f), 3);
+            }
+            if (LTV.PedalView.RawThrottleHeight > 0.005f)
+            {
+                const float TickX = PedTrackX + FMath::Min(PedTrackW - 2.f, RawW);
+                HudBox(TickX, ThrotRowY, 2.f, PedTrackH, RaceHud::Primary, 4);
+            }
+            if (!LTV.ThrottleTagText.IsEmpty())
+            {
+                const C TagCol = LTV.PedalView.bTcActive ? RaceHud::FocusAmber : RGB(0xb8ecff, 1.f);
+                HudText(PedTagX, ThrotRowY + 12.5f, LTV.ThrottleTagText,
+                    13.5f, TagCol, -1, "Bold", false, 3, 34.f, 10.f);
+            }
+        }
+
+        // Combined 64 px 2G friction circle + single |G| scalar (1228..1302)
+        const float MotionLeftX = RightX + 148.f; // 1228.f
+        HudRuleV(MotionLeftX, LY + 5.f, LH - 10.f, RaceHud::Rule, 2);
+
+        const float GCx = LTV.GCenterDesignX;
+        const float GCy = LTV.GCenterDesignY;
+        const float R1 = LTV.GInnerRadiusDesign;
+        const float R2 = LTV.GOuterRadiusDesign;
+        CircleFill(GCx * K, GCy * K, R2 * K, RGB(0x101012, 1.f), 1);
+        CircleStroke(GCx * K, GCy * K, R1 * K, RGB(0x57585f, 1.f), 1.0f * K, 32, 2);
+        CircleStroke(GCx * K, GCy * K, R2 * K, RGB(0x797a80, 1.f), 1.4f * K, 40, 2);
+        Path({V((GCx - R2) * K, GCy * K), V((GCx + R2) * K, GCy * K)}, RGB(0x57585f, 1.f), 1.0f * K, 2);
+        Path({V(GCx * K, (GCy - R2) * K), V(GCx * K, (GCy + R2) * K)}, RGB(0x57585f, 1.f), 1.0f * K, 2);
+
+        // 4 cardinal outer ticks
+        constexpr float TickLen = 4.2f;
+        const C TickCol = RGB(0xb9babe, 1.f);
+        Path({V(GCx * K, (GCy - R2 - 0.6f) * K), V(GCx * K, (GCy - R2 + TickLen) * K)}, TickCol, 1.6f * K, 3);
+        Path({V(GCx * K, (GCy + R2 + 0.6f) * K), V(GCx * K, (GCy + R2 - TickLen) * K)}, TickCol, 1.6f * K, 3);
+        Path({V((GCx - R2 - 0.6f) * K, GCy * K), V((GCx - R2 + TickLen) * K, GCy * K)}, TickCol, 1.6f * K, 3);
+        Path({V((GCx + R2 + 0.6f) * K, GCy * K), V((GCx + R2 - TickLen) * K, GCy * K)}, TickCol, 1.6f * K, 3);
+
+        if (LTV.bShowGDot)
+        {
+            Path({V(GCx * K, GCy * K), V(LTV.GDotDesignX * K, LTV.GDotDesignY * K)}, RaceHud::FocusAmber, 1.8f * K, 3);
+            CircleFill(GCx * K, GCy * K, 1.5f * K, RaceHud::Primary, 4);
+            CircleFill(LTV.GDotDesignX * K, LTV.GDotDesignY * K, 4.9f * K, RaceHud::Surface, 4);
+            CircleFill(LTV.GDotDesignX * K, LTV.GDotDesignY * K, 3.6f * K, RaceHud::FocusAmber, 5);
+        }
+        else
+        {
+            CircleFill(GCx * K, GCy * K, 1.5f * K, RaceHud::Secondary, 4);
+        }
+
+        HudText(GCx, LY + 85.5f, LTV.GScalarText,
+            15.5f, LTV.bShowGDot ? RaceHud::Primary : RaceHud::Secondary, 0, "Bold", true, 3, 70.f, 11.f);
+
+        // 4 minimal text-free dynamic tyre utilization blocks (FL/FR above RL/RR, local X=740/768, Y=14/52)
+        // Subtle axle hairlines & spine connecting the 4 wheels.
+        const float FLRightX = LX + BroadcastHud::TyreBlockLocalX[0] + BroadcastHud::TyreBlockDesignW; // 1318.f
+        const float FRLeftX  = LX + BroadcastHud::TyreBlockLocalX[1];                                  // 1332.f
+        const float FrontAxleY = LY + BroadcastHud::TyreBlockLocalY[0] + BroadcastHud::TyreBlockDesignH * 0.5f - 1.f; // 990.f
+        const float RearAxleY  = LY + BroadcastHud::TyreBlockLocalY[2] + BroadcastHud::TyreBlockDesignH * 0.5f - 1.f; // 1028.f
+        const float SpineX = (FLRightX + FRLeftX) * 0.5f - 1.f;                                        // 1324.f
+        HudBox(FLRightX, FrontAxleY, FRLeftX - FLRightX, 2.f, RGB(0x68686e, 1.f), 1);
+        HudBox(FLRightX, RearAxleY,  FRLeftX - FLRightX, 2.f, RGB(0x68686e, 1.f), 1);
+        HudBox(SpineX, FrontAxleY + 1.f, 2.f, RearAxleY - FrontAxleY, RGB(0x49494e, 1.f), 1);
+
+        for (int32 I = 0; I < 4; ++I)
+        {
+            const FBroadcastTyreBlockView& TV = LTV.Tyres[I];
+            const float TX = TV.RectDesign.X;
+            const float TY = TV.RectDesign.Y;
+            const float TW = TV.RectDesign.W; // 14.f
+            const float TH = TV.RectDesign.H; // 26.f
+
+            // Dark casing interior + thermal utilization fill rising from bottom (or neutral dash on stale)
+            HudBox(TX, TY, TW, TH, RGB(0x33343a, 1.f), 1);
+            const float InnerX = TX + 1.f;
+            const float InnerY = TY + 1.f;
+            const float InnerW = TW - 2.f; // 12.f
+            const float InnerH = TH - 2.f; // 24.f
+            if (TV.bUsageValid)
+            {
+                const float FillH = InnerH * FMath::Clamp(TV.UsageFrac01, 0.f, 1.f);
+                if (FillH > 0.35f)
+                {
+                    HudBox(InnerX, InnerY + InnerH - FillH, InnerW, FillH, TV.ThermalColor, 2);
+                }
+            }
+            else
+            {
+                // Stale / unknown utilization -> centered neutral horizontal dash (never a false full block).
+                HudBox(InnerX + 1.f, InnerY + InnerH * 0.5f - 1.f, InnerW - 2.f, 2.f, RaceHud::Secondary, 2);
+            }
+
+            // 1 px perimeter frame (red #FF6858 when corner damaged, else neutral #73747B)
+            const C FrameCol = TV.bDamaged ? RaceHud::Critical : RGB(0x73747b, 1.f);
+            HudRuleH(TX, TY, TW, FrameCol, 3);
+            HudRuleH(TX, TY + TH - 1.f, TW, FrameCol, 3);
+            HudRuleV(TX, TY, TH, FrameCol, 3);
+            HudRuleV(TX + TW - 1.f, TY, TH, FrameCol, 3);
+        }
     }
 
-    // 3. Preserve BottomLeft TV CAM Zone Badge in GTWC Broadcast mode via shared helper (with ellipsis guard).
+    // =========================================================================
+    // 3. Sole Bottom-Left Spectate Camera Badge (TV AUTO / TV HOLD / CLOSE / FAR / HOOD)
+    // =========================================================================
     DrawTvCameraZoneBadge(Car, bPreviewTvBadge);
 }
 }

@@ -289,6 +289,11 @@ namespace TourSlateInternal
         int32 WeatherTrackTempIntC = 0;
         bool bWeatherDynamicActive = false;
         bool bWeatherCompoundMismatch = false;
+        uint32 TvCameraCutId = 0;
+        bool bTvCameraActive = false;
+        bool bTvAutoBattle = false;
+        bool bTvManualHold = false;
+        uint8 ChaseView = 0;
 
         static FSlateHudSnapshot Capture(const ATourDriver& Driver, const FIntPoint& InCanvasSize)
         {
@@ -357,6 +362,11 @@ namespace TourSlateInternal
             S.WeatherTrackTempIntC = FMath::RoundToInt(FMath::IsFinite(Wx.TrackTempC) ? Wx.TrackTempC : 0.f);
             S.bWeatherDynamicActive = Wx.bDynamicActive;
             S.bWeatherCompoundMismatch = Wx.bCompoundMismatch;
+            S.TvCameraCutId = Driver.GetTvCameraCutId();
+            S.bTvCameraActive = Driver.IsTvBroadcastCameraActive();
+            S.bTvAutoBattle = Driver.IsTvAutoBattleEnabled();
+            S.bTvManualHold = Driver.IsTvManualOverrideHoldActive();
+            S.ChaseView = static_cast<uint8>(Driver.GetChaseCameraView());
             return S;
         }
 
@@ -412,7 +422,12 @@ namespace TourSlateInternal
                 WeatherWaterDepthTenthsMm == O.WeatherWaterDepthTenthsMm &&
                 WeatherTrackTempIntC == O.WeatherTrackTempIntC &&
                 bWeatherDynamicActive == O.bWeatherDynamicActive &&
-                bWeatherCompoundMismatch == O.bWeatherCompoundMismatch;
+                bWeatherCompoundMismatch == O.bWeatherCompoundMismatch &&
+                TvCameraCutId == O.TvCameraCutId &&
+                bTvCameraActive == O.bTvCameraActive &&
+                bTvAutoBattle == O.bTvAutoBattle &&
+                bTvManualHold == O.bTvManualHold &&
+                ChaseView == O.ChaseView;
         }
     };
 }

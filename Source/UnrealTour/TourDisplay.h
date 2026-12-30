@@ -142,7 +142,8 @@ struct FTourTelemetry
 {
     struct FTire
     {
-        double Load=0., Heat=0.;
+        double Load=0., Heat=0., Usage=0.;
+        bool bUsageValid = false;
         void Update(double Dt, double LoadRatio, double GripUsed, double SlipRadians);
     };
     struct FTireDisplaySnapshot

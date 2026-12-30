@@ -292,7 +292,9 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         FString BcPreview;
         if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), BcPreview, false)
             && (BcPreview.Equals(TEXT("broadcast"), ESearchCase::IgnoreCase)
-                || BcPreview.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase)))
+                || BcPreview.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase)
+                || BcPreview.Equals(TEXT("broadcast_wet"), ESearchCase::IgnoreCase)
+                || BcPreview.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase)))
         {
             bBroadcastModeActive = true;
         }
@@ -1470,46 +1472,56 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
 
 void FPanel::DrawTvCameraZoneBadge(const ATourDriver& Car, bool bPreviewTvBadge) const
 {
-    if (!Car.Settings.bHud
-        || (!Car.IsTvBroadcastCameraActive() && !bPreviewTvBadge)
-        || Car.IsInMenu() || Car.IsSettingsOpen() || Car.IsPauseMenuOpen()
-        || Car.IsRaceResultsOpen() || Car.bInspect)
+    const bool bTvActive = Car.IsTvBroadcastCameraActive() || bPreviewTvBadge;
+    const FString RawZone = Car.IsTvBroadcastCameraActive()
+        ? Car.GetTvDirector().GetActiveHudZoneLabel()
+        : (bPreviewTvBadge ? FString(TEXT("LA SOURCE")) : FString());
+    const bool bAutoBattle = Car.IsTvBroadcastCameraActive() ? Car.IsTvAutoBattleEnabled() : bPreviewTvBadge;
+    const bool bManualHold = Car.IsTvBroadcastCameraActive() ? Car.IsTvManualOverrideHoldActive() : false;
+
+    const FSpectateCameraBadgeView Badge = EvaluateSpectateCameraBadgeView(
+        Car.Settings.bHud,
+        Car.IsSpectatorSession() || bPreviewTvBadge,
+        bTvActive,
+        bAutoBattle,
+        bManualHold,
+        RawZone,
+        Car.GetChaseCameraView(),
+        Car.IsInMenu(),
+        Car.IsSettingsOpen(),
+        Car.IsPauseMenuOpen(),
+        Car.IsRaceResultsOpen(),
+        Car.bInspect);
+    if (!Badge.bVisible)
     {
         return;
     }
 
     constexpr float K = TourHudLayout::DesignToSlate;
-    const FString PrefixStr = TEXT("TV CAM");
-    const FString ZoneStr = Car.IsTvBroadcastCameraActive()
-        ? Car.GetTvDirector().GetActiveHudZoneLabel()
-        : FString(TEXT("HANGAR STRAIGHT"));
-    const bool bAutoBattle = Car.IsTvBroadcastCameraActive() ? Car.IsTvAutoBattleEnabled() : true;
-    const bool bManualHold = Car.IsTvBroadcastCameraActive() ? Car.IsTvManualOverrideHoldActive() : false;
-    const FString ModeStr = bAutoBattle
-        ? (bManualHold ? FString(TEXT("HOLD")) : FString(TEXT("AUTO")))
-        : FString();
-    const FString SepStr = TEXT("  \u00B7  ");
+    constexpr float EmPx = 15.5f;
+    FHudFontMetricsEntry& Entry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, EmPx, FName("Bold"));
+    const float ModeW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, Entry, FStringView(Badge.ModeText)).X) / K;
+    const float RawZoneW = Badge.ZoneText.IsEmpty()
+        ? 0.f
+        : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, Entry, FStringView(Badge.ZoneText)).X) / K);
 
-    constexpr float TvEmPx = 14.5f;
-    FHudFontMetricsEntry& TvEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, TvEmPx, FName("Bold"));
-    const float PrefixW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(PrefixStr)).X) / K;
-    const float SepW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(SepStr)).X) / K;
-    const float RawZoneW = ZoneStr.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(ZoneStr)).X) / K);
-    const float ModeW = ModeStr.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(ModeStr)).X) / K);
+    // Strictly bounded to 388 x 36 @ (32, 1020) BottomLeft (0 overlap with Lower-Third at X=564).
+    constexpr float MaxPillW = BroadcastHud::CameraBadgeMaxW;     // 388.f
+    constexpr float PillH    = BroadcastHud::CameraBadgeDesignH;  // 36.f
+    constexpr float PillX    = BroadcastHud::CameraBadgeDesignX;  // 32.f
+    constexpr float PillY    = BroadcastHud::CameraBadgeDesignY;  // 1020.f
+    constexpr float PadL     = 19.f;                              // 4 px bar + 15 px inner pad
+    constexpr float PadR     = 15.f;
+    constexpr float DivGapL  = 12.f;
+    constexpr float DivGapR  = 12.f;
+    const float FixedW = ModeW + (Badge.ZoneText.IsEmpty() ? 0.f : (DivGapL + 1.f + DivGapR));
+    const float MaxZoneW = FMath::Max(48.f, (MaxPillW - PadL - PadR) - FixedW);
 
-    // Keep strictly inside [32..476] design X (max 444 px) and reserve exact width for
-    // "TV CAM" + " · AUTO"/" · HOLD" so mode suffix can NEVER be clipped by long zone labels.
-    constexpr float TvMaxPillW = 444.f;
-    constexpr float TvPadLR = 36.f;
-    const float FixedW = PrefixW
-        + (ZoneStr.IsEmpty() ? 0.f : SepW)
-        + (ModeStr.IsEmpty() ? 0.f : (SepW + ModeW));
-    const float MaxZoneW = FMath::Max(48.f, (TvMaxPillW - TvPadLR) - FixedW);
-    FString ZoneDisplay = ZoneStr;
+    FString ZoneDisplay = Badge.ZoneText;
     float ZoneW = RawZoneW;
     if (!ZoneDisplay.IsEmpty() && ZoneW > MaxZoneW)
     {
-        FHudFontMetricsEntry& MinZoneEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, 11.5f, FName("Bold"));
+        FHudFontMetricsEntry& MinZoneEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, 12.f, FName("Bold"));
         if (float(FHudFontMetricsCache::MeasureCoreView(*Measure, MinZoneEntry, FStringView(ZoneDisplay)).X) / K > MaxZoneW)
         {
             while (ZoneDisplay.Len() > 3 &&
@@ -1522,14 +1534,8 @@ void FPanel::DrawTvCameraZoneBadge(const ATourDriver& Car, bool bPreviewTvBadge)
         ZoneW = MaxZoneW;
     }
 
-    float ContentW = PrefixW;
-    if (!ZoneDisplay.IsEmpty()) ContentW += SepW + ZoneW;
-    if (!ModeStr.IsEmpty()) ContentW += SepW + ModeW;
-
-    const float PillW = FMath::Clamp(ContentW + TvPadLR, 148.f, TvMaxPillW);
-    const float PillH = 34.f;
-    const float PillX = TourHudLayout::LeftRailDesignX; // 32.f
-    const float PillY = TourHudLayout::StripDesignY + TourHudLayout::StripDesignH - PillH; // 1022.f
+    const float ContentW = ModeW + (ZoneDisplay.IsEmpty() ? 0.f : (DivGapL + 1.f + DivGapR + ZoneW));
+    const float PillW = FMath::Clamp(ContentW + PadL + PadR, 92.f, MaxPillW);
 
     const FPanel TvP = WithHudAnchor(EHudAnchor::BottomLeft);
     TvP.HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
@@ -1537,26 +1543,18 @@ void FPanel::DrawTvCameraZoneBadge(const ATourDriver& Car, bool bPreviewTvBadge)
     TvP.HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
     TvP.HudRuleV(PillX, PillY, PillH, RaceHud::Rule, 1);
     TvP.HudRuleV(PillX + PillW - 1.f, PillY, PillH, RaceHud::Rule, 1);
-    const FLinearColor AccentBar = (bAutoBattle && !bManualHold) ? RaceHud::Positive : RaceHud::FocusAmber;
-    TvP.HudBox(PillX, PillY, 4.f, PillH, AccentBar, 2);
+    TvP.HudBox(PillX, PillY, 4.f, PillH, Badge.AccentBarColor, 2);
 
-    float CursorX = PillX + 18.f;
-    const float TextY = PillY + 23.f;
-    TvP.HudText(CursorX, TextY, PrefixStr, TvEmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, PrefixW + 6.f, 11.f);
-    CursorX += PrefixW;
+    float CursorX = PillX + PadL;
+    const float TextY = PillY + 24.f;
+    TvP.HudText(CursorX, TextY, Badge.ModeText, EmPx, Badge.ModeColor, -1, "Bold", false, 3, ModeW + 6.f, 11.5f);
+    CursorX += ModeW;
     if (!ZoneDisplay.IsEmpty())
     {
-        TvP.HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
-        CursorX += SepW;
-        TvP.HudText(CursorX, TextY, ZoneDisplay, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW, 11.5f);
-        CursorX += ZoneW;
-    }
-    if (!ModeStr.IsEmpty())
-    {
-        TvP.HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
-        CursorX += SepW;
-        const FLinearColor ModeColor = bManualHold ? RaceHud::Caution : RaceHud::Positive;
-        TvP.HudText(CursorX, TextY, ModeStr, TvEmPx, ModeColor, -1, "Bold", false, 3, ModeW + 8.f, 11.f);
+        CursorX += DivGapL;
+        TvP.HudRuleV(CursorX, PillY + 9.f, PillH - 18.f, RGB(0x636369, 1.f), 2);
+        CursorX += 1.f + DivGapR;
+        TvP.HudText(CursorX, TextY, ZoneDisplay, EmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW + 4.f, 12.f);
     }
 }
 

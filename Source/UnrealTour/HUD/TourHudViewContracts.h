@@ -993,32 +993,94 @@ UNREALTOUR_API FMfdStintView EvaluateMfdStintView(
     bool bIsGT3);
 
 // =========================================================================
-// HUD & UI 2.0 Wave 2: GTWC-Style Spectate / Broadcast Mode Contract
-//   - Clean bottom Lower-Third (530, 964, 860 x 92, BottomCenter anchor)
-//     replacing the driving-only 920x152 strip, brake cue, radar & MFD.
-//   - Compact BATTLE FOR Px dual-car bar (670, 910, 580 x 46, BottomCenter)
-//     8 px above Lower-Third whenever adjacent rivals duel closely.
+// HUD 2.1 Track B1: GTWC-Style Spectate / Broadcast Mode Contract (Variant B)
+//   - Centered Speed Lower-Third (564, 964, 792 x 92, BottomCenter anchor)
+//     replacing the driving-only 920x152 strip, brake cue, radar & MFD:
+//       * Left flank  (276 px): 3 px livery stripe, position, #NN pill + stripped EN name,
+//         model, SLICK/WET (#5AA9E6), quiet DMG (0 filler, 0 duplicate camera badge).
+//       * Center      (240 px): 216 x 10 segmented rev/EV bar @ Y=974; 72 px gear |
+//         96 px dead-center speed (X=960 @ 1920, X=1280 @ 2560, 0 px center error) |
+//         72 px numeric RPM (GT3) or signed DCKW + SOC% (SU7 Ultra EV).
+//       * Right flank (276 px): 80 px modulated B/T pedal bars (ABS/TC hatch + blue BLIP),
+//         64 px 2G friction circle + single |G| scalar, 4 text-free 14x26 dynamic tyre
+//         utilization blocks (live load-grip usage height, thermal color, bDamaged outline).
+//   - Director-synced BATTLE FOR Px bar (608, 908, 704 x 44, BottomCenter)
+//     12 px above Lower-Third with stateful gap hysteresis & 0.20 s smooth fade.
+//   - Sole Bottom-Left Spectate Camera Badge (32, 1020, <=388 x 36, BottomLeft).
 //   - STRICTLY 100% English-only, ZERO CJK under every UI locale.
 // =========================================================================
 namespace BroadcastHud
 {
-    inline constexpr float LowerThirdDesignX = 530.f;  // 530..1390 (54 px clear of TV CAM <=476)
-    inline constexpr float LowerThirdDesignY = 964.f;  // 964..1056 (24 px bottom clearance)
-    inline constexpr float LowerThirdDesignW = 860.f;
-    inline constexpr float LowerThirdDesignH = 92.f;
+    // Variant B — 792 x 92 Centered Speed Lower-Third (276 | 240 | 276)
+    inline constexpr float LowerThirdDesignW      = 792.f;
+    inline constexpr float LowerThirdDesignH      = 92.f;
+    inline constexpr float LowerThirdDesignX      = 564.f;  // 564..1356 @ 1920; 884..1676 @ 2560
+    inline constexpr float LowerThirdDesignY      = 964.f;  // 964..1056 (24 px bottom clearance)
+    inline constexpr float LowerThirdWingW        = 276.f;
+    inline constexpr float LowerThirdCenterW      = 240.f;
+    inline constexpr float LowerThirdCenterX      = LowerThirdDesignX + LowerThirdWingW;            // 840.f
+    inline constexpr float LowerThirdSpeedCenterX = LowerThirdDesignX + LowerThirdDesignW * 0.5f;   // 960.f
+    inline constexpr float LowerThirdGearSlotW    = 72.f;
+    inline constexpr float LowerThirdSpeedSlotW   = 96.f;
+    inline constexpr float LowerThirdRpmSlotW     = 72.f;
+    inline constexpr float RevBarDesignX          = LowerThirdSpeedCenterX - 108.f;                 // 852.f
+    inline constexpr float RevBarDesignY          = LowerThirdDesignY + 10.f;                       // 974.f
+    inline constexpr float RevBarDesignW          = 216.f;
+    inline constexpr float RevBarDesignH          = 10.f;
+    inline constexpr float PedalTrackDesignW      = 80.f;
+    inline constexpr float GMeterDiameterDesign   = 64.f;
+    inline constexpr float TyreBlockDesignW       = 14.f;
+    inline constexpr float TyreBlockDesignH       = 26.f;
+    inline constexpr float TyreBlockLocalX[4]     = {740.f, 768.f, 740.f, 768.f}; // FL, FR, RL, RR
+    inline constexpr float TyreBlockLocalY[4]     = { 14.f,  14.f,  52.f,  52.f};
 
-    inline constexpr float BattleBarDesignX  = 670.f;  // 670..1250
-    inline constexpr float BattleBarDesignY  = 910.f;  // 910..956 (8 px clear above Lower-Third)
-    inline constexpr float BattleBarDesignW  = 580.f;
-    inline constexpr float BattleBarDesignH  = 46.f;
+    // Battle Bar — 704 x 44 centered 12 px above Lower-Third (908..952)
+    inline constexpr float BattleBarDesignW       = 704.f;
+    inline constexpr float BattleBarDesignH       = 44.f;
+    inline constexpr float BattleBarDesignX       = 608.f;  // 608..1312 @ 1920; 928..1632 @ 2560
+    inline constexpr float BattleBarDesignY       = 908.f;  // 908..952 (12 px above Lower-Third)
+    inline constexpr float BattleHeaderColW       = 172.f;
+    inline constexpr float BattleRacerColW        = 210.f;
+    inline constexpr float BattleSplitColW        = 112.f;
 
-    inline constexpr double FocusBattleGapMaxS  = 1.25;
-    inline constexpr double GlobalBattleGapMaxS = 0.85;
+    // Bottom-Left Spectate Camera Badge (sole owner of TV AUTO / TV HOLD / CLOSE / FAR / HOOD)
+    inline constexpr float CameraBadgeDesignX     = 32.f;
+    inline constexpr float CameraBadgeDesignY     = 1020.f; // 1020..1056 (bottom aligned with Lower-Third)
+    inline constexpr float CameraBadgeMaxW        = 388.f;
+    inline constexpr float CameraBadgeDesignH     = 36.f;
+
+    // Battle Bar stateful gap hysteresis & smooth fade constants
+    inline constexpr double FocusBattleGapMaxS    = 1.25;   // Enter <= 1.25 s
+    inline constexpr double BattleExitGapMinS     = 1.55;   // Exit  >= 1.55 s
+    inline constexpr double BattleMinHoldS        = 2.00;   // Min hold >= 2.0 s
+    inline constexpr double BattleFadeDurationS   = 0.20;   // Smooth 0.20 s fade-in/out
+    inline constexpr double GlobalBattleGapMaxS   = 0.85;
 }
 
 UNREALTOUR_API bool IsSpectateBroadcastHudEnabled();
 UNREALTOUR_API void SetSpectateBroadcastHudEnabled(bool bEnabled);
 UNREALTOUR_API bool ToggleSpectateBroadcastHud();
+
+struct FBroadcastTyreUsageInput
+{
+    double Usage01 = 0.0;       // Live dynamic load-grip utilization [0..1] (NOT static wear/life)
+    bool bUsageValid = false;
+    double TempC = 0.0;
+    double OptLowC = 75.0;
+    double OptHighC = 105.0;
+    bool bThermalValid = false;
+    bool bDamaged = false;
+};
+
+struct FBroadcastTyreBlockView
+{
+    float UsageFrac01 = 0.f;    // Dynamic live utilization height [0..1]
+    bool bUsageValid = false;   // False -> neutral horizontal dash (never false full tyre)
+    bool bThermalValid = false;
+    bool bDamaged = false;
+    C ThermalColor = RaceHud::Secondary;
+    FTourHudRect RectDesign;
+};
 
 struct FBroadcastLowerThirdInput
 {
@@ -1050,6 +1112,23 @@ struct FBroadcastLowerThirdInput
     bool bTvAutoBattle = false;
     bool bTvManualHold = false;
     FString CameraTag = TEXT("CHASE");
+
+    // HUD 2.1 Track B1 (Variant B) live telemetry & identity inputs
+    FLinearColor LiveryColor = RaceHud::FocusAmber;
+    bool bHasLiveryColor = false;
+    bool bLimiterActive = false;
+    double UpshiftRpm = 0.0;
+    double EvPowerKw = 0.0;      // Signed DCKW (negative = regen, positive = drive)
+    double EvSocPct = 0.0;       // Battery state-of-charge %
+    double LatG = 0.0;           // Existing filtered HudLatG
+    double LongG = 0.0;          // Existing filtered HudLongG
+    bool bAccelValid = false;
+    bool bUseExplicitPedalModulation = false;
+    TourHudLayout::FTourPedalModulationInput PedalModulation;
+    bool bHasDamage = false;
+    bool bDamageRecovering = false;
+    bool bDamageCritical = false;
+    FBroadcastTyreUsageInput Tyres[4];
 };
 
 struct FBroadcastLowerThirdView
@@ -1064,6 +1143,7 @@ struct FBroadcastLowerThirdView
     bool bIsWetCompound = false;
     FString GearText;
     FString SpeedText;
+    FString RpmText;
     float RpmFrac01 = 0.f;
     bool bShiftAlert = false;
     bool bRedline = false;
@@ -1072,36 +1152,131 @@ struct FBroadcastLowerThirdView
     FString LapText;
     FString BestLapText;
     FString GapText;
-    FString CameraBadgeText;
-    C PositionBgColor = RaceHud::FocusAmber;
-    C PositionInkColor = RaceHud::Surface;
+    FString CameraBadgeText; // Kept for pure contract parity; NOT rendered inside Lower-Third
+    bool bHasCameraBadgeInLowerThird = false;
+    C PositionBgColor = RaceHud::Header;
+    C PositionInkColor = RaceHud::FocusAmber;
+    C LiveryStripeColor = RaceHud::FocusAmber;
+
+    // Quiet DMG indicator (left flank row 3)
+    FString DamageText = TEXT("DMG OK");
+    bool bDamageIssue = false;
+    C DamageColor = RaceHud::Secondary;
+
+    // SU7 Ultra EV branch (center telemetry)
+    bool bIsEv = false;
+    bool bEvRegen = false;
+    FString EvFlowText;
+    C EvFlowColor = RaceHud::Positive;
+    FString EvKwText;
+    FString EvSocText;
+    float EvBarSignedFrac = 0.f; // [-1..0] regen, [0..+1] drive
+
+    // Dead-center speed anchor (X=960 @ 1920, X=1280 @ 2560 via BottomCenter anchor)
+    float SpeedCenterDesignX = BroadcastHud::LowerThirdSpeedCenterX;
+
+    // Modulated B/T pedals (right flank left)
+    TourHudLayout::FTourPedalModulationView PedalView;
+    FString BrakeTagText;
+    FString ThrottleTagText;
+
+    // 64 px combined 2G friction circle + single |G| scalar (zero separate LAT/LONG/STEER rows)
+    float GCenterDesignX = BroadcastHud::LowerThirdDesignX + 701.f; // 1265.f
+    float GCenterDesignY = BroadcastHud::LowerThirdDesignY + 36.f;  // 1000.f
+    float GInnerRadiusDesign = 13.7f;                               // 1G ring
+    float GOuterRadiusDesign = 27.4f;                               // 2G outer ring
+    float GDotDesignX = BroadcastHud::LowerThirdDesignX + 701.f;
+    float GDotDesignY = BroadcastHud::LowerThirdDesignY + 36.f;
+    bool bShowGDot = false;
+    FString GScalarText = TEXT("\u2014 G");
+
+    // 4 minimal text-free dynamic tyre utilization blocks (FL, FR, RL, RR)
+    FBroadcastTyreBlockView Tyres[4];
+
     FTourHudRect RectDesign;
+};
+
+struct FSpectateCameraBadgeView
+{
+    bool bVisible = false;
+    FString ModeText;      // "TV AUTO", "TV HOLD", "TV CAM", "CLOSE", "FAR", "HOOD"
+    FString ZoneText;      // Trackside zone label (empty for CLOSE / FAR / HOOD)
+    C ModeColor = RaceHud::FocusAmber;
+    C AccentBarColor = RaceHud::FocusAmber;
+    FTourHudRect MaxRectDesign;
 };
 
 struct FBroadcastBattleView
 {
     bool bVisible = false;
     int32 BattleForPosition = 1;
+    int32 DefenderCarIndex = INDEX_NONE;
+    int32 AttackerCarIndex = INDEX_NONE;
     FString HeaderText;          // e.g. "BATTLE FOR P2"
     FString DefenderPosText;     // e.g. "P2"
-    FString DefenderNumText;     // e.g. "#14"
-    FString DefenderCode;        // e.g. "ROS"
-    FString DefenderVehicleTag;  // e.g. "HUR"
+    FString DefenderNumText;     // e.g. "#44"
+    FString DefenderCode;        // e.g. "WEB"
+    FString DefenderVehicleTag;  // e.g. "M4"
+    C DefenderLiveryColor = RaceHud::NeutralBar;
+    bool bDefenderIsFocus = false;
     FString AttackerPosText;     // e.g. "P3"
-    FString AttackerNumText;     // e.g. "#92"
-    FString AttackerCode;        // e.g. "VER"
-    FString AttackerVehicleTag;  // e.g. "992"
-    FString GapText;             // e.g. "0.34s"
+    FString AttackerNumText;     // e.g. "#83"
+    FString AttackerCode;        // e.g. "CON"
+    FString AttackerVehicleTag;  // e.g. "AMG"
+    C AttackerLiveryColor = RaceHud::NeutralBar;
+    bool bAttackerIsFocus = false;
+    FString GapText;             // e.g. "+0.382 s"
     double GapSeconds = 0.0;
     bool bSideBySide = false;
     bool bInvolvesFocus = false;
+    bool bDirectorSynced = false;
+    float Opacity = 1.f;
     FTourHudRect RectDesign;
+};
+
+struct FBroadcastBattleSyncInput
+{
+    int32 FocusCarIndex = INDEX_NONE;
+    bool bGridHold = false;
+    bool bTvCameraActive = false;
+    bool bTvAutoBattle = false;
+    bool bDirectorTwoCarBattleActive = false;
+    int32 DirectorBattleRivalCarIndex = INDEX_NONE;
+    uint32 TvCameraCutId = 0;
+    double Dt = 0.0;
+};
+
+struct FBroadcastBattleHysteresisState
+{
+    bool bLatched = false;
+    bool bDirectorOwned = false;
+    int32 LatchedDefCarIndex = INDEX_NONE;
+    int32 LatchedAtkCarIndex = INDEX_NONE;
+    int32 LastFocusCarIndex = INDEX_NONE;
+    uint32 LastTvCameraCutId = 0;
+    bool bHasLastCutId = false;
+    double HoldElapsedS = 0.0;
+    float Opacity = 0.f;
+    FBroadcastBattleView LastRenderedView;
+
+    void Reset()
+    {
+        *this = FBroadcastBattleHysteresisState{};
+    }
 };
 
 UNREALTOUR_API FString StripLeadingRacingNumber(const FString& RawName);
 UNREALTOUR_API int32 ResolveHudCarRacingNumber(const TourRace::FDriverIdentity& Id, int32 CarIndex);
 UNREALTOUR_API const TCHAR* FormatSpectateChaseCameraTag(FTourChaseCamera::EView View);
 UNREALTOUR_API FString FormatTimingSectorDeltaLabel(int32 Sector1Based);
+UNREALTOUR_API FLinearColor ResolveBroadcastLiveryColor(const FLinearColor& RawColor, bool bHasColor = true);
+UNREALTOUR_API FString FormatBroadcastRpmText(double Rpm, bool bStale);
+UNREALTOUR_API void PopulateBroadcastTelemetryInput(
+    FBroadcastLowerThirdInput& InOut,
+    const FTourTelemetry& Data,
+    float RawBrakeInput,
+    float RawThrottleInput,
+    bool bIsGT3);
 
 struct FMinimapSectorVisuals
 {
@@ -1112,6 +1287,20 @@ struct FMinimapSectorVisuals
 
 UNREALTOUR_API FMinimapSectorVisuals EvaluateMinimapSectorVisuals(
     const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals);
+
+UNREALTOUR_API FSpectateCameraBadgeView EvaluateSpectateCameraBadgeView(
+    bool bHudVisible,
+    bool bSpectatorSession,
+    bool bTvCameraActive,
+    bool bTvAutoBattle,
+    bool bTvManualHold,
+    const FString& TvZoneLabel,
+    FTourChaseCamera::EView ChaseView,
+    bool bInMenu,
+    bool bSettingsOpen,
+    bool bPauseOpen,
+    bool bResultsOpen,
+    bool bInspect);
 
 UNREALTOUR_API FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
     const FBroadcastLowerThirdInput& In,
@@ -1128,6 +1317,11 @@ UNREALTOUR_API FBroadcastBattleView EvaluateBroadcastBattleView(
     int32 FocusCarIndex,
     bool bGridHold,
     bool bAllowGlobalFallback);
+
+UNREALTOUR_API FBroadcastBattleView StepBroadcastBattleView(
+    FBroadcastBattleHysteresisState& State,
+    const TArray<TourRace::FCarStanding>& Rows,
+    const FBroadcastBattleSyncInput& In);
 
 // =========================================================================
 // Bot Item 412 (Wave 2D): In-Race Zero-CJK WeatherStrip & Embedded Left-Wing

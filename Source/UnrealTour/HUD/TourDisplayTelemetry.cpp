@@ -9,10 +9,35 @@
 
 void FTourTelemetry::FTire::Update(double Dt, double LoadRatio, double GripUsed, double SlipRadians)
 {
-    Load+=(FMath::Clamp(LoadRatio,0.,2.)-Load)*(1.-FMath::Exp(-Dt*14.));
-    const double Scrub=GripUsed*.72+FMath::Abs(SlipRadians)*4.;
-    const double Target=FMath::Clamp(Scrub*LoadRatio,0.,1.);
-    Heat+=(Target-Heat)*(1.-FMath::Exp(-Dt*(Target>Heat ? 1.6 : .33)));
+    const double SafeLoad = FMath::IsFinite(LoadRatio) ? FMath::Clamp(LoadRatio, 0., 2.) : 0.;
+    const double SafeGrip = FMath::IsFinite(GripUsed) ? FMath::Clamp(GripUsed, 0., 1.5) : 0.;
+    const double SafeSlip = FMath::IsFinite(SlipRadians) ? FMath::Abs(SlipRadians) : 0.;
+    const double SafeDt = (FMath::IsFinite(Dt) && Dt > 0.) ? FMath::Min(Dt, 0.25) : 0.;
+
+    Load += (SafeLoad - Load) * (1. - FMath::Exp(-SafeDt * 14.));
+    const double Scrub = SafeGrip * .72 + SafeSlip * 4.;
+    const double Target = FMath::Clamp(Scrub * SafeLoad, 0., 1.);
+    Heat += (Target - Heat) * (1. - FMath::Exp(-SafeDt * (Target > Heat ? 1.6 : .33)));
+
+    // High-dynamic-range live tyre utilization [0..1] combining friction-circle grip demand
+    // and dynamic vertical load transfer (0 = unloaded/coasting, ~1.0 = limit corner/brake/traction).
+    // Fast asymmetric smoothing (~55 ms rise / ~83 ms fall) keeps weight-transfer & ABS/TC vivid without flicker.
+    const double UsageRaw = (SafeLoad > 1.e-3)
+        ? FMath::Clamp(
+            SafeGrip * (0.30 + 0.65 * SafeLoad)
+            + FMath::Clamp(SafeSlip * 0.65, 0., 0.15) * FMath::Min(SafeLoad, 1.0),
+            0., 1.)
+        : 0.;
+    if (!bUsageValid)
+    {
+        Usage = UsageRaw;
+        bUsageValid = true;
+    }
+    else if (SafeDt > 0.)
+    {
+        const double Rate = (UsageRaw >= Usage) ? 18.0 : 12.0;
+        Usage += (UsageRaw - Usage) * (1. - FMath::Exp(-SafeDt * Rate));
+    }
 }
 
 void FTourTelemetry::UpdateGear(double SignedKph, float Throttle)
@@ -2577,6 +2602,161 @@ FMinimapSectorVisuals EvaluateMinimapSectorVisuals(
     return Out;
 }
 
+FLinearColor ResolveBroadcastLiveryColor(const FLinearColor& RawColor, bool bHasColor)
+{
+    if (!bHasColor || !FMath::IsFinite(RawColor.R) || !FMath::IsFinite(RawColor.G) || !FMath::IsFinite(RawColor.B)
+        || RawColor.A <= 0.05f)
+    {
+        return RaceHud::FocusAmber;
+    }
+    FLinearColor Out(
+        FMath::Clamp(RawColor.R, 0.f, 1.f),
+        FMath::Clamp(RawColor.G, 0.f, 1.f),
+        FMath::Clamp(RawColor.B, 0.f, 1.f),
+        1.f);
+    // Lift ultra-dark paints (e.g. obsidian black) so 3 px livery stripes stay legible against #151517 charcoal.
+    const float Lum = Out.GetLuminance();
+    if (Lum < 0.08f)
+    {
+        Out = FMath::Lerp(Out, RGB(0xb8bcc6, 1.f), 0.55f);
+        Out.A = 1.f;
+    }
+    return Out;
+}
+
+FString FormatBroadcastRpmText(double Rpm, bool bStale)
+{
+    if (bStale || !FMath::IsFinite(Rpm))
+    {
+        return FString(TEXT("\u2014"));
+    }
+    const int32 Rounded = FMath::Max(0, FMath::RoundToInt32(Rpm));
+    if (Rounded >= 1000)
+    {
+        return FString::Printf(TEXT("%d,%03d"), Rounded / 1000, Rounded % 1000);
+    }
+    return FString::FromInt(Rounded);
+}
+
+void PopulateBroadcastTelemetryInput(
+    FBroadcastLowerThirdInput& InOut,
+    const FTourTelemetry& Data,
+    float RawBrakeInput,
+    float RawThrottleInput,
+    bool bIsGT3)
+{
+    const bool bStale = Data.IsStale();
+    InOut.bIsGT3 = bIsGT3;
+    InOut.bStale = bStale;
+    InOut.Gear = Data.Gear;
+    InOut.SpeedKph = Data.SignedSpeedKph;
+    InOut.Rpm = Data.Rpm;
+    InOut.RedlineRpm = (Data.RedlineRpm > 100.0) ? Data.RedlineRpm : FMath::Max(100.0, Data.DisplayRedline);
+    InOut.UpshiftRpm = Data.UpshiftRpm;
+    InOut.bLimiterActive = Data.bLimiterActive;
+    InOut.BrakeInput = RawBrakeInput;
+    InOut.ThrottleInput = RawThrottleInput;
+    InOut.EvPowerKw = Data.DCKW;
+    InOut.EvSocPct = Data.BatterySocPct;
+
+    const double DispLatG = Data.bHudAccelInit ? Data.HudLatG : Data.LateralG;
+    const double DispLongG = Data.bHudAccelInit ? Data.HudLongG : Data.LongitudinalG;
+    InOut.LatG = DispLatG;
+    InOut.LongG = DispLongG;
+    InOut.bAccelValid = !bStale && FMath::IsFinite(DispLatG) && FMath::IsFinite(DispLongG);
+
+    const float SafeBrake = bStale ? 0.f : FMath::Clamp(RawBrakeInput, 0.f, 1.f);
+    const float SafeThrottle = bStale ? 0.f : FMath::Clamp(RawThrottleInput, 0.f, 1.f);
+    const double LiveTcCut = (SafeThrottle > 0.01f && Data.bTcBarActive && FMath::IsFinite(Data.EffectiveThrottleRatio))
+        ? FMath::Clamp(1.0 - Data.EffectiveThrottleRatio / double(SafeThrottle), 0.0, 1.0)
+        : 0.0;
+    const bool bAbsArmed = (FMath::Clamp(Data.AbsModeIndex, 0, 4) > 0);
+    const bool bTcArmed = bIsGT3
+        ? (AssistLevelToStep10(Data.Tc1Level) > 0)
+        : (AssistLevelToStep10(Data.EtcsLevel) > 0);
+
+    InOut.bUseExplicitPedalModulation = true;
+    InOut.PedalModulation = TourHudLayout::FTourPedalModulationInput{};
+    InOut.PedalModulation.RawBrakeInput = double(SafeBrake);
+    InOut.PedalModulation.RawThrottleInput = double(SafeThrottle);
+    InOut.PedalModulation.MeanAbsScale = Data.MeanAbsScale;
+    InOut.PedalModulation.TcCutFraction = LiveTcCut;
+    InOut.PedalModulation.ShiftBlip = Data.ShiftBlipRatio;
+    InOut.PedalModulation.bAbsArmed = bAbsArmed;
+    InOut.PedalModulation.bAbsActive = Data.bAbsBarActive;
+    InOut.PedalModulation.bTcArmed = bTcArmed;
+    InOut.PedalModulation.bTcActive = Data.bTcBarActive;
+    InOut.PedalModulation.bTcIgnitionCutPulse = Data.bTcIgnitionCutPulse;
+    InOut.PedalModulation.bIsGT3 = bIsGT3;
+    InOut.PedalModulation.bStale = bStale;
+
+    const FDamageHudView DmgV = EvaluateDamageHudView(Data);
+    InOut.bHasDamage = DmgV.bVisible;
+    InOut.bDamageRecovering = DmgV.bRecovering;
+    InOut.bDamageCritical = DmgV.bCritical;
+
+    for (int32 I = 0; I < 4; ++I)
+    {
+        FBroadcastTyreUsageInput& TOut = InOut.Tyres[I];
+        const auto& Tire = Data.Tires[I];
+        const auto& Snap = Data.TireDisplay[I];
+        TOut.Usage01 = Tire.Usage;
+        TOut.bUsageValid = !bStale && Tire.bUsageValid && FMath::IsFinite(Tire.Usage);
+        TOut.TempC = Snap.DisplayTempC;
+        TOut.OptLowC = Snap.OptimalLowC;
+        TOut.OptHighC = Snap.OptimalHighC;
+        TOut.bThermalValid = !bStale && Snap.bThermalValid && FMath::IsFinite(Snap.DisplayTempC);
+        TOut.bDamaged = !bStale && Snap.bDamaged;
+    }
+}
+
+FSpectateCameraBadgeView EvaluateSpectateCameraBadgeView(
+    bool bHudVisible,
+    bool bSpectatorSession,
+    bool bTvCameraActive,
+    bool bTvAutoBattle,
+    bool bTvManualHold,
+    const FString& TvZoneLabel,
+    FTourChaseCamera::EView ChaseView,
+    bool bInMenu,
+    bool bSettingsOpen,
+    bool bPauseOpen,
+    bool bResultsOpen,
+    bool bInspect)
+{
+    FSpectateCameraBadgeView Out;
+    if (!bHudVisible || (!bSpectatorSession && !bTvCameraActive)
+        || bInMenu || bSettingsOpen || bPauseOpen || bResultsOpen || bInspect)
+    {
+        return Out;
+    }
+
+    Out.bVisible = true;
+    Out.ModeColor = RaceHud::FocusAmber;
+    Out.AccentBarColor = RaceHud::FocusAmber;
+    Out.MaxRectDesign = FTourHudRect{
+        BroadcastHud::CameraBadgeDesignX,
+        BroadcastHud::CameraBadgeDesignY,
+        BroadcastHud::CameraBadgeMaxW,
+        BroadcastHud::CameraBadgeDesignH,
+        true
+    };
+
+    if (bTvCameraActive)
+    {
+        Out.ModeText = bTvAutoBattle
+            ? (bTvManualHold ? FString(TEXT("TV HOLD")) : FString(TEXT("TV AUTO")))
+            : FString(TEXT("TV CAM"));
+        Out.ZoneText = TvZoneLabel.TrimStartAndEnd().ToUpper();
+    }
+    else
+    {
+        Out.ModeText = FormatSpectateChaseCameraTag(ChaseView);
+        Out.ZoneText.Reset();
+    }
+    return Out;
+}
+
 FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
     const FBroadcastLowerThirdInput& In,
     bool bHudVisible,
@@ -2594,6 +2774,8 @@ FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
     }
 
     Out.bVisible = true;
+    Out.bHasCameraBadgeInLowerThird = false;
+    Out.SpeedCenterDesignX = BroadcastHud::LowerThirdSpeedCenterX; // 960.f @ 1920 -> 1280.f @ 2560
     Out.RectDesign = FTourHudRect{
         BroadcastHud::LowerThirdDesignX,
         BroadcastHud::LowerThirdDesignY,
@@ -2604,21 +2786,9 @@ FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
 
     const int32 SafeRank = FMath::Max(1, In.Rank);
     Out.PositionText = FString::Printf(TEXT("P%d"), SafeRank);
-    if (SafeRank == 1)
-    {
-        Out.PositionBgColor = RaceHud::FocusAmber;
-        Out.PositionInkColor = RaceHud::Surface;
-    }
-    else if (SafeRank <= 3)
-    {
-        Out.PositionBgColor = MenuA2::Crimson;
-        Out.PositionInkColor = RaceHud::Primary;
-    }
-    else
-    {
-        Out.PositionBgColor = RaceHud::Header;
-        Out.PositionInkColor = RaceHud::Primary;
-    }
+    Out.PositionBgColor = RaceHud::Header;
+    Out.PositionInkColor = RaceHud::FocusAmber;
+    Out.LiveryStripeColor = ResolveBroadcastLiveryColor(In.LiveryColor, In.bHasLiveryColor);
 
     Out.NumberText = FString::Printf(TEXT("#%d"), FMath::Max(1, In.RacingNumber));
     // Always strictly English on in-race broadcast graphics (never pass DisplayNameZh)
@@ -2635,11 +2805,44 @@ FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
     Out.bIsWetCompound = (In.TireCompound == ETourTireCompound::Wet);
     Out.CompoundText = Out.bIsWetCompound ? TEXT("WET") : TEXT("SLICK");
 
+    // Quiet DMG indicator (left flank row 3)
+    if (In.bStale)
+    {
+        Out.DamageText = TEXT("DMG \u2014");
+        Out.bDamageIssue = false;
+        Out.DamageColor = RaceHud::Secondary;
+    }
+    else if (In.bDamageRecovering)
+    {
+        Out.DamageText = TEXT("DMG REPAIR");
+        Out.bDamageIssue = true;
+        Out.DamageColor = RaceHud::FocusAmber;
+    }
+    else if (In.bHasDamage)
+    {
+        Out.DamageText = In.bDamageCritical ? TEXT("DMG HEAVY") : TEXT("DMG MINOR");
+        Out.bDamageIssue = true;
+        Out.DamageColor = In.bDamageCritical ? RaceHud::Critical : RaceHud::FocusAmber;
+    }
+    else
+    {
+        Out.DamageText = TEXT("DMG OK");
+        Out.bDamageIssue = false;
+        Out.DamageColor = RaceHud::Secondary;
+    }
+
+    Out.bIsEv = !In.bIsGT3;
     if (In.bStale)
     {
         Out.GearText = TEXT("\u2014");
         Out.SpeedText = TEXT("\u2014");
+        Out.RpmText = TEXT("\u2014");
         Out.RpmFrac01 = 0.f;
+        Out.EvFlowText = TEXT("\u2014");
+        Out.EvFlowColor = RaceHud::Secondary;
+        Out.EvKwText = TEXT("\u2014");
+        Out.EvSocText = TEXT("\u2014%");
+        Out.EvBarSignedFrac = 0.f;
     }
     else
     {
@@ -2649,13 +2852,140 @@ FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
         Out.SpeedText = FMath::IsFinite(In.SpeedKph)
             ? FString::FromInt(FMath::RoundToInt32(FMath::Abs(In.SpeedKph)))
             : FString(TEXT("\u2014"));
-        const double Red = (FMath::IsFinite(In.RedlineRpm) && In.RedlineRpm > 1000.0) ? In.RedlineRpm : 8600.0;
-        const double RpmVal = FMath::IsFinite(In.Rpm) ? FMath::Max(0.0, In.Rpm) : 0.0;
-        Out.RpmFrac01 = FMath::Clamp(float(RpmVal / Red), 0.f, 1.f);
-        Out.bShiftAlert = Out.RpmFrac01 >= 0.88f;
-        Out.bRedline = Out.RpmFrac01 >= 0.96f;
+
+        if (In.bIsGT3)
+        {
+            const double Red = (FMath::IsFinite(In.RedlineRpm) && In.RedlineRpm > 1000.0) ? In.RedlineRpm : 8600.0;
+            const double RpmVal = FMath::IsFinite(In.Rpm) ? FMath::Max(0.0, In.Rpm) : 0.0;
+            Out.RpmText = FormatBroadcastRpmText(RpmVal, false);
+            Out.RpmFrac01 = FMath::Clamp(float(RpmVal / Red), 0.f, 1.f);
+            Out.bShiftAlert = (In.UpshiftRpm > 100.0) ? (RpmVal >= In.UpshiftRpm) : (Out.RpmFrac01 >= 0.87f);
+            Out.bRedline = In.bLimiterActive || (Out.RpmFrac01 >= 0.95f);
+        }
+        else
+        {
+            constexpr double EvPeakKW = TourUltra::FSpec::PeakW * 0.001; // 1330 kW
+            constexpr double EvRegenPeakKW = (TourUltra::FSpec::PeakRegenW * TourUltra::FSpec::RegenEfficiency) * 0.001; // 320 kW
+            const double Kw = FMath::IsFinite(In.EvPowerKw) ? In.EvPowerKw : 0.0;
+            const int32 KwRounded = FMath::RoundToInt32(Kw);
+            Out.bEvRegen = (KwRounded < 0);
+            if (KwRounded < 0)
+            {
+                Out.EvKwText = FString::Printf(TEXT("\u2212%d"), -KwRounded);
+                Out.EvFlowText = TEXT("REGEN");
+                Out.EvFlowColor = RaceHud::RainBlue;
+                Out.EvBarSignedFrac = -FMath::Clamp(float(-Kw / EvRegenPeakKW), 0.f, 1.f);
+            }
+            else if (KwRounded > 0)
+            {
+                Out.EvKwText = FString::Printf(TEXT("+%d"), KwRounded);
+                Out.EvFlowText = TEXT("DRIVE");
+                Out.EvFlowColor = RaceHud::Positive;
+                Out.EvBarSignedFrac = FMath::Clamp(float(Kw / EvPeakKW), 0.f, 1.f);
+            }
+            else
+            {
+                Out.EvKwText = TEXT("0");
+                Out.EvFlowText = TEXT("COAST");
+                Out.EvFlowColor = RaceHud::Secondary;
+                Out.EvBarSignedFrac = 0.f;
+            }
+            Out.EvSocText = FMath::IsFinite(In.EvSocPct)
+                ? FString::Printf(TEXT("%d%%"), FMath::Clamp(FMath::RoundToInt32(In.EvSocPct), 0, 100))
+                : FString(TEXT("\u2014%"));
+            Out.RpmFrac01 = FMath::Abs(Out.EvBarSignedFrac);
+        }
+
         Out.BrakeFrac01 = FMath::Clamp(In.BrakeInput, 0.f, 1.f);
         Out.ThrottleFrac01 = FMath::Clamp(In.ThrottleInput, 0.f, 1.f);
+    }
+
+    // Evaluate B/T pedal modulation through shared EvaluatePedalModulationView contract.
+    TourHudLayout::FTourPedalModulationInput PedIn = In.PedalModulation;
+    if (!In.bUseExplicitPedalModulation)
+    {
+        PedIn = TourHudLayout::FTourPedalModulationInput{};
+        PedIn.RawBrakeInput = double(FMath::Clamp(In.BrakeInput, 0.f, 1.f));
+        PedIn.RawThrottleInput = double(FMath::Clamp(In.ThrottleInput, 0.f, 1.f));
+        PedIn.MeanAbsScale = 1.0;
+        PedIn.TcCutFraction = 0.0;
+        PedIn.ShiftBlip = 0.0;
+        PedIn.bIsGT3 = In.bIsGT3;
+        PedIn.bStale = In.bStale;
+    }
+    else
+    {
+        PedIn.bStale = PedIn.bStale || In.bStale;
+    }
+    Out.PedalView = TourHudLayout::EvaluatePedalModulationView(PedIn);
+    if (!In.bStale)
+    {
+        Out.BrakeFrac01 = Out.PedalView.EffectiveBrakeHeight;
+        Out.ThrottleFrac01 = Out.PedalView.EffectiveThrottleHeight;
+        if (Out.PedalView.bAbsActive)
+        {
+            Out.BrakeTagText = TEXT("ABS");
+        }
+        if (Out.PedalView.bTcActive)
+        {
+            Out.ThrottleTagText = TEXT("TC");
+        }
+        else if (Out.PedalView.bShowShiftBlip)
+        {
+            Out.ThrottleTagText = TEXT("BLIP");
+        }
+    }
+
+    // 64 px combined 2G friction circle + single |G| magnitude (no separate LAT / LONG / STEER rows).
+    Out.GCenterDesignX = BroadcastHud::LowerThirdDesignX + 701.f; // 1265.f
+    Out.GCenterDesignY = BroadcastHud::LowerThirdDesignY + 36.f;  // 1000.f
+    Out.GInnerRadiusDesign = 13.7f; // 1G
+    Out.GOuterRadiusDesign = 27.4f; // 2G
+    Out.GDotDesignX = Out.GCenterDesignX;
+    Out.GDotDesignY = Out.GCenterDesignY;
+    if (!In.bStale && In.bAccelValid && FMath::IsFinite(In.LatG) && FMath::IsFinite(In.LongG))
+    {
+        double Lx = In.LatG;
+        double Ly = In.LongG;
+        const double Mag = FMath::Sqrt(Lx * Lx + Ly * Ly);
+        if (Mag > 2.0)
+        {
+            const double ClampScale = 2.0 / Mag;
+            Lx *= ClampScale;
+            Ly *= ClampScale;
+        }
+        Out.GDotDesignX = Out.GCenterDesignX + Out.GInnerRadiusDesign * float(Lx);
+        Out.GDotDesignY = Out.GCenterDesignY - Out.GInnerRadiusDesign * float(Ly);
+        Out.bShowGDot = true;
+        Out.GScalarText = FString::Printf(TEXT("%.2f G"), Mag);
+    }
+    else
+    {
+        Out.bShowGDot = false;
+        Out.GScalarText = TEXT("\u2014 G");
+    }
+
+    // 4 minimal text-free dynamic tyre utilization blocks (FL, FR, RL, RR) right of G-circle.
+    // Height = real-time dynamic load-grip utilization [0..1] (Owner Track B1 override, NOT 1-Wear);
+    // Color = existing HudThermalColor thermal scale (+ neutral on unknown temp, bDamaged outline).
+    for (int32 I = 0; I < 4; ++I)
+    {
+        FBroadcastTyreBlockView& TV = Out.Tyres[I];
+        const FBroadcastTyreUsageInput& TI = In.Tyres[I];
+        TV.RectDesign = FTourHudRect{
+            BroadcastHud::LowerThirdDesignX + BroadcastHud::TyreBlockLocalX[I],
+            BroadcastHud::LowerThirdDesignY + BroadcastHud::TyreBlockLocalY[I],
+            BroadcastHud::TyreBlockDesignW,
+            BroadcastHud::TyreBlockDesignH,
+            true
+        };
+        TV.bUsageValid = !In.bStale && TI.bUsageValid && FMath::IsFinite(TI.Usage01);
+        TV.UsageFrac01 = TV.bUsageValid ? FMath::Clamp(float(TI.Usage01), 0.f, 1.f) : 0.f;
+        TV.bThermalValid = !In.bStale && TI.bThermalValid && FMath::IsFinite(TI.TempC);
+        TV.ThermalColor = TV.bThermalValid
+            ? HudThermalColor(TI.TempC, TI.OptLowC, TI.OptHighC)
+            : RaceHud::Secondary;
+        TV.bDamaged = !In.bStale && TI.bDamaged;
     }
 
     Out.LapText = TourHudLayout::FormatLapHeader(In.CurrentLap, In.TotalLaps);
@@ -2702,6 +3032,100 @@ FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
     return Out;
 }
 
+namespace
+{
+    bool BuildBroadcastBattlePairView(
+        const TArray<TourRace::FCarStanding>& Rows,
+        int32 CarIndexA,
+        int32 CarIndexB,
+        int32 FocusCarIndex,
+        bool bRequireAdjacent,
+        bool bDirectorSynced,
+        FBroadcastBattleView& OutView)
+    {
+        OutView = FBroadcastBattleView{};
+        if (CarIndexA == INDEX_NONE || CarIndexB == INDEX_NONE || CarIndexA == CarIndexB)
+        {
+            return false;
+        }
+        int32 IdxA = INDEX_NONE;
+        int32 IdxB = INDEX_NONE;
+        for (int32 I = 0; I < Rows.Num(); ++I)
+        {
+            if (Rows[I].CarIndex == CarIndexA) IdxA = I;
+            else if (Rows[I].CarIndex == CarIndexB) IdxB = I;
+        }
+        if (IdxA == INDEX_NONE || IdxB == INDEX_NONE)
+        {
+            return false;
+        }
+
+        // Order strictly by rank ascending (better position = Defender on left, trailing = Attacker on right).
+        int32 DefIdx = IdxA;
+        int32 AtkIdx = IdxB;
+        if (Rows[AtkIdx].Rank < Rows[DefIdx].Rank
+            || (Rows[AtkIdx].Rank == Rows[DefIdx].Rank && AtkIdx < DefIdx))
+        {
+            Swap(DefIdx, AtkIdx);
+        }
+
+        const auto& Def = Rows[DefIdx];
+        const auto& Atk = Rows[AtkIdx];
+        if (Def.LapsBehind != Atk.LapsBehind)
+        {
+            return false;
+        }
+        if (bRequireAdjacent && FMath::Abs(Atk.Rank - Def.Rank) != 1)
+        {
+            return false;
+        }
+        if (!FMath::IsFinite(Def.GapToLeaderS) || !FMath::IsFinite(Atk.GapToLeaderS))
+        {
+            return false;
+        }
+        const double GapS = Atk.GapToLeaderS - Def.GapToLeaderS;
+        if (GapS < -1.e-4)
+        {
+            return false;
+        }
+        const double SafeGapS = FMath::Max(0.0, GapS);
+
+        OutView.bVisible = true;
+        OutView.BattleForPosition = FMath::Max(1, Def.Rank);
+        OutView.DefenderCarIndex = Def.CarIndex;
+        OutView.AttackerCarIndex = Atk.CarIndex;
+        OutView.HeaderText = FString::Printf(TEXT("BATTLE FOR P%d"), OutView.BattleForPosition);
+        OutView.DefenderPosText = FString::Printf(TEXT("P%d"), Def.Rank);
+        OutView.DefenderNumText = FString::Printf(TEXT("#%d"), ResolveCarRacingNumber(Def.Identity, Def.CarIndex));
+        OutView.DefenderCode = TourHudLayout::FormatStandingsDriverCode(Def.Identity);
+        OutView.DefenderVehicleTag = TourVehicleRegistry::GetVehicleSpec(Def.VehicleId).HudShortTag;
+        OutView.DefenderLiveryColor = ResolveBroadcastLiveryColor(Def.Identity.AccentColor, true);
+        OutView.bDefenderIsFocus = (Def.CarIndex == FocusCarIndex);
+        OutView.AttackerPosText = FString::Printf(TEXT("P%d"), Atk.Rank);
+        OutView.AttackerNumText = FString::Printf(TEXT("#%d"), ResolveCarRacingNumber(Atk.Identity, Atk.CarIndex));
+        OutView.AttackerCode = TourHudLayout::FormatStandingsDriverCode(Atk.Identity);
+        OutView.AttackerVehicleTag = TourVehicleRegistry::GetVehicleSpec(Atk.VehicleId).HudShortTag;
+        OutView.AttackerLiveryColor = ResolveBroadcastLiveryColor(Atk.Identity.AccentColor, true);
+        OutView.bAttackerIsFocus = (Atk.CarIndex == FocusCarIndex);
+        OutView.GapSeconds = SafeGapS;
+        OutView.GapText = FString::Printf(TEXT("+%.3f s"), SafeGapS);
+        OutView.bSideBySide = (Def.RacecraftState == TourRace::ERacecraftState::SideBySide
+            || Atk.RacecraftState == TourRace::ERacecraftState::SideBySide
+            || SafeGapS <= 0.18);
+        OutView.bInvolvesFocus = OutView.bDefenderIsFocus || OutView.bAttackerIsFocus;
+        OutView.bDirectorSynced = bDirectorSynced;
+        OutView.Opacity = 1.f;
+        OutView.RectDesign = FTourHudRect{
+            BroadcastHud::BattleBarDesignX,
+            BroadcastHud::BattleBarDesignY,
+            BroadcastHud::BattleBarDesignW,
+            BroadcastHud::BattleBarDesignH,
+            true
+        };
+        return true;
+    }
+}
+
 FBroadcastBattleView EvaluateBroadcastBattleView(
     const TArray<TourRace::FCarStanding>& Rows,
     int32 FocusCarIndex,
@@ -2740,7 +3164,6 @@ FBroadcastBattleView EvaluateBroadcastBattleView(
     int32 BestDefIdx = INDEX_NONE;
     int32 BestAtkIdx = INDEX_NONE;
     double BestGapS = TNumericLimits<double>::Max();
-    bool bInvolvesFocus = false;
 
     // 1. Prioritize tight battle directly involving the focused car (chasing ahead or defending behind).
     if (FocusRowIdx != INDEX_NONE)
@@ -2752,7 +3175,6 @@ FBroadcastBattleView EvaluateBroadcastBattleView(
             BestDefIdx = FocusRowIdx - 1;
             BestAtkIdx = FocusRowIdx;
             BestGapS = GapAheadS;
-            bInvolvesFocus = true;
         }
         double GapBehindS = 0.0;
         if (FocusRowIdx + 1 < Rows.Num() && PairGapSeconds(FocusRowIdx, FocusRowIdx + 1, GapBehindS)
@@ -2761,7 +3183,6 @@ FBroadcastBattleView EvaluateBroadcastBattleView(
             BestDefIdx = FocusRowIdx;
             BestAtkIdx = FocusRowIdx + 1;
             BestGapS = GapBehindS;
-            bInvolvesFocus = true;
         }
     }
 
@@ -2776,7 +3197,6 @@ FBroadcastBattleView EvaluateBroadcastBattleView(
                 BestDefIdx = I;
                 BestAtkIdx = I + 1;
                 BestGapS = GapS;
-                bInvolvesFocus = (I == FocusRowIdx || I + 1 == FocusRowIdx);
             }
         }
     }
@@ -2786,34 +3206,170 @@ FBroadcastBattleView EvaluateBroadcastBattleView(
         return Out;
     }
 
-    const auto& Def = Rows[BestDefIdx];
-    const auto& Atk = Rows[BestAtkIdx];
-
-    Out.bVisible = true;
-    Out.BattleForPosition = FMath::Max(1, Def.Rank);
-    Out.HeaderText = FString::Printf(TEXT("BATTLE FOR P%d"), Out.BattleForPosition);
-    Out.DefenderPosText = FString::Printf(TEXT("P%d"), Def.Rank);
-    Out.DefenderNumText = FString::Printf(TEXT("#%d"), ResolveCarRacingNumber(Def.Identity, Def.CarIndex));
-    Out.DefenderCode = TourHudLayout::FormatStandingsDriverCode(Def.Identity);
-    Out.DefenderVehicleTag = TourVehicleRegistry::GetVehicleSpec(Def.VehicleId).HudShortTag;
-    Out.AttackerPosText = FString::Printf(TEXT("P%d"), Atk.Rank);
-    Out.AttackerNumText = FString::Printf(TEXT("#%d"), ResolveCarRacingNumber(Atk.Identity, Atk.CarIndex));
-    Out.AttackerCode = TourHudLayout::FormatStandingsDriverCode(Atk.Identity);
-    Out.AttackerVehicleTag = TourVehicleRegistry::GetVehicleSpec(Atk.VehicleId).HudShortTag;
-    Out.GapSeconds = BestGapS;
-    Out.GapText = FString::Printf(TEXT("+%.2fs"), BestGapS);
-    Out.bSideBySide = (Def.RacecraftState == TourRace::ERacecraftState::SideBySide
-        || Atk.RacecraftState == TourRace::ERacecraftState::SideBySide
-        || BestGapS <= 0.18);
-    Out.bInvolvesFocus = bInvolvesFocus;
-    Out.RectDesign = FTourHudRect{
-        BroadcastHud::BattleBarDesignX,
-        BroadcastHud::BattleBarDesignY,
-        BroadcastHud::BattleBarDesignW,
-        BroadcastHud::BattleBarDesignH,
-        true
-    };
+    BuildBroadcastBattlePairView(
+        Rows, Rows[BestDefIdx].CarIndex, Rows[BestAtkIdx].CarIndex,
+        FocusCarIndex, /*bRequireAdjacent=*/true, /*bDirectorSynced=*/false, Out);
     return Out;
+}
+
+FBroadcastBattleView StepBroadcastBattleView(
+    FBroadcastBattleHysteresisState& State,
+    const TArray<TourRace::FCarStanding>& Rows,
+    const FBroadcastBattleSyncInput& In)
+{
+    const double SafeDt = (FMath::IsFinite(In.Dt) && In.Dt > 0.0) ? FMath::Min(In.Dt, 0.25) : 0.0;
+    const float FadeStep = (SafeDt > 0.0) ? float(SafeDt / BroadcastHud::BattleFadeDurationS) : 1.f;
+    const bool bCutHappened = State.bHasLastCutId && (In.TvCameraCutId != State.LastTvCameraCutId);
+    const bool bFocusChanged = (State.LastFocusCarIndex != INDEX_NONE) && (In.FocusCarIndex != State.LastFocusCarIndex);
+
+    State.LastFocusCarIndex = In.FocusCarIndex;
+    State.LastTvCameraCutId = In.TvCameraCutId;
+    State.bHasLastCutId = true;
+
+    auto HardClearLatch = [&]()
+    {
+        State.bLatched = false;
+        State.bDirectorOwned = false;
+        State.LatchedDefCarIndex = INDEX_NONE;
+        State.LatchedAtkCarIndex = INDEX_NONE;
+        State.HoldElapsedS = 0.0;
+        State.Opacity = 0.f;
+        State.LastRenderedView = FBroadcastBattleView{};
+    };
+
+    if (In.bGridHold || Rows.Num() < 2)
+    {
+        HardClearLatch();
+        return FBroadcastBattleView{};
+    }
+
+    // 1. Direct TV Director 2-car battle synchronization (ordered by rank, atomic swap on cut, clear stale pairs immediately).
+    if (In.bTvCameraActive && In.bDirectorTwoCarBattleActive && In.DirectorBattleRivalCarIndex != INDEX_NONE)
+    {
+        FBroadcastBattleView DirectorView;
+        if (BuildBroadcastBattlePairView(
+                Rows, In.FocusCarIndex, In.DirectorBattleRivalCarIndex,
+                In.FocusCarIndex, /*bRequireAdjacent=*/false, /*bDirectorSynced=*/true, DirectorView))
+        {
+            const bool bPairChanged = !State.bLatched
+                || (State.LatchedDefCarIndex != DirectorView.DefenderCarIndex)
+                || (State.LatchedAtkCarIndex != DirectorView.AttackerCarIndex);
+            State.bLatched = true;
+            State.bDirectorOwned = true;
+            State.LatchedDefCarIndex = DirectorView.DefenderCarIndex;
+            State.LatchedAtkCarIndex = DirectorView.AttackerCarIndex;
+            if (bCutHappened || bFocusChanged)
+            {
+                // Atomic swap on cut: update both entries together with zero lingering stale opacity.
+                State.HoldElapsedS = 0.0;
+                State.Opacity = 1.f;
+            }
+            else
+            {
+                State.HoldElapsedS = bPairChanged ? 0.0 : (State.HoldElapsedS + SafeDt);
+                State.Opacity = FMath::Min(1.f, State.Opacity + FadeStep);
+            }
+            DirectorView.Opacity = State.Opacity;
+            DirectorView.bVisible = (State.Opacity > 0.005f);
+            State.LastRenderedView = DirectorView;
+            return DirectorView;
+        }
+        // Stale or invalid director rival (e.g. retired/lapped/missing): clear immediately.
+        HardClearLatch();
+        return FBroadcastBattleView{};
+    }
+
+    // 2. If focus car changed or TV camera cut away from a director-framed battle, clear stale pair immediately.
+    if (bFocusChanged || (bCutHappened && State.bDirectorOwned))
+    {
+        HardClearLatch();
+    }
+    else if (State.bDirectorOwned)
+    {
+        // Director released 2-car framing continuously without a cut: hand off cleanly to gap hysteresis.
+        State.bDirectorOwned = false;
+    }
+
+    // 3. Gap-driven stateful hysteresis (Enter <= 1.25 s, Exit >= 1.55 s, MinHold >= 2.0 s, 0.20 s smooth fade).
+    if (State.bLatched)
+    {
+        State.HoldElapsedS += SafeDt;
+        FBroadcastBattleView LiveView;
+        const bool bStillValid = BuildBroadcastBattlePairView(
+            Rows, State.LatchedDefCarIndex, State.LatchedAtkCarIndex,
+            In.FocusCarIndex, /*bRequireAdjacent=*/true, /*bDirectorSynced=*/false, LiveView);
+        const bool bPairAllowed = bStillValid && LiveView.bInvolvesFocus;
+        if (!bPairAllowed)
+        {
+            // Pair broke adjacency or became stale: clear immediately.
+            HardClearLatch();
+        }
+        else
+        {
+            const bool bShouldExit = (State.HoldElapsedS >= BroadcastHud::BattleMinHoldS)
+                && (LiveView.GapSeconds >= BroadcastHud::BattleExitGapMinS);
+            if (!bShouldExit)
+            {
+                // Keep latched (including rank swaps on overtakes).
+                State.LatchedDefCarIndex = LiveView.DefenderCarIndex;
+                State.LatchedAtkCarIndex = LiveView.AttackerCarIndex;
+                State.Opacity = FMath::Min(1.f, State.Opacity + FadeStep);
+                LiveView.Opacity = State.Opacity;
+                LiveView.bVisible = (State.Opacity > 0.005f);
+                State.LastRenderedView = LiveView;
+                return LiveView;
+            }
+            // Hysteresis exit met: unlatch and check if a different pair qualifies, else fade out smoothly.
+            State.bLatched = false;
+            State.LatchedDefCarIndex = INDEX_NONE;
+            State.LatchedAtkCarIndex = INDEX_NONE;
+            State.HoldElapsedS = 0.0;
+        }
+    }
+
+    if (!State.bLatched)
+    {
+        // Only enter gap-driven battles involving the currently focused car (never hijack a solo shot with an off-screen pair).
+        FBroadcastBattleView Candidate = EvaluateBroadcastBattleView(Rows, In.FocusCarIndex, false, /*bAllowGlobalFallback=*/false);
+        if (Candidate.bVisible)
+        {
+            State.bLatched = true;
+            State.bDirectorOwned = false;
+            State.LatchedDefCarIndex = Candidate.DefenderCarIndex;
+            State.LatchedAtkCarIndex = Candidate.AttackerCarIndex;
+            State.HoldElapsedS = 0.0;
+            State.Opacity = FMath::Min(1.f, State.Opacity + FadeStep);
+            Candidate.Opacity = State.Opacity;
+            Candidate.bVisible = (State.Opacity > 0.005f);
+            State.LastRenderedView = Candidate;
+            return Candidate;
+        }
+
+        // Smooth 0.20 s fade-out using the last valid pair snapshot.
+        if (State.Opacity > 0.005f && State.LastRenderedView.bVisible)
+        {
+            State.Opacity = FMath::Max(0.f, State.Opacity - FadeStep);
+            if (State.Opacity > 0.005f)
+            {
+                FBroadcastBattleView FadeView = State.LastRenderedView;
+                FBroadcastBattleView Refreshed;
+                if (BuildBroadcastBattlePairView(
+                        Rows, FadeView.DefenderCarIndex, FadeView.AttackerCarIndex,
+                        In.FocusCarIndex, /*bRequireAdjacent=*/false, /*bDirectorSynced=*/false, Refreshed))
+                {
+                    FadeView = Refreshed;
+                }
+                FadeView.Opacity = State.Opacity;
+                FadeView.bVisible = true;
+                State.LastRenderedView = FadeView;
+                return FadeView;
+            }
+            State.Opacity = 0.f;
+            State.LastRenderedView = FBroadcastBattleView{};
+        }
+    }
+
+    return FBroadcastBattleView{};
 }
 }
 

@@ -250,7 +250,7 @@ bool FTourHud20Wave2Test::RunTest(const FString&)
         const FBroadcastBattleView BV = EvaluateBroadcastBattleView(BattleRows, 2, false, true);
         TestTrue(TEXT("BATTLE FOR P1 triggers when gap 0.34s <= 1.25s"), BV.bVisible && BV.bInvolvesFocus);
         TestEqual(TEXT("Battle header text"), BV.HeaderText, FString(TEXT("BATTLE FOR P1")));
-        TestEqual(TEXT("Battle gap text"), BV.GapText, FString(TEXT("+0.34s")));
+        TestEqual(TEXT("Battle gap text"), BV.GapText, FString(TEXT("+0.340 s")));
         TestEqual(TEXT("Battle defender code"), BV.DefenderCode, FString(TEXT("VER")));
         TestEqual(TEXT("Battle attacker code"), BV.AttackerCode, FString(TEXT("ROS")));
 
@@ -344,7 +344,7 @@ bool FTourHud20Wave2Test::RunTest(const FString&)
             const FAnchoredWidget BcWidgets[] = {
                 {TEXT("Order8"),       EHudAnchor::TopLeft,      {32.f, 32.f, 268.f, 349.f, true}},
                 {TEXT("LeftFooter"),   EHudAnchor::TopLeft,      {32.f, 381.f, 268.f, 40.f, true}},
-                {TEXT("TvCam"),        EHudAnchor::BottomLeft,   {32.f, 1022.f, 444.f, 34.f, true}},
+                {TEXT("TvCam"),        EHudAnchor::BottomLeft,   {BroadcastHud::CameraBadgeDesignX, BroadcastHud::CameraBadgeDesignY, BroadcastHud::CameraBadgeMaxW, BroadcastHud::CameraBadgeDesignH, true}},
                 {TEXT("Timing"),       EHudAnchor::TopRight,     {1528.f, 32.f, 360.f, 136.f, true}},
                 {TEXT("Minimap"),      EHudAnchor::TopRight,     {1528.f, 168.f, 360.f, 200.f, true}},
                 {TEXT("WindFooter"),   EHudAnchor::TopRight,     {MinimapWindHud::FooterDesignX, MinimapWindHud::FooterDesignY, MinimapWindHud::FooterDesignW, MinimapWindHud::FooterDesignH, true}},

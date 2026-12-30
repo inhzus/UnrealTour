@@ -230,6 +230,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     MechTransientTriggers = 0;
     PowertrainDsp.Reset();
     RainDsp.Reset(State.ListenerRainOcclusion, State.EgoRainOcclusion);
+    CircuitAmbDsp.Reset();
 
     Mixer.Reset();
     OneShotPool.Reset();
@@ -748,6 +749,9 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
     // 2b) Procedural Dynamic Rain Bed & Hood/Cockpit Cabin Drops -> AmbienceReverbBus (exact 0 bypass when dry).
     //     Rendered before TV zero-crossing snap so outgoing rain fades to exact 0.0 prior to occlusion snap.
     RenderRainAmbienceSubBlock(SubCount, TvCutStartGain, TvCutEndGain, bScaleTvAmb);
+    // 2c) Audio 4.0 Wave 4.0C: Compact 4-circuit stereo venue ambience WAV stem -> AmbienceReverbBus
+    //     (exact 0 bypass on Generic; dynamically modulated by CircuitAcousticId, speed/pack, weather & Enclosure).
+    RenderCircuitAmbienceStemSubBlock(SubCount, TvCutStartGain, TvCutEndGain, bScaleTvAmb);
 
     if (bTriggerTvZeroSnap)
     {

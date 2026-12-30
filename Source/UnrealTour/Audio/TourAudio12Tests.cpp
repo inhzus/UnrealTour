@@ -683,11 +683,11 @@ bool FTourAudio12OptionCTest::RunTest(const FString&)
     static_assert(TourAudio::FAudioMixerGraph::ReflectSize == 16384, "AmbienceReverbBus ring must be fixed 16384 samples");
 
     // ------------------------------------------------------------------
-    // T1: Option C Rebuilt Track WAVs Spectral Purity & ExpectedCount=86 (Toggle H1)
+    // T1: Option C Rebuilt Track WAVs Spectral Purity & ExpectedCount=90 (Audio 4.0C)
     // ------------------------------------------------------------------
     {
         const auto Bank = TourSound::FSampleBank::Get();
-        TestTrue(TEXT("T1: SampleBank complete (ExpectedCount=86 preserved)"), Bank->IsComplete());
+        TestTrue(TEXT("T1: SampleBank complete (ExpectedCount=90 preserved)"), Bank->IsComplete());
 
         auto AnalyzeSample = [&](const TourSound::FSample& S) -> FAudio12Metrics
         {

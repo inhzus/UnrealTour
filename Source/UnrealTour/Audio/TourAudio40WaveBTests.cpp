@@ -249,7 +249,7 @@ bool FTourAudio40WaveBTest::RunTest(const FString&)
     static_assert(std::is_trivially_copyable_v<TourAudio::FWoodworthKuhnItd>, "FWoodworthKuhnItd must be lock-free zero-alloc POD");
     static_assert(std::is_trivially_copyable_v<TourAudio::FHrtfDualEarTptStage>, "FHrtfDualEarTptStage must be lock-free zero-alloc POD");
 
-    TestEqual(TEXT("T0: Active WAV sample bank count stays 86"), NumSampleIds, 86);
+    TestEqual(TEXT("T0: Active WAV sample bank count is 90 (post Audio 4.0C)"), NumSampleIds, 90);
     {
         FVoice VEv(Rate);
         TourSound::FFrame FEv = MakeGt3Frame(180.f, EVehicleProfile::EV_SU7Ultra);

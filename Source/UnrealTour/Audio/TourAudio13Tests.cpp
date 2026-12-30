@@ -662,12 +662,12 @@ bool FTourAudio13OptionCTest::RunTest(const FString&)
     static_assert(std::is_trivially_copyable_v<TourSound::FRivalFrame>, "FRivalFrame must remain lock-free POD");
 
     // ------------------------------------------------------------------
-    // T1: SampleBank Completeness (ExpectedCount=86 post Toggle H1) & Active WAV Purity
+    // T1: SampleBank Completeness (ExpectedCount=90 post Audio 4.0C) & Active WAV Purity
     // ------------------------------------------------------------------
     {
         const TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> Bank = TourSound::FSampleBank::Get();
-        TestTrue(FString::Printf(TEXT("T1a: SampleBank complete (%d/%d == 86)"), Bank->LoadedCount, Bank->ExpectedCount),
-            Bank->IsComplete() && Bank->ExpectedCount == 86);
+        TestTrue(FString::Printf(TEXT("T1a: SampleBank complete (%d/%d == 90)"), Bank->LoadedCount, Bank->ExpectedCount),
+            Bank->IsComplete() && Bank->ExpectedCount == 90);
 
         const FAudio13Metrics EvLowM = AnalyzeSampleAsset(Bank->EvInverterLow);
         const FAudio13Metrics EvHiM  = AnalyzeSampleAsset(Bank->EvMotorHigh);

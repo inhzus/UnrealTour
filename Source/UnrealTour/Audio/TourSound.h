@@ -102,6 +102,14 @@ public:
             : PowertrainDsp.FirConvolver.ActiveTaps;
     }
     float GetActiveIrInteriorBlend() const { return PowertrainDsp.PartitionedIrConvolver.ActiveBlend; }
+    float GetCircuitAmbienceStemGain() const { return CircuitAmbDsp.LastEffectiveGain; }
+    float GetCircuitAmbienceEnclosureLpHz() const { return CircuitAmbDsp.LastEnclosureLpHz; }
+    ECircuitAcousticId GetCircuitAmbienceActiveCircuit() const { return CircuitAmbDsp.ActiveCircuit; }
+    TourAudio::EHeaderTopology GetActiveHeaderTopology() const { return PowertrainDsp.Waveguide.GetActiveHeaderTopology(); }
+    float GetWaveguideRadiationLiftGain() const { return PowertrainDsp.Waveguide.GetLastRadiationLiftGain(); }
+    float GetWaveguideRadiationCornerHz() const { return PowertrainDsp.Waveguide.GetLastRadiationCornerHz(); }
+    float GetWaveguidePrimaryDelaySamplesA() const { return PowertrainDsp.Waveguide.GetLastPrimaryDelaySamplesA(); }
+    float GetWaveguidePrimaryDelaySamplesB() const { return PowertrainDsp.Waveguide.GetLastPrimaryDelaySamplesB(); }
     const FAudioMetersSnapshot& GetBusMetersSnapshot() const { return Meters; }
     static float DetuneForCar(int32 CarIndex);
 
@@ -275,6 +283,7 @@ private:
     void RenderTiresAndBrakesLegacySubBlock(int32 Count);
     void RenderAeroWindSubBlock(int32 Count);
     void RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float TvCutEndGain, bool bApplyTvCut);
+    void RenderCircuitAmbienceStemSubBlock(int32 Count, float TvCutStartGain, float TvCutEndGain, bool bApplyTvCut);
     void UpdateRivalSlots(const FFrame& Target);
     void RenderRivalSubBlock(int32 Count);
     void RenderDistantPackBedSubBlock(int32 Count);
@@ -648,6 +657,8 @@ private:
 
         // Item 555 Clean Fusion: Per-cylinder crank-angle combustion + dual-bank waveguide + 2x-OS 3-band saturation.
         TourAudio::FCombustionWaveguideVoice Waveguide;
+        // Audio 4.0 Wave 4.0C: Ego-only 4-wide SIMD primary-runner waveguide bank (keeps all 7 Rival voices compact in L1D!).
+        TourAudio::FWaveguidePrimary4Simd EgoPrimarySimd;
 
         // Wave 1 GT3 Redesign: Single-source 64-bit crank-angle integrator (1.0 == 720-deg 4-stroke cycle),
         // 3-zone overrun hollow cavity & burble, dual-shaft gearbox coast-flank state, post-shift bite/rebound,
@@ -856,6 +867,24 @@ private:
     };
 
     FRainAmbienceDsp RainDsp;
+
+    // Audio 4.0 Wave 4.0C: Compact 4-circuit seamless stereo venue ambience stem DSP state (0 heap alloc, POD).
+    struct FCircuitAmbienceDsp
+    {
+        double StemPos = 0.0;
+        ECircuitAcousticId ActiveCircuit = ECircuitAcousticId::Generic;
+        float GainSmooth = 0.f;
+        float EncLpL = 0.f;
+        float EncLpR = 0.f;
+        float LastEffectiveGain = 0.f;
+        float LastEnclosureLpHz = 9200.f;
+
+        void Reset()
+        {
+            *this = FCircuitAmbienceDsp{};
+        }
+    };
+    FCircuitAmbienceDsp CircuitAmbDsp;
 
     // Multi-car 3D spatial rival pool (4 Hero + 3 Mid-Field).
     FRivalVoice RivalVoices[MaxRivals];

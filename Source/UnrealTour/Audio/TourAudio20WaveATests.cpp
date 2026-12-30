@@ -201,13 +201,13 @@ bool FTourAudio20WaveATest::RunTest(const FString&)
     static_assert(std::is_trivially_copyable_v<TourSound::FFrame>, "FFrame must stay trivially copyable POD");
     static_assert(std::is_trivially_copyable_v<TourSound::FRivalFrame>, "FRivalFrame must stay trivially copyable POD");
     static_assert(std::is_trivially_copyable_v<TourSound::FWheelTelemetry>, "FWheelTelemetry must stay trivially copyable POD");
-    static_assert(TourSound::NumSampleIds == 86, "ExpectedCount / NumSampleIds is 86 after Toggle H1");
+    static_assert(TourSound::NumSampleIds == 90, "ExpectedCount / NumSampleIds is 90 after Audio 4.0C");
     static_assert(TourAudio::FAudioMixerGraph::ReflectSize == 16384, "ReflectSize contract must remain 16384");
 
     // T1: Rebuilt 28 WAV Integrity & De-Correlation Check
     {
         TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> Bank = TourSound::FSampleBank::Get();
-        TestEqual(TEXT("T1: All 86 active samples loaded"), Bank->LoadedCount, Bank->ExpectedCount);
+        TestEqual(TEXT("T1: All 90 active samples loaded"), Bank->LoadedCount, Bank->ExpectedCount);
         const TourSound::FSample* Scrapes[4] = {
             &Bank->ScrapeArmcoLoop, &Bank->ScrapeConcreteLoop, &Bank->ScrapeDoorLoop, &Bank->ScrapeTyreLoop
         };

@@ -265,7 +265,8 @@ public:
         CrowdEnvSmooth += ComputeRateEnvCoef(SubDt, FA::CrowdSmoothRateHz) * (TargetCrowd - CrowdEnvSmooth);
         if (CrowdEnvSmooth < 1e-4f && TargetCrowd <= 0.f) CrowdEnvSmooth = 0.f;
 
-        const float IdleAirFade = (CProf.IdleAirGain > 1e-5f)
+        const bool bUseStemVenueBed = (P.CircuitId != TourSound::ECircuitAcousticId::Generic);
+        const float IdleAirFade = (!bUseStemVenueBed && CProf.IdleAirGain > 1e-5f)
             ? (1.f - FMath::SmoothStep(12.f, 45.f, P.SpeedKph)) : 0.f;
         const bool bRunLivingBed = (OverheadRumbleSmooth > 1e-4f || CrowdEnvSmooth > 1e-4f || IdleAirFade > 0.01f);
 
@@ -537,8 +538,11 @@ public:
         const float OverheadGain = bRunOverhead
             ? (OverheadRumbleSmooth * FA::OverheadMasterGain * FMath::Lerp(1.f, 0.78f, P.HoodAmt)) : 0.f;
         const bool bRunCrowd = (CrowdEnvSmooth > 1e-4f);
+        // When a real 4-circuit venue ambience WAV stem is active, scale the procedural crowd bed to a gentle
+        // dynamic swell augmentation (0.38x) so the venue WAV stem leads without double-noise hiss.
+        const float CrowdProceduralScale = bUseStemVenueBed ? 0.38f : 1.0f;
         const float CrowdGain = bRunCrowd
-            ? (CrowdEnvSmooth * FA::CrowdMasterGain * FMath::Lerp(1.f, 0.45f, P.HoodAmt)) : 0.f;
+            ? (CrowdEnvSmooth * FA::CrowdMasterGain * CrowdProceduralScale * FMath::Lerp(1.f, 0.45f, P.HoodAmt)) : 0.f;
         const float CrowdSwellCoef = bRunCrowd ? ComputeOnePoleLpCoef(Rate * 0.25f, FA::CrowdSwellLpHz) : 0.f;
         const bool bRunIdleAir = (IdleAirFade > 0.01f && CProf.IdleAirGain > 1e-5f);
         const float IdleAirGain = bRunIdleAir ? (IdleAirFade * CProf.IdleAirGain * FMath::Lerp(1.f, 0.55f, P.HoodAmt)) : 0.f;

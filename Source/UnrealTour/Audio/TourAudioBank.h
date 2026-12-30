@@ -4,7 +4,7 @@
 
 namespace TourSound
 {
-// Table-driven immutable WAV sample registry (all 86 active production WAVs across Stages 1-3 + 5 FIA GT3 3-variant transients + SU7 EV; Toggle H1 pruned 70 dead legacy loops).
+// Table-driven immutable WAV sample registry (90 active production WAVs: Stages 1-3 + 5 FIA GT3 3-variant transients + SU7 EV + 4 Audio 4.0C circuit ambience stems).
 enum class ESampleId : uint16
 {
     Gt3UpshiftBark = 0,
@@ -99,6 +99,11 @@ enum class ESampleId : uint16
     ScrapeTyreLoop,
     ScrapeDoorLoop,
     ScrapeSkidblockLoop,
+    // Audio 4.0 Wave 4.0C: Compact multi-channel 4-circuit venue ambience stems (48 kHz stereo seamless loops).
+    AmbienceSilverstone,
+    AmbienceSpa,
+    AmbienceSuzuka,
+    AmbienceMonza,
     Count
 };
 static constexpr int32 NumSampleIds = static_cast<int32>(ESampleId::Count);
@@ -230,6 +235,12 @@ struct FSampleBank
     FSample ScrapeTyreLoop;
     FSample ScrapeDoorLoop;
     FSample ScrapeSkidblockLoop;
+
+    // Audio 4.0 Wave 4.0C: Compact 4-circuit stereo venue ambience stems (prewarmed off audio thread).
+    FSample AmbienceSilverstone;
+    FSample AmbienceSpa;
+    FSample AmbienceSuzuka;
+    FSample AmbienceMonza;
 
     // Table-driven lookup pointers into the immutable samples above (zero duplicate PCM memory).
     const FSample* ById[NumSampleIds] = {};

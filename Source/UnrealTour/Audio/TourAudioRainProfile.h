@@ -190,4 +190,40 @@ inline constexpr float ThunderReverbSendBase     = 0.52f;   // sent into 16384-s
 inline constexpr float ThunderReverbUnderpassAdd = 0.28f;
 inline constexpr float ThunderReverbForestAdd    = 0.14f;
 }
+
+// =============================================================================
+// Audio 4.0 Wave 4.0C: Compact 4-Circuit Stereo Venue Ambience Stem Modulation.
+// Pure constexpr POD constants (0 heap alloc, zero-cost bypass on Generic).
+// =============================================================================
+namespace CircuitAmbienceAcoustics
+{
+inline constexpr float NominalSampleRateHz       = 48000.0f; // Hz
+inline constexpr float BypassEpsilon             = 1.0e-5f;
+inline constexpr float GainSmoothRateHz          = 12.0f;    // 1/s smooth envelope tracking
+
+// Speed & perspective staging (clear on grid hold / TV / Far chase; recedes cleanly at high Close speed)
+inline constexpr float GridFadeStartKph          = 12.0f;    // km/h
+inline constexpr float GridFadeEndKph            = 55.0f;    // km/h
+inline constexpr float GridHoldBaseGain          = 0.30f;    // ~ -28.5 dBFS on open exterior/TV grid hold
+inline constexpr float DriveAirFloorGain         = 0.008f;   // subtle exterior floor at speed (preserves FDN late-tail tests)
+inline constexpr float TvBroadcastGain           = 0.27f;    // clear trackside venue air on TV broadcast mics
+inline constexpr float FarChaseGain              = 0.19f;    // open valley/venue ambience on Far exterior chase
+
+// Grandstand crowd, pack proximity & weather/rain dynamic modulation
+inline constexpr float GrandstandCrowdGain       = 0.22f;    // natural venue grandstand crowd lift (-31 dBFS @ 0.85 excite)
+inline constexpr float PackProximityGain         = 0.11f;    // nearby pack airflow & crowd presence
+inline constexpr float PackNearRefDistM          = 48.0f;    // m, rival pack proximity full-scale distance
+inline constexpr float RainWeatherGain           = 0.14f;    // weather/rain foliage & wind swell
+inline constexpr float WindWeatherGain           = 0.11f;    // ambient storm wind swell (ref 15 m/s)
+inline constexpr float WindWeatherRefMps         = 15.0f;    // m/s
+inline constexpr float GustModDepth              = 0.35f;    // Rain v2.1 WindGustAlpha swell coupling
+inline constexpr float BridgeShelterAtten        = 0.55f;    // underpass shelter attenuation on outdoor venue stem
+
+// Cabin enclosure muffling (PerspectiveWeights.Enclosure: 0.0 = open TV/Close/Far/Roof/Bumper, 1.0 = Onboard cabin)
+inline constexpr float CabinEnclosureAttenScale  = 0.28f;    // -11.1 dB inside Onboard cabin vs open air
+inline constexpr float OpenAirLpHz               = 9200.0f;  // Hz, transparent open-air passband
+inline constexpr float CabinEnclosureLpHz        = 780.0f;   // Hz, muffled carbon/windscreen cabin isolation
+inline constexpr float RainToneDarkenLpHz        = 3400.0f;  // Hz, gentle HF darkening under heavy rain
+inline constexpr float MaxStemGain               = 0.56f;    // strict ceiling preventing bus crowding
+}
 }

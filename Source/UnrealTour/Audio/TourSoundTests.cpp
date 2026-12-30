@@ -390,6 +390,11 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
     CheckSample(TEXT("TrackAeroWind"),Bank->TrackAeroWind,true);
     CheckSample(TEXT("TrackBrakeBite"),Bank->TrackBrakeBite,true);
 
+    CheckSample(TEXT("AmbienceSilverstone"),Bank->AmbienceSilverstone,true);
+    CheckSample(TEXT("AmbienceSpa"),Bank->AmbienceSpa,true);
+    CheckSample(TEXT("AmbienceSuzuka"),Bank->AmbienceSuzuka,true);
+    CheckSample(TEXT("AmbienceMonza"),Bank->AmbienceMonza,true);
+
     // Compare Huracan GT3 V10 vs Xiaomi SU7 Ultra EV spectral profiles at 180 km/h full load.
     auto MeasureProfile=[](TourSound::FFrame Frame)
     {
@@ -2920,13 +2925,13 @@ bool FTourAudioStage3CollisionsScrapesTest::RunTest(const FString&)
     };
 
     // ------------------------------------------------------------------
-    // 1) Sample Bank Completeness (86 active WAVs post Toggle H1) & Multi-Variation Round-Robin
+    // 1) Sample Bank Completeness (90 active WAVs post Audio 4.0C) & Multi-Variation Round-Robin
     // ------------------------------------------------------------------
     {
         const auto Bank = TourSound::FSampleBank::Get();
         TestTrue(FString::Printf(TEXT("Sample bank loads all %d production WAVs (%d loaded)"),
             TourSound::NumSampleIds, Bank->LoadedCount),
-            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 86);
+            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 90);
 
         const TourSound::ESampleGroup Stage3Groups[6] = {
             TourSound::ESampleGroup::ImpactHardBarrier,
@@ -5607,7 +5612,7 @@ bool FTourAudioWave2RealRecordingsTest::RunTest(const FString&)
     float Buf[Blk * 2];
 
     const auto Bank = TourSound::FSampleBank::Get();
-    TestEqual(TEXT("Wave2 sample bank loads all 86 active production WAVs"), Bank->LoadedCount, Bank->ExpectedCount);
+    TestEqual(TEXT("Wave2 sample bank loads all 90 active production WAVs"), Bank->LoadedCount, Bank->ExpectedCount);
 
     struct F24Profile
     {

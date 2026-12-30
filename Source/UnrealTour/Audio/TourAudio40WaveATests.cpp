@@ -188,9 +188,9 @@ bool FTourAudio40WaveATest::RunTest(const FString&)
     static_assert(std::is_trivially_copyable_v<TourSound::FRivalFrame>, "FRivalFrame must stay lock-free POD");
     static_assert(std::is_trivially_copyable_v<TourSound::FDistantPackBedFrame>, "FDistantPackBedFrame must stay lock-free POD");
 
-    TestEqual(TEXT("T0: Toggle H1 NumSampleIds == 86"), NumSampleIds, 86);
+    TestEqual(TEXT("T0: Audio 4.0C NumSampleIds == 90"), NumSampleIds, 90);
     const TSharedRef<const FSampleBank, ESPMode::ThreadSafe> Bank = FSampleBank::Get();
-    TestTrue(TEXT("T0: Complete 86-sample bank loaded (zero missing WAVs)"), Bank->IsComplete() && Bank->LoadedCount == 86);
+    TestTrue(TEXT("T0: Complete 90-sample bank loaded (zero missing WAVs)"), Bank->IsComplete() && Bank->LoadedCount == 90);
     TestTrue(TEXT("T0: SU7 Ultra EV samples 100% intact"),
         Bank->EvInverterLow.bLoaded && Bank->EvMotorHigh.bLoaded && Bank->EvRegenWhine.bLoaded && Bank->EvTorqueSurge.bLoaded);
 

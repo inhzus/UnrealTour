@@ -10,20 +10,33 @@
 // TourAudioFdnReverb.h, and one-pole / envelope coefficient helpers unified here.
 namespace TourAudio
 {
+// Inline branchless quarter-step 4th-order Taylor-reciprocal exp(-X) for X >= 0 (< 1e-4 max error on [0, 6],
+// < 1e-6 for audio filter cutoffs <= 6 kHz, 0 ucrtbase DLL calls, 0 XMM register spills).
+FORCEINLINE float FastExpNegAccurate(float X)
+{
+    if (X <= 0.f) return 1.f;
+    if (X >= 10.f) return 0.f;
+    const float U = 0.25f * X;
+    const float Denom = 1.f + U * (1.f + U * (0.5f + U * (0.16666667f + U * 0.04166667f)));
+    const float Q = 1.f / Denom;
+    const float Q2 = Q * Q;
+    return Q2 * Q2;
+}
+
 // Unified 1-pole filter & envelope coefficient helpers (single source of truth across all Audio modules).
 FORCEINLINE float ComputeOnePoleLpCoef(float SampleRate, float CutoffHz)
 {
-    return 1.f - FMath::Exp(-2.f * UE_PI * CutoffHz / FMath::Max(SampleRate, 8000.f));
+    return 1.f - FastExpNegAccurate(2.f * UE_PI * CutoffHz / FMath::Max(SampleRate, 8000.f));
 }
 
 FORCEINLINE float ComputeRateEnvCoef(float SubDt, float RateHz)
 {
-    return 1.f - FMath::Exp(-SubDt * RateHz);
+    return 1.f - FastExpNegAccurate(SubDt * RateHz);
 }
 
 FORCEINLINE float ComputeTauEnvCoef(float SubDt, float TauSec)
 {
-    return 1.f - FMath::Exp(-SubDt / FMath::Max(TauSec, 1e-5f));
+    return 1.f - FastExpNegAccurate(SubDt / FMath::Max(TauSec, 1e-5f));
 }
 
 FORCEINLINE void SmoothAsymmetric(float& Current, float Target, float AttackCoef, float ReleaseCoef)

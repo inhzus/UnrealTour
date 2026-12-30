@@ -184,6 +184,11 @@ static TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> BuildSample
         {ESampleId::ScrapeTyreLoop,      TEXT("scrape_tyre_loop.wav"),      &B->ScrapeTyreLoop},
         {ESampleId::ScrapeDoorLoop,      TEXT("scrape_door_loop.wav"),      &B->ScrapeDoorLoop},
         {ESampleId::ScrapeSkidblockLoop, TEXT("scrape_skidblock_loop.wav"), &B->ScrapeSkidblockLoop},
+
+        {ESampleId::AmbienceSilverstone, TEXT("amb_silverstone_airfield.wav"), &B->AmbienceSilverstone},
+        {ESampleId::AmbienceSpa,         TEXT("amb_spa_ardennes.wav"),         &B->AmbienceSpa},
+        {ESampleId::AmbienceSuzuka,      TEXT("amb_suzuka_coastal.wav"),       &B->AmbienceSuzuka},
+        {ESampleId::AmbienceMonza,       TEXT("amb_monza_parkland.wav"),       &B->AmbienceMonza},
     };
 
     for (const FDescriptor& Entry : Table)

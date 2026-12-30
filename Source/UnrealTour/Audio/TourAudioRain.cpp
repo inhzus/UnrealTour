@@ -593,4 +593,199 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
         }
     }
 }
+
+void FVoice::RenderCircuitAmbienceStemSubBlock(int32 Count, float TvCutStartGain, float TvCutEndGain, bool bApplyTvCutFlag)
+{
+    namespace CA = CircuitAmbienceAcoustics;
+    FCircuitAmbienceDsp& D = CircuitAmbDsp;
+
+    const ECircuitAcousticId CircuitId = State.CircuitAcousticId;
+    if (CircuitId == ECircuitAcousticId::Generic)
+    {
+        if (D.GainSmooth > CA::BypassEpsilon)
+        {
+            D.GainSmooth = 0.f;
+            D.EncLpL = D.EncLpR = 0.f;
+        }
+        D.ActiveCircuit = ECircuitAcousticId::Generic;
+        D.LastEffectiveGain = 0.f;
+        D.LastEnclosureLpHz = CA::OpenAirLpHz;
+        return;
+    }
+
+    const FSample* Stem = nullptr;
+    switch (CircuitId)
+    {
+    case ECircuitAcousticId::SilverstoneAirfield: Stem = &Bank->AmbienceSilverstone; break;
+    case ECircuitAcousticId::SpaArdennesValley:   Stem = &Bank->AmbienceSpa;         break;
+    case ECircuitAcousticId::SuzukaCoastalBowl:   Stem = &Bank->AmbienceSuzuka;      break;
+    case ECircuitAcousticId::MonzaRoyalPark:      Stem = &Bank->AmbienceMonza;       break;
+    default:                                      Stem = nullptr;                     break;
+    }
+    if (!Stem || !Stem->bLoaded || Stem->NumFrames < 16)
+    {
+        D.LastEffectiveGain = 0.f;
+        return;
+    }
+
+    if (D.ActiveCircuit != CircuitId)
+    {
+        D.ActiveCircuit = CircuitId;
+        // Wrap cursor cleanly into new stem bounds & let GainSmooth ramp click-free.
+        D.StemPos = FMath::Fmod(FMath::Max(D.StemPos, 0.0), double(Stem->NumFrames));
+        D.EncLpL = 0.f;
+        D.EncLpR = 0.f;
+    }
+
+    const float SubDt = Dt * float(Count);
+    const bool bTvMode = (State.bTvBroadcast != 0u);
+    const float SpeedKph = FMath::Clamp(SafeFiniteRain(State.SpeedKph, 0.f), 0.f, 380.f);
+
+    // 1) Grid hold vs driving speed: crystal clear on standing-start grid hold, recedes smoothly at race speed
+    //    unless TV broadcast / Far chase / Grandstand / Pack / Weather lifts it.
+    const float GridHold = 1.f - FMath::SmoothStep(CA::GridFadeStartKph, CA::GridFadeEndKph, SpeedKph);
+    const float SpeedBase = FMath::Lerp(CA::DriveAirFloorGain, CA::GridHoldBaseGain, GridHold);
+
+    // 2) Exterior open-mic exposure (TV broadcast cameras & Far chase stay immersed in the circuit ambience).
+    const float OpenMicLift = bTvMode
+        ? CA::TvBroadcastGain
+        : (CA::FarChaseGain * Unit(Persp.ExteriorDist));
+
+    // 3) Pack proximity & grandstand crowd excitation (replaces/augments purely procedural crowd noise).
+    float PackProx = 0.f;
+    const int32 RivalN = FMath::Clamp(int32(State.NumRivals), 0, MaxRivals);
+    if (RivalN > 0)
+    {
+        float MinDistM = CA::PackNearRefDistM;
+        for (int32 R = 0; R < RivalN; ++R)
+        {
+            const float DM = FMath::IsFinite(State.RivalSlots[R].DistanceM) ? State.RivalSlots[R].DistanceM : CA::PackNearRefDistM;
+            MinDistM = FMath::Min(MinDistM, DM);
+        }
+        PackProx = Unit(1.f - MinDistM / CA::PackNearRefDistM);
+    }
+    if (State.DistantPackBed.CarCount > 0u && State.DistantPackBed.Energy > 0.01f)
+    {
+        PackProx = FMath::Max(PackProx, Unit(State.DistantPackBed.Energy * 0.45f));
+    }
+    const float CrowdExcite = Unit(SafeFiniteRain(State.GrandstandCrowdExcite, 0.f));
+    const float GrandstandW = Unit(SafeFiniteRain(State.ZoneGrandstandWeight, 0.f));
+    const float CrowdPackLift = CA::GrandstandCrowdGain * CrowdExcite
+        + CA::PackProximityGain * PackProx * (0.40f + 0.60f * FMath::Max(GrandstandW, GridHold));
+
+    // 4) Weather / rain / storm wind modulation.
+    const float RainAmt = Unit(SafeFiniteRain(State.RainIntensity, 0.f));
+    const float WindMps = FMath::Clamp(SafeFiniteRain(State.RainWindSpeedMps, 0.f), 0.f, 30.f);
+    const float GustAmt = Unit(SafeFiniteRain(State.WindGustAlpha, 0.f));
+    const float WeatherLift = (CA::RainWeatherGain * RainAmt + CA::WindWeatherGain * Unit(WindMps / CA::WindWeatherRefMps))
+        * (1.f + CA::GustModDepth * GustAmt);
+
+    // 5) Cabin enclosure muffling (PerspectiveWeights.Enclosure: 0.0 on Close/Far/Roof/Bumper/TV -> clear,
+    //    0.65 on Hood -> moderate cowl bleed, 1.0 on Onboard -> muffled behind carbon windscreen).
+    const float Enclosure = bTvMode ? 0.f : Unit(Persp.Enclosure);
+    const float EnclosureAtten = FMath::Lerp(1.f, CA::CabinEnclosureAttenScale, Enclosure);
+    const float ShelterAtten = 1.f - CA::BridgeShelterAtten * Unit(SafeFiniteRain(State.ListenerRainOcclusion, 0.f));
+
+    const float TargetGain = FMath::Clamp(
+        (SpeedBase + OpenMicLift + CrowdPackLift + WeatherLift) * EnclosureAtten * ShelterAtten,
+        0.f, CA::MaxStemGain);
+
+    const float PrevGain = D.GainSmooth;
+    D.GainSmooth += ComputeRateEnvCoef(SubDt, CA::GainSmoothRateHz) * (TargetGain - D.GainSmooth);
+    if (TargetGain < CA::BypassEpsilon && D.GainSmooth < CA::BypassEpsilon)
+    {
+        D.GainSmooth = 0.f;
+        D.LastEffectiveGain = 0.f;
+        return;
+    }
+
+    const float EncLpHz = FMath::Lerp(CA::OpenAirLpHz, CA::CabinEnclosureLpHz, Enclosure);
+    const float WeatherLpHz = FMath::Lerp(CA::OpenAirLpHz, CA::RainToneDarkenLpHz, RainAmt);
+    const float EffLpHz = FMath::Min(EncLpHz, WeatherLpHz);
+    const bool bApplyLp = (EffLpHz < CA::OpenAirLpHz - 100.f);
+    const float LpCoef = bApplyLp ? ComputeOnePoleLpCoef(Rate, EffLpHz) : 1.f;
+    D.LastEffectiveGain = D.GainSmooth;
+    D.LastEnclosureLpHz = EffLpHz;
+
+    const double Step = double(Stem->SampleRate) / double(FMath::Max(Rate, 8000.f));
+    const float InvN = 1.f / float(FMath::Max(Count, 1));
+    const float GainStep = (D.GainSmooth - PrevGain) * InvN;
+    float CurGain = PrevGain;
+
+    const bool bApplyTvCut = bApplyTvCutFlag && (TvCutStartGain < 0.9999f || TvCutEndGain < 0.9999f);
+    const float TvStep = bApplyTvCut ? ((TvCutEndGain - TvCutStartGain) * InvN) : 0.f;
+    float TvG = bApplyTvCut ? TvCutStartGain : 1.f;
+
+    FAudioBusStrip& AmbBus = Mixer.Bus(EAudioBus::AmbienceReverbBus);
+    float* RESTRICT AmbL = AmbBus.BufL;
+    float* RESTRICT AmbR = AmbBus.BufR;
+    float LpL = D.EncLpL;
+    float LpR = D.EncLpR;
+
+    const bool bDirect48k = (FMath::Abs(Step - 1.0) < 1e-6) && (Stem->NumFrames > 0);
+    if (bDirect48k)
+    {
+        int32 IntPos = int32(D.StemPos) % Stem->NumFrames;
+        if (IntPos < 0) IntPos += Stem->NumFrames;
+        const float* RESTRICT StemL = Stem->Left.GetData();
+        const float* RESTRICT StemR = Stem->Right.GetData();
+        const int32 NumF = Stem->NumFrames;
+        for (int32 I = 0; I < Count; ++I)
+        {
+            CurGain += GainStep;
+            if (bApplyTvCut) TvG += TvStep;
+
+            float SL = StemL[IntPos];
+            float SR = StemR[IntPos];
+            if (++IntPos >= NumF) IntPos = 0;
+            if (bApplyLp)
+            {
+                LpL += LpCoef * (SL - LpL);
+                LpR += LpCoef * (SR - LpR);
+                SL = LpL;
+                SR = LpR;
+            }
+            else
+            {
+                LpL = SL;
+                LpR = SR;
+            }
+
+            const float G = CurGain * TvG;
+            AmbL[I] += SL * G;
+            AmbR[I] += SR * G;
+        }
+        D.StemPos = double(IntPos);
+    }
+    else
+    {
+        for (int32 I = 0; I < Count; ++I)
+        {
+            CurGain += GainStep;
+            if (bApplyTvCut) TvG += TvStep;
+
+            float SL = 0.f, SR = 0.f;
+            SampleLoopLinearStereo(*Stem, D.StemPos, Step, SL, SR);
+            if (bApplyLp)
+            {
+                LpL += LpCoef * (SL - LpL);
+                LpR += LpCoef * (SR - LpR);
+                SL = LpL;
+                SR = LpR;
+            }
+            else
+            {
+                LpL = SL;
+                LpR = SR;
+            }
+
+            const float G = CurGain * TvG;
+            AmbL[I] += SL * G;
+            AmbR[I] += SR * G;
+        }
+    }
+
+    D.EncLpL = LpL;
+    D.EncLpR = LpR;
+}
 }

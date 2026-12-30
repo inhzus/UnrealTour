@@ -125,6 +125,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     if (PowertrainDsp.LastProfile != State.Profile)
     {
         PowertrainDsp.Waveguide.Reset(0x952ce931u ^ (uint32(State.Profile) * 2654435761u));
+        PowertrainDsp.EgoPrimarySimd.Reset();
         PowertrainDsp.Waveguide.EnsureConfigured(State.Profile, Rate);
         for (int32 FIdx = 0; FIdx < FEngineAudioProfile::NumFormants; ++FIdx)
         {
@@ -903,7 +904,8 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         State.Profile, WaveParams,
         WaveExhL, WaveExhR, WaveInL, WaveInR, WaveGbL, WaveGbR, Count,
         bWantBfTap ? WaveBfTapL : nullptr,
-        bWantBfTap ? WaveBfTapR : nullptr);
+        bWantBfTap ? WaveBfTapR : nullptr,
+        &PowertrainDsp.EgoPrimarySimd);
 
     // Audio 3.0 Wave 3.0B Pillar 6: Waveguide-native twin-turbo compressor spool + charge-pipe rush + surge flutter.
     float WaveTurboL[SubBlockMax];

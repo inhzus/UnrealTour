@@ -312,10 +312,20 @@ bool FTourWave0SharedContractTest::RunTest(const FString&)
         TestFalse(TEXT("Existing track bOverrideNoonTints defaults false"), Desc.Atmosphere.bOverrideNoonTints);
         TestFalse(TEXT("Existing track bOverrideLowerHemisphereTint defaults false"), Desc.Atmosphere.bOverrideLowerHemisphereTint);
         TestEqual(TEXT("Existing track OnTrackExposureBiasOffset defaults 0.0"), Desc.Atmosphere.OnTrackExposureBiasOffset, 0.0f);
-        TestTrue(TEXT("Existing track OnTrackAutoExposureSpeedUp defaults 2.5"),
-            FMath::IsNearlyEqual(Desc.Atmosphere.OnTrackAutoExposureSpeedUp, 2.5f, 1.e-6f));
-        TestTrue(TEXT("Existing track OnTrackAutoExposureSpeedDown defaults 1.2"),
-            FMath::IsNearlyEqual(Desc.Atmosphere.OnTrackAutoExposureSpeedDown, 1.2f, 1.e-6f));
+        if (Idx == 0)
+        {
+            TestTrue(TEXT("Silverstone OnTrackAutoExposureSpeedUp defaults 2.5"),
+                FMath::IsNearlyEqual(Desc.Atmosphere.OnTrackAutoExposureSpeedUp, 2.5f, 1.e-6f));
+            TestTrue(TEXT("Silverstone OnTrackAutoExposureSpeedDown defaults 1.2"),
+                FMath::IsNearlyEqual(Desc.Atmosphere.OnTrackAutoExposureSpeedDown, 1.2f, 1.e-6f));
+        }
+        else
+        {
+            TestTrue(TEXT("Calibrated circuit OnTrackAutoExposureSpeedUp within [1.5, 2.5]"),
+                Desc.Atmosphere.OnTrackAutoExposureSpeedUp >= 1.5f && Desc.Atmosphere.OnTrackAutoExposureSpeedUp <= 2.5f);
+            TestTrue(TEXT("Calibrated circuit OnTrackAutoExposureSpeedDown within [0.8, 1.2]"),
+                Desc.Atmosphere.OnTrackAutoExposureSpeedDown >= 0.8f && Desc.Atmosphere.OnTrackAutoExposureSpeedDown <= 1.2f);
+        }
         TestEqual(TEXT("Existing track KerbStyle StripeColorCount defaults 2"), Desc.KerbStyle.StripeColorCount, 2);
     }
 

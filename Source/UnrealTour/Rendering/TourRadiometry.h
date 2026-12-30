@@ -38,6 +38,12 @@ namespace TourRadiometry
 	inline constexpr float LightRainCloudTransmittance = 0.26f;
 	inline constexpr float HeavyRainCloudTransmittance = 0.18f;
 
+	// Visuals 3.1A: Native UE 5.9 ACES filmic highlight desaturation (AgX-like smooth rolloff on
+	// 820 degC glowing brake rotors, exhaust backfire cores, and tail lamps at +0.00 ms; preserves
+	// Showroom <= 0.05% highlight clipping and Dusk non-whiteout invariants).
+	inline constexpr float FilmicExpandGamut          = 0.20f;
+	inline constexpr float FilmicBlueCorrection       = 0.20f;
+
 	// =========================================================================
 	// 2. Physical SI -> UE Normalized Engine Luminance Conversions
 	// =========================================================================

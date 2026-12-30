@@ -106,8 +106,23 @@ namespace TourTrackRegistry
         FLinearColor NoonSunTint = FLinearColor(1.0f, 0.985f, 0.955f);
         FLinearColor NoonSkyLightTint = FLinearColor(1.035f, 1.005f, 0.955f);
 
+        // Visuals 3.1A: Data-driven per-circuit Morning/Dusk tints, Dusk shadow/exposure balance, and
+        // height-fog Z anchor (neutral defaults keep Silverstone 100% bit-identical to baseline).
+        bool bOverrideMorningTints = false;
+        FLinearColor MorningSunTint = FLinearColor(1.0f, 0.92f, 0.81f);
+        FLinearColor MorningSkyLuminance = FLinearColor(0.95f, 1.00f, 1.07f);
+        FLinearColor MorningHighlightTint = FLinearColor(1.02f, 0.995f, 0.96f, 1.0f);
+
+        bool bOverrideDuskTints = false;
+        FLinearColor DuskSunTint = FLinearColor(1.0f, 0.74f, 0.48f);
+        FLinearColor DuskSkyLuminance = FLinearColor(0.84f, 0.88f, 1.04f);
+        FLinearColor DuskHighlightTint = FLinearColor(1.035f, 0.985f, 0.935f, 1.0f);
+        float DuskExposureBiasAdjust = 0.0f;           // Bounded EV tweak at Dusk (clamped <= MaxDuskDryOnTrackExposureBiasDelta)
+        float DuskLocalExposureShadowScale = 1.0f;     // Multiplies DuskLocalExposureShadowContrast (<1 lifts dense forest shadows)
+        float FogBaseHeightCm = 0.0f;                  // World Z anchor (cm) for ExponentialHeightFog (aligns undulating valleys like Spa)
+
         // Optional lower-hemisphere bounce tint & OnTrack auto-exposure damping overrides
-        // (defaults match TourLookDev neutral baseline so Silverstone/Spa/Suzuka are bit-identical)
+        // (defaults match TourLookDev neutral baseline so Silverstone is bit-identical)
         bool bOverrideLowerHemisphereTint = false;
         FLinearColor LowerHemisphereTint = FLinearColor(0.16f, 0.15f, 0.135f);
         // Visuals 3.0 Wave 1: Circuit-specific physical ground albedo & broadband atmospheric turbidity (tau)

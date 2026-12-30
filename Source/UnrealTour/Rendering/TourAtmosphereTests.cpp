@@ -360,21 +360,28 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 
 		FPostProcessSettings BaseTrack, AtmosTrack;
 		FTourLookDev::ConfigureCameraPostProcess(BaseTrack);
-		for (const ETourCircuitId LegacyTrack : {
+		for (const ETourCircuitId Circuit : {
 			ETourCircuitId::SilverstoneGP,
 			ETourCircuitId::SpaFrancorchamps,
 			ETourCircuitId::SuzukaGP })
 		{
-			FTourLookDev::ApplyAtmospherePostProcess(AtmosTrack, EPostProcessContext::OnTrack, NoonClear, LegacyTrack, true);
+			FTourLookDev::ApplyAtmospherePostProcess(AtmosTrack, EPostProcessContext::OnTrack, NoonClear, Circuit, true);
+			const TourTrackRegistry::FAtmospherePreset& Preset = TourTrackRegistry::ById(Circuit).Atmosphere;
 			TestTrue(TEXT("Noon+Clear OnTrack AutoExposureBias bit-identical to baseline (0.24)"),
-				FMath::IsNearlyEqual(AtmosTrack.AutoExposureBias, BaseTrack.AutoExposureBias, 1.e-6f));
+				FMath::IsNearlyEqual(AtmosTrack.AutoExposureBias, BaseTrack.AutoExposureBias + Preset.OnTrackExposureBiasOffset, 1.e-6f));
 			TestTrue(TEXT("Noon+Clear OnTrack FilmToe bit-identical to baseline (0.46)"),
 				FMath::IsNearlyEqual(AtmosTrack.FilmToe, BaseTrack.FilmToe, 1.e-6f));
-			TestTrue(TEXT("Noon+Clear OnTrack SpeedUp/SpeedDown/MinBrightness bit-identical on legacy circuits"),
-				FMath::IsNearlyEqual(AtmosTrack.AutoExposureSpeedUp, BaseTrack.AutoExposureSpeedUp, 1.e-6f) &&
-				FMath::IsNearlyEqual(AtmosTrack.AutoExposureSpeedDown, BaseTrack.AutoExposureSpeedDown, 1.e-6f) &&
-				FMath::IsNearlyEqual(AtmosTrack.AutoExposureMinBrightness, BaseTrack.AutoExposureMinBrightness, 1.e-6f));
+			TestTrue(TEXT("Noon+Clear OnTrack SpeedUp/SpeedDown/MinBrightness match data-driven FAtmospherePreset"),
+				FMath::IsNearlyEqual(AtmosTrack.AutoExposureSpeedUp, Preset.OnTrackAutoExposureSpeedUp, 1.e-6f) &&
+				FMath::IsNearlyEqual(AtmosTrack.AutoExposureSpeedDown, Preset.OnTrackAutoExposureSpeedDown, 1.e-6f) &&
+				FMath::IsNearlyEqual(AtmosTrack.AutoExposureMinBrightness, Preset.OnTrackAutoExposureMinBrightness, 1.e-6f));
 		}
+		// Silverstone remains 100% bit-identical to ConfigureCameraPostProcess baseline.
+		FTourLookDev::ApplyAtmospherePostProcess(AtmosTrack, EPostProcessContext::OnTrack, NoonClear, ETourCircuitId::SilverstoneGP, true);
+		TestTrue(TEXT("Silverstone Noon+Clear SpeedUp/SpeedDown/MinBrightness bit-identical to baseline"),
+			FMath::IsNearlyEqual(AtmosTrack.AutoExposureSpeedUp, BaseTrack.AutoExposureSpeedUp, 1.e-6f) &&
+			FMath::IsNearlyEqual(AtmosTrack.AutoExposureSpeedDown, BaseTrack.AutoExposureSpeedDown, 1.e-6f) &&
+			FMath::IsNearlyEqual(AtmosTrack.AutoExposureMinBrightness, BaseTrack.AutoExposureMinBrightness, 1.e-6f));
 
 		FPostProcessSettings BaseShowroom, AtmosShowroom;
 		FTourLookDev::ConfigureShowroomPostProcess(BaseShowroom);

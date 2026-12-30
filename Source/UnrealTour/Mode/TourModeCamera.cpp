@@ -220,27 +220,31 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
             const bool bFrozen = bPauseWorldActive || TourModeCameraInternal::IsStabilityOrFrozenSession() || (DeltaTime <= 0.f);
             const TourLookDev::FTourAtmosphereRecipe ActiveRecipe =
                 FTourLookDev::BuildAtmosphereRecipe(ActiveTrackId(), ActiveAtmosphere, Settings.bClouds);
+            UWorld* TvWorld = GetWorld();
+            UTourWeatherSubsystem* TvWxSub = TvWorld ? TvWorld->GetSubsystem<UTourWeatherSubsystem>() : nullptr;
+            const float TvBaseBloom = TvWxSub
+                ? TvWxSub->ResolveLiveOnTrackBloomIntensity(ActiveRecipe.OnTrackBloomIntensity)
+                : ActiveRecipe.OnTrackBloomIntensity;
+            const int32 ActiveFgMult = FTourLookDev::GetActiveUpscalingState().FrameGenMultiplier;
             const TourCameraOptics::FCameraOpticalProfile TvProfile = TourCameraOptics::ResolveCameraOpticalProfile(
                 TourModeCameraInternal::MapTvShotToOpticalMode(TvOut.ActiveShotType),
                 TvFov,
                 FocusDistCm,
                 FocusSpeedMps,
                 bFrozen,
-                Settings.Quality);
-            FTourLookDev::ApplyCameraOpticalProfile(Camera->PostProcessSettings, TvProfile, ActiveRecipe.OnTrackBloomIntensity);
-            if (UWorld* World = GetWorld())
+                Settings.Quality,
+                ActiveFgMult);
+            FTourLookDev::ApplyCameraOpticalProfile(Camera->PostProcessSettings, TvProfile, TvBaseBloom);
+            if (TvWxSub)
             {
-                if (UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>())
-                {
-                    const double DistToFocusCm = double(FocusDistCm > 0.f ? FocusDistCm : 1e9f);
-                    const bool bNearLowRig = (TvOut.ActiveShotType == ETourTvShotType::LowKerb
-                        || TvOut.ActiveShotType == ETourTvShotType::RearReceding)
-                        && (DistToFocusCm <= double(TourWeather::Constants::TvNearLowMaxDistCm));
-                    WxSub->NotifyCameraFrame(
-                        TvOut.CamWorldPosCm, TvFov, TvOut.bCameraCutThisFrame,
-                        /*bInShowroom=*/false, /*bInCircuitShowcase=*/false, /*bTopDownShowcase=*/false,
-                        /*bIsHoodView=*/false, /*bIsTvBroadcast=*/true, bNearLowRig);
-                }
+                const double DistToFocusCm = double(FocusDistCm > 0.f ? FocusDistCm : 1e9f);
+                const bool bNearLowRig = (TvOut.ActiveShotType == ETourTvShotType::LowKerb
+                    || TvOut.ActiveShotType == ETourTvShotType::RearReceding)
+                    && (DistToFocusCm <= double(TourWeather::Constants::TvNearLowMaxDistCm));
+                TvWxSub->NotifyCameraFrame(
+                    TvOut.CamWorldPosCm, TvFov, TvOut.bCameraCutThisFrame,
+                    /*bInShowroom=*/false, /*bInCircuitShowcase=*/false, /*bTopDownShowcase=*/false,
+                    /*bIsHoodView=*/false, /*bIsTvBroadcast=*/true, bNearLowRig);
             }
         }
         Super::CalcCamera(DeltaTime, OutResult);
@@ -285,24 +289,28 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         const bool bFrozen = bPauseWorldActive || TourModeCameraInternal::IsStabilityOrFrozenSession() || (DeltaTime <= 0.f);
         const TourLookDev::FTourAtmosphereRecipe ActiveRecipe =
             FTourLookDev::BuildAtmosphereRecipe(ActiveTrackId(), ActiveAtmosphere, Settings.bClouds);
+        UWorld* ChaseWorld = GetWorld();
+        UTourWeatherSubsystem* ChaseWxSub = ChaseWorld ? ChaseWorld->GetSubsystem<UTourWeatherSubsystem>() : nullptr;
+        const float ChaseBaseBloom = ChaseWxSub
+            ? ChaseWxSub->ResolveLiveOnTrackBloomIntensity(ActiveRecipe.OnTrackBloomIntensity)
+            : ActiveRecipe.OnTrackBloomIntensity;
+        const int32 ActiveFgMult = FTourLookDev::GetActiveUpscalingState().FrameGenMultiplier;
         const TourCameraOptics::FCameraOpticalProfile ChaseProfile = TourCameraOptics::ResolveCameraOpticalProfile(
             TourModeCameraInternal::MapChaseViewToOpticalMode(Chase.View),
             ChaseFov,
             FocusDistCm,
             FocusSpeedMps,
             bFrozen,
-            Settings.Quality);
-        FTourLookDev::ApplyCameraOpticalProfile(Camera->PostProcessSettings, ChaseProfile, ActiveRecipe.OnTrackBloomIntensity);
-        if (UWorld* World = GetWorld())
+            Settings.Quality,
+            ActiveFgMult);
+        FTourLookDev::ApplyCameraOpticalProfile(Camera->PostProcessSettings, ChaseProfile, ChaseBaseBloom);
+        if (ChaseWxSub)
         {
-            if (UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>())
-            {
-                WxSub->NotifyCameraFrame(
-                    CamWorldPos, ChaseFov, Chase.bGlanceCut,
-                    /*bInShowroom=*/false, /*bInCircuitShowcase=*/false, /*bTopDownShowcase=*/false,
-                    /*bIsHoodView=*/(Chase.View == FTourChaseCamera::EView::Hood),
-                    /*bIsTvBroadcast=*/false, /*bTvNearLowRig=*/false);
-            }
+            ChaseWxSub->NotifyCameraFrame(
+                CamWorldPos, ChaseFov, Chase.bGlanceCut,
+                /*bInShowroom=*/false, /*bInCircuitShowcase=*/false, /*bTopDownShowcase=*/false,
+                /*bIsHoodView=*/(Chase.View == FTourChaseCamera::EView::Hood),
+                /*bIsTvBroadcast=*/false, /*bTvNearLowRig=*/false);
         }
     }
     else

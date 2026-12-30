@@ -1259,8 +1259,8 @@ def main():
             vectors={"BaseColor": (0.285, 0.278, 0.262)},
             scalars={"WaterStreakStrength": 0.84, "AgePatina": 0.56, "FootSplashStrength": 0.72, "ScuffStrength": 0.48})
     make_mi("MI_Suzuka_GlassParallax", m_glass,
-            vectors={"GlassTint": (0.018, 0.036, 0.056), "InteriorColor": (0.12, 0.13, 0.14)},
-            scalars={"InteriorLightScale": 0.36, "Roughness": 0.065, "InteriorDepthM": 3.4, "PaneWidthM": 2.4, "PaneHeightM": 3.0, "StyleMode": 2.0})
+            vectors={"GlassTint": (0.014, 0.030, 0.046), "InteriorColor": (0.12, 0.13, 0.14)},
+            scalars={"InteriorLightScale": 0.16, "Roughness": 0.065, "InteriorDepthM": 3.4, "PaneWidthM": 2.4, "PaneHeightM": 3.0, "StyleMode": 2.0})
     make_mi("MI_Suzuka_CrimsonAccent", m_arch,
             vectors={"BaseColor": (0.44, 0.026, 0.022)},
             scalars={"Roughness": 0.48, "Metallic": 0.06, "Specular": 0.44, "DetailTileM": 1.8, "NormalStrength": 0.62, "DetailRoughBase": 0.48, "RainGrimeStrength": 0.28, "BaseSplashStrength": 0.28, "BaseMossStrength": 0.06},

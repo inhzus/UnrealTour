@@ -39,6 +39,10 @@ namespace TourCameraOptics
 	inline constexpr float TvElevatedSweepMaxBlurPct       = 2.4f;          // % viewport width cap
 	inline constexpr float DefaultPerObjectBlurSize        = 0.5f;          // UE default per-object velocity threshold
 	inline constexpr float MinMotionBlurSpeedMps           = 1.0f;          // m/s, below this stationary speed blur = 0
+	// Visuals 3.1A: DLSS-G Frame Generation shutter scaling (shortens exposure so optical-flow
+	// synthesized intermediate frames avoid double-blurring high-speed trackside features, +0.00 ms).
+	inline constexpr float FrameGen2xShutterScale          = 0.65f;         // 2x DLSS-G Frame Generation
+	inline constexpr float FrameGen3x4xShutterScale        = 0.50f;         // 3x / 4x Multi-Frame Generation
 
 	// =========================================================================
 	// 2. Full-Frame 35 mm Telephoto Optics & Conservative Broadcast DoF
@@ -166,6 +170,20 @@ namespace TourCameraOptics
 		return FMath::Clamp(ShutterSpeedSec * TargetFps, 0.0f, 1.0f);
 	}
 
+	// Visuals 3.1A: Pure DLSS-G Frame Generation shutter multiplier (1.0x off, 0.65x @ 2x, 0.50x @ 3x/4x).
+	inline constexpr float ComputeFrameGenShutterScale(int32 FrameGenMultiplier)
+	{
+		if (FrameGenMultiplier >= 3)
+		{
+			return FrameGen3x4xShutterScale;
+		}
+		if (FrameGenMultiplier == 2)
+		{
+			return FrameGen2xShutterScale;
+		}
+		return 1.0f;
+	}
+
 	// Smooth physical angular-velocity wheel-blur blend [0..1] across [22..95] rad/s.
 	inline float ComputeWheelBlurAlpha(float AbsOmegaRadS)
 	{
@@ -197,14 +215,16 @@ namespace TourCameraOptics
 		return FMath::Lerp(RawDeltaDeg, SafeSign * ClampedAbs, BlurAlpha);
 	}
 
-	// Evaluates the physical optical profile for the active camera mode, FOV, target distance, and speed.
+	// Evaluates the physical optical profile for the active camera mode, FOV, target distance, speed,
+	// and active DLSS-G Frame Generation multiplier (0/1 = native, 2 = 2x FG, 3/4 = 3x/4x MFG).
 	inline FCameraOpticalProfile ResolveCameraOpticalProfile(
 		ECameraOpticalMode Mode,
 		float HorizontalFovDeg,
 		float FocusDistanceCm,
 		float FocusSpeedMps,
 		bool bFrozenOrStability,
-		TourSettings::EQualityPreset Quality = TourSettings::EQualityPreset::Epic)
+		TourSettings::EQualityPreset Quality = TourSettings::EQualityPreset::Epic,
+		int32 FrameGenMultiplier = 0)
 	{
 		FCameraOpticalProfile Out;
 		Out.Mode = Mode;
@@ -289,9 +309,10 @@ namespace TourCameraOptics
 
 		if (bQualityAllowsBlur && SpeedGate > 1.e-4f)
 		{
-			Out.ShutterSpeedSec = BaseShutterSec * SpeedGate;
+			const float FgScale = ComputeFrameGenShutterScale(FrameGenMultiplier);
+			Out.ShutterSpeedSec = BaseShutterSec * SpeedGate * FgScale;
 			Out.MotionBlurAmount = ComputeMotionBlurAmountFromShutter(Out.ShutterSpeedSec, MotionBlurTargetFps);
-			Out.MotionBlurMaxPct = BaseMaxPct;
+			Out.MotionBlurMaxPct = BaseMaxPct * FgScale;
 		}
 
 		// Focal-length-coupled conservative TV telephoto Depth of Field:

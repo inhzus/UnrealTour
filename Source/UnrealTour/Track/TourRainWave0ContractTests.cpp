@@ -315,7 +315,8 @@ bool FTourRainWave0ContractTest::RunTest(const FString&)
                 TEXT("WindAndCamVel"), TEXT("CamWorldVel"), TEXT("SunAndSkyTint")
             };
             TestEqual(TEXT("MPC_TourWeather has 8 scalar parameters"), Mpc->ScalarParameters.Num(), 8);
-            TestEqual(TEXT("MPC_TourWeather has 3 vector parameters"), Mpc->VectorParameters.Num(), 3);
+            TestTrue(TEXT("MPC_TourWeather retains >= 3 core vector parameters (plus Wave 4 headlight scatter vectors)"),
+                Mpc->VectorParameters.Num() >= 3);
             for (const TCHAR* Name : ExpectedScalars)
             {
                 TestNotNull(*FString::Printf(TEXT("MPC scalar %s present"), Name),

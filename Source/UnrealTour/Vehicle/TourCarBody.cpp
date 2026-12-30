@@ -2482,14 +2482,17 @@ void ATourCarBody::SetWeatherLightingState(
 		AppliedCarSpeedMps = FMath::Clamp(InCarSpeedMps, 0.0f, 120.0f);
 	}
 
-	// 0. Item 458 M2: Push live per-car CarSpeedMps onto Paint & Glass MIDs when wet/raining so side panels
-	//    and windows stream diagonal airflow rivulets at each car's true physical speed (0 change when dry).
-	if (!bSuppressed && InCarSpeedMps >= 0.0f && (EffRainLight > 0.1f || EffBoost > 1.05f))
+	// 0. Item 458 M2 + Visuals 3.1A fix: Push live per-car CarSpeedMps onto Paint & Glass MIDs when
+	//    wet/raining so side panels and windows stream diagonal airflow rivulets at each car's true
+	//    physical speed (tracks AppliedWetMidCarSpeedMps separately from AppliedCarSpeedMps so the
+	//    dirty check is never defeated by the stint-wear speed cache above; 0 change when dry).
+	if (!bSuppressed && InCarSpeedMps >= 0.0f && (bWetRoad || EffRainLight > 0.1f || EffBoost > 1.05f))
 	{
 		const float SafeSpeed = FMath::Clamp(InCarSpeedMps, 0.0f, 120.0f);
-		if (!FMath::IsNearlyEqual(AppliedCarSpeedMps, SafeSpeed, 0.35f))
+		if (!FMath::IsNearlyEqual(AppliedWetMidCarSpeedMps, SafeSpeed, 0.35f))
 		{
-			AppliedCarSpeedMps = SafeSpeed;
+			AppliedWetMidCarSpeedMps = SafeSpeed;
+			++CarSpeedMidParamWriteCount;
 			if (PaintMaterial)
 			{
 				PaintMaterial->SetScalarParameterValue(TEXT("CarSpeedMps"), SafeSpeed);

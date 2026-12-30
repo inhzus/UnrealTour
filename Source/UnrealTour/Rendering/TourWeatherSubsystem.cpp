@@ -2598,11 +2598,16 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 	VisualState.WindVelocityMps = EvaluateWindGust(VisualState.WeatherTimeS, VisualState.RainIntensity, Seed, GustAlpha);
 	VisualState.WindGustAlpha = GustAlpha;
 
-	// Interpolate atmosphere recipe continuously during dynamic weather transitions.
-	const TourLookDev::FTourAtmosphereRecipe RecipeA =
-		FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, ActiveAtmos.TimeOfDay, Phase.FromState, bCloudsVisible);
-	const TourLookDev::FTourAtmosphereRecipe RecipeB =
-		FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, ActiveAtmos.TimeOfDay, Phase.ToState, bCloudsVisible);
+	// Interpolate atmosphere recipe continuously during dynamic weather transitions
+	// (respecting custom solar arc overrides if active).
+	const TourLookDev::FTourAtmosphereRecipe RecipeA = ActiveAtmos.bUseCustomSolarArc
+		? FTourLookDev::BuildAtmosphereRecipeForSolarArc(
+			CircuitId, ActiveAtmos.SolarElevationDeg, ActiveAtmos.SolarAzimuthDeg, Phase.FromState, bCloudsVisible)
+		: FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, ActiveAtmos.TimeOfDay, Phase.FromState, bCloudsVisible);
+	const TourLookDev::FTourAtmosphereRecipe RecipeB = ActiveAtmos.bUseCustomSolarArc
+		? FTourLookDev::BuildAtmosphereRecipeForSolarArc(
+			CircuitId, ActiveAtmos.SolarElevationDeg, ActiveAtmos.SolarAzimuthDeg, Phase.ToState, bCloudsVisible)
+		: FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, ActiveAtmos.TimeOfDay, Phase.ToState, bCloudsVisible);
 	const TourLookDev::FTourAtmosphereRecipe LiveRecipe =
 		FTourLookDev::LerpAtmosphereRecipe(RecipeA, RecipeB, Phase.BlendAlpha);
 
@@ -2624,6 +2629,7 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 
 	VisualState.AmbientTempC = LiveRecipe.AmbientTempC;
 	VisualState.TrackTempC = LiveRecipe.TrackTempC;
+	VisualState.LiveOnTrackBloomIntensity = LiveRecipe.OnTrackBloomIntensity;
 	VisualState.SunAndSkyTint = ComputeSunAndSkyTint(LiveRecipe, VisualState.RainIntensity);
 	if (VisualState.LightningFlashAlpha > 1.e-4f)
 	{

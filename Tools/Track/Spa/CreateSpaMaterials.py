@@ -14,6 +14,7 @@ Run as an Unreal Python commandlet:
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 import unreal as u
@@ -152,6 +153,8 @@ build_road_asphalt_material(
     tex,
     core,
 )
+if os.environ.get("TOUR_ASPHALT_ONLY") == "1":
+    sys.exit(0)
 
 # 2. M_SpaKerb — Classic Spa FIA Red-Yellow painted concrete kerbs (with UV3 slope fix)
 build_kerb_material(

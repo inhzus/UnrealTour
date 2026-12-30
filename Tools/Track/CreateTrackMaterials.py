@@ -14,6 +14,7 @@ Run with UnrealEditor-Cmd -run=pythonscript -script=<abs>/Tools/Track/CreateTrac
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 import unreal as u
@@ -123,6 +124,8 @@ build_silverstone_circuit_material(
     t_astro_orm=t_astro_orm,
     t_conc_norm=t_conc_norm,
 )
+if os.environ.get("TOUR_ASPHALT_ONLY") == "1":
+    sys.exit(0)
 
 
 # ==============================================================================

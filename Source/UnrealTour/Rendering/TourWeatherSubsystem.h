@@ -201,6 +201,8 @@ namespace TourWeather
 
 		float AmbientTempC        = 25.0f;
 		float TrackTempC          = 35.0f;
+		// Visuals 3.1A: Live interpolated OnTrackBloomIntensity cached from LiveRecipe during dynamic weather.
+		float LiveOnTrackBloomIntensity = -1.0f;
 
 		// Item 458 M8: Dynamic wind gust & subtle distant in-cloud lightning + thunder state:
 		float WindGustAlpha       = 0.0f;  // [0..1]
@@ -493,6 +495,14 @@ public:
 		bool bTvNearLowRig);
 
 	const TourWeather::FTourWeatherVisualState& GetVisualState() const { return VisualState; }
+	// Visuals 3.1A: Returns live interpolated bloom intensity during active dynamic weather transitions
+	// (falling back cleanly to the static recipe baseline when inactive or before first tick).
+	float ResolveLiveOnTrackBloomIntensity(float StaticFallbackBloom) const
+	{
+		return (VisualState.bDynamicActive && VisualState.LiveOnTrackBloomIntensity >= 0.0f)
+			? VisualState.LiveOnTrackBloomIntensity
+			: StaticFallbackBloom;
+	}
 	ATourRainVolumeActor* GetRainVolumeActor() const { return RainVolume.Get(); }
 	UMaterialInstanceDynamic* GetRainLensMID() const { return RainLensMID.Get(); }
 	int32 GetSkyRecaptureCount() const { return SkyRecaptureCount; }

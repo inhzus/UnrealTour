@@ -255,6 +255,9 @@ public:
 	void SetBrakeDust01(float Dust);
 	float GetBrakeDust01() const { return BrakeDust01; }
 	void ResetStintWear();
+	// Visuals 3.1A: Diagnostic getters verifying live wet CarSpeedMps MID propagation.
+	float GetAppliedWetMidCarSpeedMps() const { return AppliedWetMidCarSpeedMps; }
+	uint64 GetCarSpeedMidParamWriteCount() const { return CarSpeedMidParamWriteCount; }
 	// Main-menu / grid paint selection: applies full Wave B dual-path descriptor (RaceLivery,
 	// Clean UV0 4-Channel PaintMask FactoryPaint/MinimalistStripe, clean OEM glass sunstrip,
 	// or SU7 Ultra stripe-delete / custom stripe / curated caliper finish).
@@ -349,6 +352,8 @@ private:
 	bool bHasPrevContactAOLoc = false;
 	float LastContactAOStrength = -1.f;
 	float AppliedCarSpeedMps = -2.f;
+	float AppliedWetMidCarSpeedMps = -2.f;
+	uint64 CarSpeedMidParamWriteCount = 0;
 	int32 GlassSlotIndex = INDEX_NONE;
 	ERivalDetailTier DetailTier = ERivalDetailTier::HeroClose;
 	bool bShellRayTracingEnabled = true;

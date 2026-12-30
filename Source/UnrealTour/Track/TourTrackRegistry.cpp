@@ -308,8 +308,9 @@ namespace
         D.Atmosphere.SunYawDeg = -58.f;
         D.Atmosphere.SunIntensityLux = 11.0f;
         D.Atmosphere.SunTint = TourCircuit::TrackPalette::SpaSunTint;
-        D.Atmosphere.FogDensity = 0.0019f;
-        D.Atmosphere.FogHeightFalloff = 0.22f;
+        D.Atmosphere.FogDensity = 0.0020f;
+        D.Atmosphere.FogHeightFalloff = 0.14f;
+        D.Atmosphere.FogBaseHeightCm = 3200.0f; // +32 m Ardennes valley mid-floor (Spa spans 0..102.2 m, mean 44.6 m)
         D.Atmosphere.CloudCoverage = 0.46f;
         D.Atmosphere.SkyIntensity = 1.0f;
         D.Atmosphere.MorningSunPitchDeg = -15.5f;
@@ -321,16 +322,26 @@ namespace
         D.Atmosphere.DuskSunPitchDeg = -9.0f;
         D.Atmosphere.DuskSunYawDeg = -134.0f;
         D.Atmosphere.DuskSunIntensityLux = 7.9f;
-        D.Atmosphere.BaseFogStartDistanceCm = 26000.0f;
-        D.Atmosphere.BaseFogMaxOpacity = 0.24f;
-        D.Atmosphere.BaseAerialViewDistanceScale = 0.95f;
+        D.Atmosphere.BaseFogStartDistanceCm = 24000.0f;
+        D.Atmosphere.BaseFogMaxOpacity = 0.25f;
+        D.Atmosphere.BaseAerialViewDistanceScale = 1.05f;
         D.Atmosphere.BaseAerialStartDepthKm = 0.14f;
-        D.Atmosphere.BaseMieScatteringScale = 0.0018f;
+        D.Atmosphere.BaseMieScatteringScale = 0.0021f;
         D.Atmosphere.BaseSkyLightIntensity = 1.50f;
         D.Atmosphere.DriveShadowDistanceCm = 22000.0f;
-        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SilverstoneSkyLum;
+        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SpaSkyLum;
+        D.Atmosphere.bOverrideDuskTints = true;
+        D.Atmosphere.DuskSunTint = FLinearColor(1.0f, 0.76f, 0.52f);
+        D.Atmosphere.DuskSkyLuminance = FLinearColor(0.86f, 0.91f, 1.06f);
+        D.Atmosphere.DuskHighlightTint = FLinearColor(1.030f, 0.990f, 0.950f, 1.0f);
+        D.Atmosphere.DuskExposureBiasAdjust = 0.06f;       // +0.22/+0.24 EV Ardennes pine-valley Dusk balance (<= 0.24 ceiling)
+        D.Atmosphere.DuskLocalExposureShadowScale = 0.94f; // Preserves Eau Rouge / Kemmel spruce shadow legibility
         D.Atmosphere.PhysicalGroundAlbedo = FLinearColor(0.142f, 0.152f, 0.132f); // Ardennes dark shale + conifer forest
         D.Atmosphere.AtmosphericTurbidity = 0.228f;
+        D.Atmosphere.OnTrackAutoExposureSpeedUp = 2.0f;    // Ardennes forest-canyon anti-pumping speeds
+        D.Atmosphere.OnTrackAutoExposureSpeedDown = 1.1f;
+        D.Atmosphere.OnTrackAutoExposureMinBrightness = -0.60f;
+        D.Atmosphere.OnTrackAutoExposureMaxBrightness = 0.55f;
 
         // [0] Orbit: Eau Rouge / Raidillon steep 16.8% uphill showcase (s = 896 m)
         D.ShowcaseCameras[0].TargetCm = FVector(-43000.0, -77800.0, 1200.0);
@@ -540,8 +551,8 @@ namespace
         D.Atmosphere.SunYawDeg = -52.f;
         D.Atmosphere.SunIntensityLux = 11.4f;
         D.Atmosphere.SunTint = TourCircuit::TrackPalette::SuzukaSunTint;
-        D.Atmosphere.FogDensity = 0.0015f;
-        D.Atmosphere.FogHeightFalloff = 0.24f;
+        D.Atmosphere.FogDensity = 0.00175f; // Coastal Ise Bay humidity haze
+        D.Atmosphere.FogHeightFalloff = 0.22f;
         D.Atmosphere.CloudCoverage = 0.35f;
         D.Atmosphere.SkyIntensity = 1.05f;
         D.Atmosphere.MorningSunPitchDeg = -18.0f;
@@ -553,16 +564,28 @@ namespace
         D.Atmosphere.DuskSunPitchDeg = -10.5f;
         D.Atmosphere.DuskSunYawDeg = -130.0f;
         D.Atmosphere.DuskSunIntensityLux = 8.2f;
-        D.Atmosphere.BaseFogStartDistanceCm = 26000.0f;
-        D.Atmosphere.BaseFogMaxOpacity = 0.20f;
-        D.Atmosphere.BaseAerialViewDistanceScale = 0.90f;
+        D.Atmosphere.BaseFogStartDistanceCm = 24000.0f;
+        D.Atmosphere.BaseFogMaxOpacity = 0.23f;
+        D.Atmosphere.BaseAerialViewDistanceScale = 1.02f;
         D.Atmosphere.BaseAerialStartDepthKm = 0.14f;
-        D.Atmosphere.BaseMieScatteringScale = 0.0014f;
+        D.Atmosphere.BaseMieScatteringScale = 0.0019f;
         D.Atmosphere.BaseSkyLightIntensity = 1.52f;
         D.Atmosphere.DriveShadowDistanceCm = 24000.0f;
-        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::MonzaSkyLum;
+        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SuzukaSkyLum;
+        D.Atmosphere.bOverrideMorningTints = true;
+        D.Atmosphere.MorningSunTint = FLinearColor(1.0f, 0.93f, 0.82f);
+        D.Atmosphere.MorningSkyLuminance = FLinearColor(0.96f, 1.01f, 1.08f);
+        D.Atmosphere.MorningHighlightTint = FLinearColor(1.022f, 0.996f, 0.962f, 1.0f);
+        D.Atmosphere.bOverrideDuskTints = true;
+        D.Atmosphere.DuskSunTint = FLinearColor(1.0f, 0.73f, 0.47f);
+        D.Atmosphere.DuskSkyLuminance = FLinearColor(0.85f, 0.89f, 1.05f);
+        D.Atmosphere.DuskHighlightTint = FLinearColor(1.032f, 0.985f, 0.938f, 1.0f);
         D.Atmosphere.PhysicalGroundAlbedo = FLinearColor(0.172f, 0.160f, 0.138f); // Mie autumn gravel + crisp tarmac
-        D.Atmosphere.AtmosphericTurbidity = 0.205f;
+        D.Atmosphere.AtmosphericTurbidity = 0.222f; // Humid Pacific coastal Mie scattering
+        D.Atmosphere.OnTrackAutoExposureSpeedUp = 1.7f;    // Suzuka Crossover underpass anti-flash speeds
+        D.Atmosphere.OnTrackAutoExposureSpeedDown = 1.0f;
+        D.Atmosphere.OnTrackAutoExposureMinBrightness = -0.68f;
+        D.Atmosphere.OnTrackAutoExposureMaxBrightness = 0.55f;
 
         // [0] Orbit: Inward-looking Main Straight, FIA Pit Complex & Suzuka Ferris Wheel
         // (faces inward across autumn Suzuka hillsides so zero outer terrain edge is ever visible).
@@ -800,6 +823,15 @@ namespace
         D.Atmosphere.bOverrideNoonTints = true;
         D.Atmosphere.NoonSunTint = TourCircuit::TrackPalette::MonzaNoonSunTint;
         D.Atmosphere.NoonSkyLightTint = TourCircuit::TrackPalette::MonzaNoonSkyTint;
+        D.Atmosphere.bOverrideMorningTints = true;
+        D.Atmosphere.MorningSunTint = FLinearColor(1.0f, 0.905f, 0.775f);         // Warm Lombardy late-summer sunrise
+        D.Atmosphere.MorningSkyLuminance = FLinearColor(0.98f, 1.00f, 1.04f);
+        D.Atmosphere.MorningHighlightTint = FLinearColor(1.032f, 0.996f, 0.942f, 1.0f);
+        D.Atmosphere.bOverrideDuskTints = true;
+        D.Atmosphere.DuskSunTint = FLinearColor(1.0f, 0.715f, 0.435f);            // Warm Lombardy golden-hour sunset
+        D.Atmosphere.DuskSkyLuminance = FLinearColor(0.89f, 0.87f, 0.99f);
+        D.Atmosphere.DuskHighlightTint = FLinearColor(1.048f, 0.985f, 0.915f, 1.0f);
+        D.Atmosphere.DuskExposureBiasAdjust = 0.04f;                              // Gentle Parco di Monza canopy lift (<= 0.24 ceiling)
         D.Atmosphere.bOverrideLowerHemisphereTint = true;
         D.Atmosphere.LowerHemisphereTint = TourCircuit::TrackPalette::MonzaLowerHemiTint;
         D.Atmosphere.PhysicalGroundAlbedo = TourCircuit::TrackPalette::MonzaLowerHemiTint; // Parco di Monza woodland bounce

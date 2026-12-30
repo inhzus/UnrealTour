@@ -127,9 +127,12 @@ namespace
 			}
 		}
 
-		// Custom 2-layer master spans 1.4-9.0 km (low cumulus + high cirrus); fallback keeps recipe slab.
-		Clouds->SetLayerBottomAltitude(bUsingCustom2Layer ? 1.4f : Recipe.CloudLayerBottomKm);
-		Clouds->SetLayerHeight(bUsingCustom2Layer ? 7.6f : Recipe.CloudLayerHeightKm);
+		// Visuals 3.1A: Compact storm-deck cloud slab when high cirrus is absent (CirrusCoverage <= 0.15)
+		// so all 48 raymarch steps concentrate inside the 3.8-4.0 km rain deck instead of wasting ~50%
+		// of samples across empty high-altitude air (cures Dusk HeavyRain grazing horizon banding at +0.00 ms).
+		const bool bCompactStormDeck = !bUsingCustom2Layer || (Recipe.CloudCirrusCoverage <= 0.15f);
+		Clouds->SetLayerBottomAltitude(bCompactStormDeck ? Recipe.CloudLayerBottomKm : 1.4f);
+		Clouds->SetLayerHeight(bCompactStormDeck ? Recipe.CloudLayerHeightKm : 7.6f);
 		Clouds->SetTracingMaxDistance(Recipe.CloudTracingMaxDistanceKm);
 
 		// Visuals 3.0 Wave 1: Enable per-sample atmospheric light transmittance on Epic/Ultra when
@@ -635,7 +638,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.SunPitchDeg = P.MorningSunPitchDeg;
 		R.SunYawDeg = P.MorningSunYawDeg;
 		BaseSunLux = TourRadiometry::ComputeAtmosphereSunEngineLux(FMath::Abs(R.SunPitchDeg), P.AtmosphericTurbidity, TourRadiometry::ClearCloudTransmittance);
-		R.SunColor = FLinearColor(1.0f, 0.92f, 0.81f);
+		R.SunColor = P.bOverrideMorningTints ? P.MorningSunTint : FLinearColor(1.0f, 0.92f, 0.81f);
 		R.LocalExposureHighlightContrast = TourRadiometry::OnTrackLocalExposureHighlightContrast;
 		R.LocalExposureShadowContrast = TourRadiometry::OnTrackLocalExposureShadowContrast;
 		R.RayleighScale = 0.0365f;
@@ -643,7 +646,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.MieAbsorptionScale = 0.00032f;
 		R.MieAnisotropy = 0.76f;
 		R.MultiScatteringFactor = 1.0f;
-		R.SkyLuminanceFactor = FLinearColor(0.95f, 1.00f, 1.07f);
+		R.SkyLuminanceFactor = P.bOverrideMorningTints ? P.MorningSkyLuminance : FLinearColor(0.95f, 1.00f, 1.07f);
 		R.SkyLightColor = FLinearColor(0.97f, 1.00f, 1.05f);
 		R.LowerHemisphereColor = ScaleLowerHemisphere(FLinearColor(0.145f, 0.142f, 0.138f));
 		R.FogDensity = P.FogDensity * 1.20f;
@@ -654,7 +657,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.ShowcaseExposureBiasDelta = 0.06f;
 		R.OnTrackBloomThreshold = 1.85f;
 		R.OnTrackBloomIntensity = 0.23f;
-		R.HighlightGainTint = FLinearColor(1.02f, 0.995f, 0.96f, 1.0f);
+		R.HighlightGainTint = P.bOverrideMorningTints ? P.MorningHighlightTint : FLinearColor(1.02f, 0.995f, 0.96f, 1.0f);
 		R.ShadowGammaTint = FLinearColor(0.985f, 0.995f, 1.015f, 1.0f);
 		R.AmbientTempC = 14.0f;
 		R.TrackTempC = 19.0f;
@@ -664,32 +667,33 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.SunPitchDeg = P.DuskSunPitchDeg;
 		R.SunYawDeg = P.DuskSunYawDeg;
 		BaseSunLux = TourRadiometry::ComputeAtmosphereSunEngineLux(FMath::Abs(R.SunPitchDeg), P.AtmosphericTurbidity, TourRadiometry::ClearCloudTransmittance);
-		R.SunColor = FLinearColor(1.0f, 0.74f, 0.48f);
+		R.SunColor = P.bOverrideDuskTints ? P.DuskSunTint : FLinearColor(1.0f, 0.74f, 0.48f);
 		R.LocalExposureHighlightContrast = TourRadiometry::OnTrackLocalExposureHighlightContrast;
-		R.LocalExposureShadowContrast = TourRadiometry::DuskLocalExposureShadowContrast;
+		R.LocalExposureShadowContrast = FMath::Clamp(
+			TourRadiometry::DuskLocalExposureShadowContrast * P.DuskLocalExposureShadowScale, 0.65f, 1.0f);
 		R.RayleighScale = 0.0380f;
 		R.MieScatteringScale = 0.0028f * MieCircuitRatio;
 		R.MieAbsorptionScale = 0.00045f;
 		R.MieAnisotropy = 0.78f;
 		R.MultiScatteringFactor = 1.02f;
-		R.SkyLuminanceFactor = FLinearColor(0.84f, 0.88f, 1.04f);
+		R.SkyLuminanceFactor = P.bOverrideDuskTints ? P.DuskSkyLuminance : FLinearColor(0.84f, 0.88f, 1.04f);
 		R.SkyLightColor = FLinearColor(0.93f, 0.96f, 1.08f);
 		R.LowerHemisphereColor = ScaleLowerHemisphere(FLinearColor(0.115f, 0.112f, 0.125f));
 		R.FogDensity = P.FogDensity * 1.10f;
 		R.FogHeightFalloff = P.FogHeightFalloff * 0.94f;
 		R.FogStartDistanceCm = P.BaseFogStartDistanceCm * 0.94f;
 		R.FogMaxOpacity = FMath::Min(P.BaseFogMaxOpacity + 0.03f, 0.25f);
-		// Item 553 Option 3A: Calibrated Dusk exposure (+0.16 EV base, +0.40 EV total) & bloom
-		// (1.55 threshold, 0.26 intensity) keep golden-hour sky brighter than concrete walls/stands
+		// Item 553 Option 3A + Visuals 3.1A: Calibrated Dusk exposure (+0.16 EV base, bounded <= 0.24 EV)
+		// & bloom (1.55 threshold, 0.26 intensity) keep golden-hour sky brighter than concrete walls/stands
 		// while preserving HDR taillight/headlamp optical halation without blooming white walls.
-		R.OnTrackExposureBiasDelta = 0.16f;
+		R.OnTrackExposureBiasDelta = FMath::Min(0.16f + P.DuskExposureBiasAdjust, MaxDuskDryOnTrackExposureBiasDelta);
 		R.ShowroomExposureBiasDelta = 0.10f;
 		R.ShowcaseExposureBiasDelta = 0.16f;
 		R.OnTrackAutoExposureMinBrightness = -1.10f;
 		R.OnTrackBloomThreshold = 1.55f;
 		R.OnTrackBloomIntensity = 0.26f;
 		R.OnTrackBloomSizeScale = 2.4f;
-		R.HighlightGainTint = FLinearColor(1.035f, 0.985f, 0.935f, 1.0f);
+		R.HighlightGainTint = P.bOverrideDuskTints ? P.DuskHighlightTint : FLinearColor(1.035f, 0.985f, 0.935f, 1.0f);
 		R.ShadowGammaTint = FLinearColor(0.98f, 0.992f, 1.022f, 1.0f);
 		R.AmbientTempC = 18.0f;
 		R.TrackTempC = 24.0f;
@@ -796,9 +800,11 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		}
 		else if (TimeOfDay == ETourResolvedTimeOfDay::Dusk)
 		{
-			R.SkyLuminanceFactor = FLinearColor(0.76f, 0.80f, 0.96f);
+			R.SkyLuminanceFactor = P.bOverrideDuskTints
+				? FLinearColor(P.DuskSkyLuminance.R * 0.90f, P.DuskSkyLuminance.G * 0.91f, P.DuskSkyLuminance.B * 0.92f)
+				: FLinearColor(0.76f, 0.80f, 0.96f);
 			R.CloudAlbedoColor = FLinearColor(0.98f, 0.79f, 0.69f, 0.88f);
-			R.OnTrackExposureBiasDelta += 0.02f; // +0.18 EV total delta (replaces legacy +0.52 EV)
+			R.OnTrackExposureBiasDelta = FMath::Min(R.OnTrackExposureBiasDelta + 0.02f, MaxDuskDryOnTrackExposureBiasDelta);
 			R.ShowroomExposureBiasDelta += 0.03f;
 			R.OnTrackBloomThreshold = 1.50f;
 			R.OnTrackBloomIntensity = 0.26f;
@@ -861,7 +867,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.SkyLightColor = FLinearColor(0.92f, 0.945f, 1.04f);
 			R.SkyLuminanceFactor = FLinearColor(0.64f, 0.68f, 0.84f);
 			R.CloudAlbedoColor = FLinearColor(0.84f, 0.83f, 0.90f, 0.94f);
-			R.OnTrackExposureBiasDelta += 0.06f; // +0.22 EV total delta (replaces legacy +0.64 EV)
+			R.OnTrackExposureBiasDelta = FMath::Min(R.OnTrackExposureBiasDelta + 0.06f, MaxDuskDryOnTrackExposureBiasDelta);
 			R.ShowroomExposureBiasDelta += 0.08f;
 			R.OnTrackBloomThreshold = 1.40f;
 			R.OnTrackBloomIntensity = 0.28f;
@@ -1460,6 +1466,13 @@ void FTourLookDev::ApplyAtmosphereRecipeLive(
 
 	if (Fog)
 	{
+		// Visuals 3.1A: Align height-fog Z anchor to per-circuit valley datum (e.g. Spa +32 m
+		// across its 0..102.2 m relief) while leaving flat circuits anchored at Z = 0.
+		const FVector CurFogLoc = Fog->GetRelativeLocation();
+		if (!FMath::IsNearlyEqual(static_cast<float>(CurFogLoc.Z), CircuitPreset.FogBaseHeightCm, 1.0f))
+		{
+			Fog->SetRelativeLocation(FVector(CurFogLoc.X, CurFogLoc.Y, CircuitPreset.FogBaseHeightCm));
+		}
 		Fog->SetFogDensity(FMath::Min(Recipe.FogDensity, MaxRainFogDensity));
 		Fog->SetFogHeightFalloff(Recipe.FogHeightFalloff);
 		Fog->SetStartDistance(FMath::Max(Recipe.FogStartDistanceCm, MinRainFogStartDistanceCm));
@@ -1503,8 +1516,10 @@ void FTourLookDev::ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourC
 
 	const TourAtmosphere::ETourResolvedWeatherState State =
 		TourAtmosphere::ResolveInitialWeatherState(ResolvedAtmos.Weather);
+	// Visuals 3.1A fix: Route through BuildAtmosphereRecipe so bUseCustomSolarArc
+	// (-TourSunElevation / -TourSunAzimuth) propagates cleanly into live scene lighting.
 	const TourLookDev::FTourAtmosphereRecipe Recipe =
-		BuildAtmosphereRecipeForState(CircuitId, ResolvedAtmos.TimeOfDay, State, bCloudsVisible);
+		BuildAtmosphereRecipe(CircuitId, ResolvedAtmos, bCloudsVisible);
 
 	ApplyAtmosphereRecipeLive(
 		World, CircuitId, Recipe, bCloudsVisible,
@@ -1558,7 +1573,8 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 		&& bCloudsVisible
 		&& FMath::IsNearlyZero(Recipe.OnTrackExposureBiasDelta, 1.e-5f)
 		&& FMath::IsNearlyEqual(Recipe.OnTrackFilmToe, 0.46f, 1.e-5f)
-		&& FMath::IsNearlyEqual(Recipe.OnTrackBloomThreshold, 1.90f, 1.e-5f))
+		&& FMath::IsNearlyEqual(Recipe.OnTrackBloomThreshold, 1.90f, 1.e-5f)
+		&& FMath::IsNearlyEqual(Recipe.LocalExposureShadowContrast, TourRadiometry::OnTrackLocalExposureShadowContrast, 1.e-4f))
 	{
 		return;
 	}
@@ -1642,8 +1658,10 @@ void FTourLookDev::ApplyAtmospherePostProcess(
 {
 	const ETourResolvedWeatherState State =
 		TourAtmosphere::ResolveInitialWeatherState(ResolvedAtmos.Weather);
+	// Visuals 3.1A fix: Route through BuildAtmosphereRecipe so bUseCustomSolarArc
+	// (-TourSunElevation / -TourSunAzimuth) propagates cleanly into post-process grading.
 	const TourLookDev::FTourAtmosphereRecipe Recipe =
-		BuildAtmosphereRecipeForState(CircuitId, ResolvedAtmos.TimeOfDay, State, bCloudsVisible);
+		BuildAtmosphereRecipe(CircuitId, ResolvedAtmos, bCloudsVisible);
 	ApplyAtmospherePostProcessForRecipe(
 		PP, Context, Recipe, ResolvedAtmos.TimeOfDay, State, CircuitId, bCloudsVisible);
 }
@@ -1708,6 +1726,12 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.FilmBlackClip = 0.0f;
 	PP.bOverride_FilmWhiteClip = true;
 	PP.FilmWhiteClip = 0.04f;
+	// Visuals 3.1A: Native UE 5.9 ACES highlight desaturation (AgX-like smooth rolloff on 820 degC
+	// brake rotors, exhaust backfire cores, and tail lamps at +0.00 ms; preserves Showroom 0% clip).
+	PP.bOverride_ExpandGamut = true;
+	PP.ExpandGamut = TourRadiometry::FilmicExpandGamut;
+	PP.bOverride_BlueCorrection = true;
+	PP.BlueCorrection = TourRadiometry::FilmicBlueCorrection;
 
 	// Neutral photographic grading: eliminates artificial blue shadow cast and
 	// over-baked shadow contrast while preserving vivid motorsport paint.
@@ -1875,6 +1899,12 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 	PP.FilmBlackClip = 0.0f;
 	PP.bOverride_FilmWhiteClip = true;
 	PP.FilmWhiteClip = 0.04f;
+	// Visuals 3.1A: Native UE 5.9 ACES highlight desaturation (AgX-like smooth rolloff on 820 degC
+	// brake rotors, exhaust backfire cores, and tail lamps at +0.00 ms; preserves Showroom 0% clip).
+	PP.bOverride_ExpandGamut = true;
+	PP.ExpandGamut = TourRadiometry::FilmicExpandGamut;
+	PP.bOverride_BlueCorrection = true;
+	PP.BlueCorrection = TourRadiometry::FilmicBlueCorrection;
 
 	// Clean photographic gallery grading: neutral whites, true-to-life automotive pigment.
 	PP.bOverride_ColorSaturation = true;

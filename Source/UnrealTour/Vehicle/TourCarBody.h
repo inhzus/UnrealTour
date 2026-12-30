@@ -245,6 +245,16 @@ public:
 	void SetBrakeDiscTempC(int32 Corner, float TempC);
 	void SetBrakeDiscTempsC(const float (&TempC)[4]);
 	float GetBrakeDiscTempNorm(int32 Corner) const;
+
+	// Visuals 3.0 Wave 3: Rotating wheel-blur disc inspection & Wave 4 progressive race-stint grime/brake dust
+	// (strictly 0.0 in Showroom & RenderStability).
+	UProceduralMeshComponent* GetWheelBlurDiscComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? WheelBlurDiscs[Index].Get() : nullptr; }
+	float GetWheelBlurAlpha(int32 Corner) const;
+	void SetStintGrime01(float Grime);
+	float GetStintGrime01() const { return StintGrime01; }
+	void SetBrakeDust01(float Dust);
+	float GetBrakeDust01() const { return BrakeDust01; }
+	void ResetStintWear();
 	// Main-menu / grid paint selection: applies full Wave B dual-path descriptor (RaceLivery,
 	// Clean UV0 4-Channel PaintMask FactoryPaint/MinimalistStripe, clean OEM glass sunstrip,
 	// or SU7 Ultra stripe-delete / custom stripe / curated caliper finish).
@@ -299,9 +309,13 @@ private:
 	void EnsureRivalHeadlightHalos();
 	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1, bool bEnableWheelShadows = true);
 	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
+	void InitializeWheelBlurDiscs();
+	void UpdateStintWear(float DeltaSeconds);
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheels[4];
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Calipers[4];
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> WheelBlurDiscs[4];
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> WheelBlurDiscMIDs[4];
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticShell;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticShellShadowProxy;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticWheels[4];
@@ -360,7 +374,16 @@ private:
 	bool bBraking = false;
 	float BrakeIntensity = -1.f;
 	float WheelSpinSpeedRad[4] = {-1.f, -1.f, -1.f, -1.f};
+	float WheelBlurAlpha[4] = {0.f, 0.f, 0.f, 0.f};
+	float LastRawSpinDegrees[4] = {0.f, 0.f, 0.f, 0.f};
+	float VisualSpinDegrees[4] = {0.f, 0.f, 0.f, 0.f};
+	bool bHasVisualSpinState[4] = {false, false, false, false};
 	float BrakeDiscTempNorm[4] = {-1.f, -1.f, -1.f, -1.f};
+	float AppliedGlobalWetness = 0.f;
+	float StintGrime01 = 0.f;
+	float AppliedStintGrime01 = -1.f;
+	float BrakeDust01 = 0.f;
+	float AppliedBrakeDust01 = -1.f;
 	FVector CachedWheelHubPos[4] = { FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector };
 	FQuat CachedCaliperRot[4] = { FQuat::Identity, FQuat::Identity, FQuat::Identity, FQuat::Identity };
 	bool bHasCachedWheelPose[4] = { false, false, false, false };

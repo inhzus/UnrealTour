@@ -163,32 +163,53 @@ def build_wheel_tire_opaque(tex):
     base = tex_param(mat, "BaseColorTex", tex[("WHEEL", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
     mr = tex_param(mat, "MRTex", tex[("WHEEL", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
     nrm = tex_param(mat, "NormalTex", tex[("WHEEL", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
-    output(base, "BASE_COLOR", "RGB")
     floor = scalar(mat, "MinRoughness", 0.16, -540, 520)
     spin = scalar(mat, "SpinSpeed", 0.0, -540, 620)
+    brake_dust = scalar(mat, "BrakeDust01", 0.0, -540, 720)
+    disc_norm = scalar(mat, "BrakeDiscTempNorm", 0.0, -980, 740)
+    disc_enable = scalar(mat, "BrakeDiscGlowEnable", 0.0, -980, 840)
+
+    b_inputs = []
+    for pname in ("BaseRGB", "Dust", "GlowEnable"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        b_inputs.append(pin)
+    base_dusted = expression(
+        mat, "Custom", -240, -340,
+        description="Wave 4 progressive brake-dust darkening on forged wheel rims",
+        inputs=b_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+        code="float d = saturate(Dust) * step(0.5, GlowEnable); return saturate(BaseRGB * lerp(float3(1.0, 1.0, 1.0), float3(0.74, 0.72, 0.70), d));",
+    )
+    wire(base, base_dusted, "BaseRGB", "RGB")
+    wire(brake_dust, base_dusted, "Dust")
+    wire(disc_enable, base_dusted, "GlowEnable")
+    output(base_dusted, "BASE_COLOR")
+
     r_inputs = []
-    for pname in ("Rough", "Floor", "Spin"):
+    for pname in ("Rough", "Floor", "Spin", "Dust", "GlowEnable"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         r_inputs.append(pin)
     rough = expression(
         mat, "Custom", -240, 60,
-        description="Roughness floor with subtle high-RPM wheel spin sheen",
+        description="Roughness floor with high-RPM wheel radial sheen & Wave 4 brake dust",
         inputs=r_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
-        code="float baseR = max(Rough, Floor); return clamp(lerp(baseR, max(baseR, 0.34), saturate(Spin) * 0.25), 0.04, 0.98);",
+        code="float baseR = max(Rough, Floor); float rSpin = lerp(baseR, max(baseR, 0.36), saturate(Spin) * 0.38); return clamp(rSpin + saturate(Dust) * step(0.5, GlowEnable) * 0.14, 0.04, 0.98);",
     )
     wire(mr, rough, "Rough", "G")
     wire(floor, rough, "Floor")
     wire(spin, rough, "Spin")
+    wire(brake_dust, rough, "Dust")
+    wire(disc_enable, rough, "GlowEnable")
     output(rough, "ROUGHNESS")
     output(mr, "METALLIC", "B")
     output(mr, "AMBIENT_OCCLUSION", "R")
     output(nrm, "NORMAL", "RGB")
 
-    # Visuals 2.2B Wave 2: Physical brake-disc thermal blackbody glow (radial + axial local rotor mask).
-    disc_norm = scalar(mat, "BrakeDiscTempNorm", 0.0, -980, 740)
-    disc_enable = scalar(mat, "BrakeDiscGlowEnable", 0.0, -980, 840)
+    # Visuals 2.2B Wave 2 + Visuals 3.0 Wave 4: Physical brake-disc thermal blackbody glow
+    # + analytic warm crimson-orange reflection/bounce inside wheel rim barrel & inner spokes.
     wpos = expression(mat, "WorldPosition", -1240, 960)
     local_pos = expression(
         mat, "TransformPosition", -980, 960,
@@ -219,28 +240,45 @@ if (GlowEnable < 0.5 || TempNorm <= 1e-4)
     return float3(0.0, 0.0, 0.0);
 }
 float r = length(LP.xz);
-float radMask = smoothstep(10.0, 11.4, r) * (1.0 - smoothstep(18.6, 19.8, r));
-float axialMask = 1.0 - smoothstep(6.8, 8.2, abs(LP.y));
-float discMask = radMask * axialMask;
-if (discMask <= 1e-4)
-{
-    return float3(0.0, 0.0, 0.0);
-}
 float t = saturate(TempNorm);
-float padBand = 0.68 + 0.32 * sin(saturate((r - 10.8) / 8.2) * 3.14159265);
-float trackTex = 0.88 + 0.12 * sin(r * 16.0);
-float slotDetail = lerp(0.42, 1.05, saturate(dot(BaseRGB, float3(0.30, 0.60, 0.10)) * 3.0));
-float faceBias = lerp(0.70, 1.0, abs(normalize(LN).y));
-float effT = saturate(t * padBand);
-// ACES-calibrated physical blackbody: dark cherry (380-550 C) -> deep crimson-orange (650 C) -> fiery orange-red (850 C)
 float3 cCherry = float3(1.00, 0.015, 0.002);
 float3 cCrimson = float3(1.00, 0.065, 0.005);
 float3 cBright = float3(1.00, 0.175, 0.010);
-float3 bbColor = (effT < 0.5)
-    ? lerp(cCherry, cCrimson, effT * 2.0)
-    : lerp(cCrimson, cBright, (effT - 0.5) * 2.0);
-float intensity = lerp(0.18, 4.20, pow(effT, 1.40)) * smoothstep(0.0, 0.08, t);
-return bbColor * (intensity * discMask * trackTex * slotDetail * faceBias);
+
+float radMask = smoothstep(10.0, 11.4, r) * (1.0 - smoothstep(18.6, 19.8, r));
+float axialMask = 1.0 - smoothstep(6.8, 8.2, abs(LP.y));
+float discMask = radMask * axialMask;
+float3 directGlow = float3(0.0, 0.0, 0.0);
+if (discMask > 1e-4)
+{
+    float padBand = 0.68 + 0.32 * sin(saturate((r - 10.8) / 8.2) * 3.14159265);
+    float trackTex = 0.88 + 0.12 * sin(r * 16.0);
+    float slotDetail = lerp(0.42, 1.05, saturate(dot(BaseRGB, float3(0.30, 0.60, 0.10)) * 3.0));
+    float faceBias = lerp(0.70, 1.0, abs(normalize(LN).y));
+    float effT = saturate(t * padBand);
+    float3 bbColor = (effT < 0.5)
+        ? lerp(cCherry, cCrimson, effT * 2.0)
+        : lerp(cCrimson, cBright, (effT - 0.5) * 2.0);
+    float intensity = lerp(0.18, 4.20, pow(effT, 1.40)) * smoothstep(0.0, 0.08, t);
+    directGlow = bbColor * (intensity * discMask * trackTex * slotDetail * faceBias);
+}
+
+// Visuals 3.0 Wave 4: Analytic warm glowing brake-disc bounce inside wheel rim barrel & inner spokes
+float rimZone = smoothstep(11.5, 13.5, r) * (1.0 - smoothstep(23.5, 25.8, r)) * (1.0 - smoothstep(9.5, 13.5, abs(LP.y)));
+float3 rimBounce = float3(0.0, 0.0, 0.0);
+if (rimZone > 1e-4 && discMask < 0.85)
+{
+    float2 radDir = LP.xz / max(r, 1e-3);
+    float3 nLoc = normalize(LN + float3(0.0, 1e-5, 0.0));
+    float inwardFace = saturate(-dot(nLoc.xz, radDir) * 0.58 + 0.42);
+    float dRotorCm = max(0.0, r - 18.6) + max(0.0, abs(LP.y) - 6.0) * 0.55;
+    float invSq = 1.0 / (1.0 + dRotorCm * dRotorCm * 0.085);
+    float3 bounceCol = (t < 0.5) ? lerp(cCherry, cCrimson, t * 2.0) : lerp(cCrimson, cBright, (t - 0.5) * 2.0);
+    float metallicReflect = lerp(0.45, 1.05, saturate(dot(BaseRGB, float3(0.30, 0.59, 0.11)) * 2.5));
+    float bounceInt = lerp(0.06, 0.72, pow(t, 1.60)) * smoothstep(0.0, 0.10, t);
+    rimBounce = bounceCol * (bounceInt * rimZone * (1.0 - discMask) * inwardFace * invSq * metallicReflect);
+}
+return directGlow + rimBounce;
 """,
     )
     wire(local_pos, disc_glow, "LP")

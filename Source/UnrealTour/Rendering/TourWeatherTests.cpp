@@ -750,12 +750,14 @@ bool FTourWeatherMaterialsAndAssetsTest::RunTest(const FString&)
 		nullptr, TEXT("/Game/Rendering/T_IES_GT3_Endurance.T_IES_GT3_Endurance"));
 	TestNotNull(TEXT("Item 446 Q1: T_IES_GT3_Endurance UTextureLightProfile asset loads cleanly"), IesProfile);
 
-	// 3. M_TireWetSpray & M_HeadlightHalo enforce MSM_Unlit & output_translucent_velocity=false.
+	// 3. M_TireWetSpray (Wave 4 shadowed volumetric) & M_HeadlightHalo enforce output_translucent_velocity=false.
 	UMaterial* WetSprayMat = LoadObject<UMaterial>(nullptr, TourTireEffects::Constants::WetSprayMaterialPath);
 	if (TestNotNull(TEXT("M_TireWetSpray asset loads cleanly"), WetSprayMat))
 	{
 		TestEqual(TEXT("M_TireWetSpray uses BLEND_Translucent"), int32(WetSprayMat->GetBlendMode()), int32(BLEND_Translucent));
-		TestTrue(TEXT("M_TireWetSpray uses MSM_Unlit"), WetSprayMat->GetShadingModels().HasShadingModel(MSM_Unlit));
+		TestTrue(TEXT("Visuals 3.0 Wave 4: M_TireWetSpray uses MSM_DefaultLit"), WetSprayMat->GetShadingModels().HasShadingModel(MSM_DefaultLit));
+		TestEqual(TEXT("Visuals 3.0 Wave 4: M_TireWetSpray uses TLM_VolumetricPerVertexDirectional"),
+			int32(WetSprayMat->TranslucencyLightingMode), int32(TLM_VolumetricPerVertexDirectional));
 		TestFalse(TEXT("M_TireWetSpray disables OutputTranslucentVelocity"), WetSprayMat->bOutputTranslucentVelocity != 0);
 	}
 

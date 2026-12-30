@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TourCameraOptics.h"
 #include "../TourAtmosphereTypes.h"
 #include "../TourSettings.h"
 #include "../Track/TourTrackRegistry.h"
@@ -331,6 +332,16 @@ public:
 	 * grading, optical HDR bloom, Lumen reflection stability, and speed motion blur.
 	 */
 	static void ConfigureCameraPostProcess(FPostProcessSettings& PP);
+
+	/**
+	 * Visuals 3.0 Wave 3: Applies a per-camera physical optical profile (shutter speed
+	 * motion blur, conservative telephoto DoF, optical vignette & highlight halation)
+	 * cleanly onto FPostProcessSettings without compounding base atmosphere bloom.
+	 */
+	static void ApplyCameraOpticalProfile(
+		FPostProcessSettings& PP,
+		const TourCameraOptics::FCameraOpticalProfile& Profile,
+		float BaseBloomIntensity = -1.0f);
 
 	/**
 	 * Configures calibrated ACES tone mapping, manual studio exposure, optical bloom,

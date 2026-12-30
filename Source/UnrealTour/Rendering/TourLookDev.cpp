@@ -1364,12 +1364,20 @@ void FTourLookDev::ApplyAtmosphereRecipeLive(
 		Sun->ContactShadowLength = 16.0f;
 		Sun->ContactShadowCastingIntensity = 1.0f;
 		Sun->ContactShadowNonCastingIntensity = 0.30f;
-		Sun->bEnableLightShaftBloom = false;
-		Sun->BloomScale = 0.012f;
-		Sun->BloomThreshold = 5.0f;
+		// Visuals 3.0 Wave 3: Solar-elevation-gated Morning/Dusk canopy light shafts
+		// (strictly OFF at Noon, Overcast/Rain, Showroom, CircuitShowcase, and RenderStability).
+		const TCHAR* CmdLine = FCommandLine::Get();
+		const bool bFreezeLightShafts = CmdLine && (FParse::Param(CmdLine, TEXT("TourStability")) || FParse::Param(CmdLine, TEXT("TourSequence")));
+		const TourCameraOptics::FLightShaftProfile ShaftProfile = TourCameraOptics::ResolveCanopyLightShaftProfile(
+			Recipe.SunPitchDeg, WeatherStateHint, bInShowroom, /*bInCircuitShowcase=*/false, bFreezeLightShafts, Quality);
+		Sun->bEnableLightShaftBloom = ShaftProfile.bEnableBloom;
+		Sun->BloomScale = ShaftProfile.BloomScale;
+		Sun->BloomThreshold = ShaftProfile.BloomThreshold;
+		Sun->BloomMaxBrightness = ShaftProfile.BloomMaxBrightness;
 		Sun->BloomTint = FColor(255, 246, 230, 255);
-		Sun->bEnableLightShaftOcclusion = false;
-		Sun->OcclusionMaskDarkness = 0.08f;
+		Sun->bEnableLightShaftOcclusion = ShaftProfile.bEnableOcclusion;
+		Sun->OcclusionMaskDarkness = ShaftProfile.OcclusionMaskDarkness;
+		Sun->OcclusionDepthRange = ShaftProfile.OcclusionDepthRangeCm;
 		Sun->bCastCloudShadows = bAllowCloudShadows;
 		Sun->CloudShadowStrength = bAllowCloudShadows ? Recipe.CloudShadowStrength : 0.0f;
 		Sun->MarkRenderStateDirty();
@@ -1736,10 +1744,16 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.bOverride_SceneFringeIntensity = true;
 	PP.SceneFringeIntensity = 0.f;
 
-	// Linear velocity blur drags rotating spokes across the tyre silhouette
-	// and stationary calipers. Keep motion vectors for TSR and reflections.
+	// Visuals 3.0 Wave 3: Safe 0.0 baseline until ApplyCameraOpticalProfile drives physical shutter
+	// speed per camera mode (Chase ~1/120 s, TV panning ~1/60 s, restrained Hood, 0 in Showroom/Stability).
 	PP.bOverride_MotionBlurAmount = true;
 	PP.MotionBlurAmount = 0.f;
+	PP.bOverride_MotionBlurMax = true;
+	PP.MotionBlurMax = TourCameraOptics::ChaseCloseMaxBlurPct;
+	PP.bOverride_MotionBlurTargetFPS = true;
+	PP.MotionBlurTargetFPS = FMath::RoundToInt(TourCameraOptics::MotionBlurTargetFps);
+	PP.bOverride_MotionBlurPerObjectSize = true;
+	PP.MotionBlurPerObjectSize = TourCameraOptics::DefaultPerObjectBlurSize;
 
 	// Explicitly disable Showroom diaphragm DOF so Circuit Showcase and on-track
 	// cameras never inherit the 10 m studio focal plane (which otherwise blurs
@@ -1772,6 +1786,55 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.LumenSceneLightingQuality = 1.0f;
 	PP.bOverride_LumenAmbientOcclusionIntensity = true;
 	PP.LumenAmbientOcclusionIntensity = 0.55f;
+}
+
+void FTourLookDev::ApplyCameraOpticalProfile(
+	FPostProcessSettings& PP,
+	const TourCameraOptics::FCameraOpticalProfile& Profile,
+	float BaseBloomIntensity)
+{
+	PP.bOverride_MotionBlurAmount = true;
+	PP.MotionBlurAmount = FMath::Clamp(Profile.MotionBlurAmount, 0.0f, 1.0f);
+	PP.bOverride_MotionBlurMax = true;
+	PP.MotionBlurMax = FMath::Clamp(Profile.MotionBlurMaxPct, 0.0f, 8.0f);
+	PP.bOverride_MotionBlurTargetFPS = true;
+	PP.MotionBlurTargetFPS = FMath::RoundToInt(FMath::Max(1.0f, Profile.MotionBlurTargetFpsVal));
+	PP.bOverride_MotionBlurPerObjectSize = true;
+	PP.MotionBlurPerObjectSize = Profile.MotionBlurPerObjSize;
+
+	// Showroom preserves its explicit framing vignette & MenuStage focal distance; only apply
+	// on-track/broadcast DoF, vignette, and bloom modulation for racing / TV cameras.
+	if (Profile.Mode == TourCameraOptics::ECameraOpticalMode::Showroom
+		|| Profile.Mode == TourCameraOptics::ECameraOpticalMode::CircuitShowcase)
+	{
+		return;
+	}
+
+	PP.bOverride_VignetteIntensity = true;
+	PP.VignetteIntensity = Profile.VignetteIntensity;
+
+	if (BaseBloomIntensity >= 0.0f)
+	{
+		PP.bOverride_BloomIntensity = true;
+		PP.BloomIntensity = FMath::Clamp(BaseBloomIntensity * Profile.BloomIntensityScale, 0.0f, 1.5f);
+	}
+
+	if (Profile.bEnableTelephotoDof && Profile.FocalDistanceCm > 0.0f)
+	{
+		PP.bOverride_DepthOfFieldSensorWidth = true;
+		PP.DepthOfFieldSensorWidth = Profile.SensorWidthMm;
+		PP.bOverride_DepthOfFieldFstop = true;
+		PP.DepthOfFieldFstop = Profile.ApertureFstop;
+		PP.bOverride_DepthOfFieldFocalDistance = true;
+		PP.DepthOfFieldFocalDistance = Profile.FocalDistanceCm;
+	}
+	else
+	{
+		PP.bOverride_DepthOfFieldFstop = false;
+		PP.bOverride_DepthOfFieldSensorWidth = false;
+		PP.bOverride_DepthOfFieldFocalDistance = true;
+		PP.DepthOfFieldFocalDistance = 0.0f;
+	}
 }
 
 void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
@@ -2115,6 +2178,24 @@ void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowc
 				if (!FMath::IsNearlyEqual(Sun->DynamicShadowDistanceMovableLight, TargetShadowDist, 1.0f))
 				{
 					Sun->SetDynamicShadowDistanceMovableLight(TargetShadowDist);
+				}
+				const TCHAR* CmdLine = FCommandLine::Get();
+				const bool bFreezeShafts = CmdLine && (FParse::Param(CmdLine, TEXT("TourStability")) || FParse::Param(CmdLine, TEXT("TourSequence")));
+				const TourAtmosphere::ETourResolvedWeatherState State =
+					TourAtmosphere::ResolveInitialWeatherState(GActiveAtmosphere.Weather);
+				const TourCameraOptics::FLightShaftProfile ShaftProfile = TourCameraOptics::ResolveCanopyLightShaftProfile(
+					Recipe.SunPitchDeg, State, /*bInShowroom=*/false, bAerialShowcase, bFreezeShafts);
+				if (bool(Sun->bEnableLightShaftOcclusion) != ShaftProfile.bEnableOcclusion
+					|| bool(Sun->bEnableLightShaftBloom) != ShaftProfile.bEnableBloom)
+				{
+					Sun->bEnableLightShaftOcclusion = ShaftProfile.bEnableOcclusion;
+					Sun->OcclusionMaskDarkness = ShaftProfile.OcclusionMaskDarkness;
+					Sun->OcclusionDepthRange = ShaftProfile.OcclusionDepthRangeCm;
+					Sun->bEnableLightShaftBloom = ShaftProfile.bEnableBloom;
+					Sun->BloomScale = ShaftProfile.BloomScale;
+					Sun->BloomThreshold = ShaftProfile.BloomThreshold;
+					Sun->BloomMaxBrightness = ShaftProfile.BloomMaxBrightness;
+					Sun->MarkRenderStateDirty();
 				}
 			}
 			if (USkyAtmosphereComponent* Atmosphere = Actor->FindComponentByClass<USkyAtmosphereComponent>())

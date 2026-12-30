@@ -292,8 +292,10 @@ bool FTourTireEffectsMaterialAndSheenTest::RunTest(const FString&)
 	{
 		TestEqual(TEXT("M_TireSmokePlume uses BLEND_Translucent"),
 			int32(SmokeMat->GetBlendMode()), int32(BLEND_Translucent));
-		TestTrue(TEXT("M_TireSmokePlume uses MSM_Unlit (zero Lumen GI/Reflections)"),
-			SmokeMat->GetShadingModels().HasShadingModel(MSM_Unlit));
+		TestTrue(TEXT("Visuals 3.0 Wave 4: M_TireSmokePlume uses MSM_DefaultLit volumetric shading"),
+			SmokeMat->GetShadingModels().HasShadingModel(MSM_DefaultLit));
+		TestEqual(TEXT("Visuals 3.0 Wave 4: M_TireSmokePlume uses TLM_VolumetricPerVertexDirectional"),
+			int32(SmokeMat->TranslucencyLightingMode), int32(TLM_VolumetricPerVertexDirectional));
 		TestFalse(TEXT("M_TireSmokePlume disables OutputTranslucentVelocity (Item 164 anti-ghosting)"),
 			SmokeMat->bOutputTranslucentVelocity != 0);
 		TestFalse(TEXT("M_TireSmokePlume disables ScreenSpaceReflections"),

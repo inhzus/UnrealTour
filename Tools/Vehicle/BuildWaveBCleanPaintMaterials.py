@@ -212,6 +212,7 @@ def build_wave_b_body_material(spec, paint_mask_tex, clean_base_tex):
     paint_coat_rough = scalar(mat, "PaintCoatRoughness", 0.035, -960, -500)
     flake_strength = scalar(mat, "FlakeStrength", 0.35, -960, -400)
     opacity_scale = scalar(mat, "OpacityScale", 1.0, -960, -300)
+    stint_grime = scalar(mat, "StintGrime01", 0.0, -960, -200)
 
     # Object-space coordinates & view vectors (identical to M_Coachwork)
     cam_vec = expression(mat, "CameraVectorWS", -1200, 1100)
@@ -354,6 +355,15 @@ if (Wet.w > 1e-4)
     float wetDark = lerp(0.90, 0.72, saturate(gCarbon + (1.0 - glossFactor) * 0.45));
     finalRgb *= lerp(1.0, wetDark, Wet.w * (0.65 + 0.35 * Wet.z));
 }
+// Visuals 3.0 Wave 4: Subtle progressive lower-sill / rear-wake race-stint grime & rubber patina (0 in Showroom)
+if (Grime > 1e-4)
+{
+    float lowZone = 1.0 - smoothstep(14.0, 52.0, LP.z);
+    float rearWake = smoothstep(-85.0, -185.0, LP.x) * (1.0 - smoothstep(42.0, 74.0, LP.z));
+    float organicBreakup = 0.72 + 0.28 * sin(LP.x * 0.14 + cos(LP.y * 0.19) * 2.1) * cos(LP.z * 0.22);
+    float grimeMask = saturate(max(lowZone, rearWake * 0.80) * organicBreakup * saturate(Grime));
+    finalRgb = lerp(finalRgb, finalRgb * 0.62 + float3(0.036, 0.034, 0.031), grimeMask * 0.58);
+}
 return finalRgb;
 """,
         3,
@@ -373,6 +383,8 @@ return finalRgb;
         V=cam_vec,
         Micro=micro_detail,
         Wet=veh_wet,
+        LP=local_pos,
+        Grime=stint_grime,
     )
     output(base_color, "BASE_COLOR")
 
@@ -463,6 +475,16 @@ if (Wet.w > 1e-4 && isMirrorChrome < 0.5)
     outRough = lerp(outRough, targetBaseR, wetFilm * 0.65);
 }
 
+// Visuals 3.0 Wave 4: Progressive lower-sill stint grime subtly raises base & clearcoat roughness (0 in Showroom)
+if (Grime > 1e-4 && isMirrorChrome < 0.5)
+{
+    float lowZone = 1.0 - smoothstep(14.0, 52.0, LP.z);
+    float rearWake = smoothstep(-85.0, -185.0, LP.x) * (1.0 - smoothstep(42.0, 74.0, LP.z));
+    float grimeMask = saturate(max(lowZone, rearWake * 0.80) * saturate(Grime));
+    outRough = clamp(outRough + grimeMask * 0.18, 0.04, 0.94);
+    outCoatR = clamp(outCoatR + grimeMask * 0.10, 0.012, 0.45);
+}
+
 // Apply Kaplanyan-Hill geometric Specular AA variance to final roughness & clearcoat roughness
 outRough = sqrt(saturate(outRough * outRough + aaR2));
 outCoatR = sqrt(saturate(outCoatR * outCoatR + aaR2 * 0.85));
@@ -486,6 +508,8 @@ return float4(outMetal, outRough, outCoat, outCoatR);
         Micro=micro_detail,
         N=normal_ws,
         Wet=veh_wet,
+        LP=local_pos,
+        Grime=stint_grime,
     )
 
     def mask_ch(src, r=False, g=False, b=False, a=False, x=-80, y=0):

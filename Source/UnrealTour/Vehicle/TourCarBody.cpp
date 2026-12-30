@@ -1,6 +1,7 @@
 #include "TourCarBody.h"
 #include "VehicleModel.h"
 #include "TourVehicleRegistry.h"
+#include "../Rendering/TourCameraOptics.h"
 #include "../Rendering/TourExhaustBackfire.h"
 #include "../Rendering/TourVfxQuadMeshComponent.h"
 #include "Camera/CameraActor.h"
@@ -1361,6 +1362,18 @@ ATourCarBody::ATourCarBody()
 		StaticCalipers[I]->SetupAttachment(Shell);
 		StaticCalipers[I]->SetRelativeLocation(Layout().Hub(I));
 		StaticCalipers[I]->SetCastShadow(false);
+		WheelBlurDiscs[I] = MakePart(*FString::Printf(TEXT("WheelBlurDisc%d"), I));
+		WheelBlurDiscs[I]->SetupAttachment(Shell);
+		WheelBlurDiscs[I]->SetRelativeLocation(Layout().Hub(I));
+		WheelBlurDiscs[I]->SetCastShadow(false);
+		WheelBlurDiscs[I]->bCastContactShadow = false;
+		WheelBlurDiscs[I]->bVisibleInRayTracing = false;
+		WheelBlurDiscs[I]->bAffectDistanceFieldLighting = false;
+		WheelBlurDiscs[I]->bAffectDynamicIndirectLighting = false;
+		WheelBlurDiscs[I]->bAffectIndirectLightingWhileHidden = false;
+		WheelBlurDiscs[I]->SetReceivesDecals(false);
+		WheelBlurDiscs[I]->bRenderInDepthPass = false;
+		WheelBlurDiscs[I]->SetVisibility(false, false);
 	}
 }
 
@@ -1669,6 +1682,8 @@ void ATourCarBody::BeginPlay()
 			DetailTier = ERivalDetailTier::HeroClose;
 			SetActorTickEnabled(!bShowroomHeroLOD);
 			SetBrakeIntensity(0.f);
+			InitializeWheelBlurDiscs();
+			ResetStintWear();
 			SetWheelSpinSpeed(0.f);
 			const float ColdDiscs[4] = {0.f, 0.f, 0.f, 0.f};
 			SetBrakeDiscTempsC(ColdDiscs);
@@ -1785,6 +1800,8 @@ void ATourCarBody::BeginPlay()
 			DetailTier = ERivalDetailTier::HeroClose;
 			SetActorTickEnabled(!bShowroomHeroLOD);
 			SetBrakeIntensity(0.f);
+			InitializeWheelBlurDiscs();
+			ResetStintWear();
 			SetWheelSpinSpeed(0.f);
 			const float ColdDiscs[4] = {0.f, 0.f, 0.f, 0.f};
 			SetBrakeDiscTempsC(ColdDiscs);
@@ -2459,6 +2476,11 @@ void ATourCarBody::SetWeatherLightingState(
 	const bool bWetRoad = !bSuppressed && ((InGlobalWetness >= 0.0f)
 		? (InGlobalWetness >= FocusHeadlightWetReflectThresh || EffRainLight > 0.5f)
 		: (EffRainLight > 0.5f || EffBoost >= 1.80f));
+	AppliedGlobalWetness = bSuppressed ? 0.0f : FMath::Clamp(InGlobalWetness >= 0.0f ? InGlobalWetness : (bWetRoad ? 0.8f : 0.0f), 0.0f, 1.0f);
+	if (!bSuppressed && InCarSpeedMps >= 0.0f)
+	{
+		AppliedCarSpeedMps = FMath::Clamp(InCarSpeedMps, 0.0f, 120.0f);
+	}
 
 	// 0. Item 458 M2: Push live per-car CarSpeedMps onto Paint & Glass MIDs when wet/raining so side panels
 	//    and windows stream diagonal airflow rivulets at each car's true physical speed (0 change when dry).
@@ -3004,6 +3026,7 @@ void ATourCarBody::Tick(float DeltaSeconds)
 		ApplyWheelAndCaliperHygiene(bNextWheelRT, bNextCalipersVis, bNextWheelLod1, bNextWheelShadows);
 	}
 	UpdateContactAOStrength(DistCm, DeltaSeconds);
+	UpdateStintWear(DeltaSeconds);
 
 #if WITH_DEV_AUTOMATION_TESTS
 	if (!GIsEditor && GetAttachParentActor() == PC->GetPawn())
@@ -3180,7 +3203,23 @@ void ATourCarBody::SetWheelPose(int32 Index, float SteerDegrees, float SpinDegre
 		ResolvedCamberDeg = float(Index < 2 ? Spec.StaticFrontCamberDeg : Spec.StaticRearCamberDeg);
 	}
 	FQuat WheelRot, CaliperRot;
-	ComputeWheelAndCaliperRotation(Index, SteerDegrees, SpinDegrees, ResolvedCamberDeg, WheelRot, CaliperRot);
+	float EffectiveSpinDeg = SpinDegrees;
+	const float CurrentOmega = (WheelSpinSpeedRad[Index] > 0.f) ? WheelSpinSpeedRad[Index] : 0.f;
+	const bool bAllowAntiSmear = !bShowroomHeroLOD && (CurrentOmega > TourCameraOptics::WheelBlurSpinClampStartOmega);
+	if (bAllowAntiSmear && bHasVisualSpinState[Index])
+	{
+		const float RawDeltaDeg = FMath::FindDeltaAngleDegrees(LastRawSpinDegrees[Index], SpinDegrees);
+		VisualSpinDegrees[Index] += TourCameraOptics::ComputeAntiSmearWheelSpinStepDeg(RawDeltaDeg, CurrentOmega, true);
+		EffectiveSpinDeg = VisualSpinDegrees[Index];
+	}
+	else
+	{
+		VisualSpinDegrees[Index] = SpinDegrees;
+		bHasVisualSpinState[Index] = true;
+	}
+	LastRawSpinDegrees[Index] = SpinDegrees;
+
+	ComputeWheelAndCaliperRotation(Index, SteerDegrees, EffectiveSpinDeg, ResolvedCamberDeg, WheelRot, CaliperRot);
 	CachedWheelHubPos[Index] = Pos;
 	CachedCaliperRot[Index] = CaliperRot;
 	bHasCachedWheelPose[Index] = true;
@@ -3195,6 +3234,10 @@ void ATourCarBody::SetWheelPose(int32 Index, float SteerDegrees, float SpinDegre
 		{
 			// P1.0-A: Skip redundant component transform writes on hidden (>30 m) brake calipers.
 			++SkippedHiddenCaliperPoseWrites;
+		}
+		if (WheelBlurDiscs[Index] && WheelBlurDiscs[Index]->IsVisible())
+		{
+			WheelBlurDiscs[Index]->SetRelativeLocationAndRotation(Pos, CaliperRot);
 		}
 	}
 	else
@@ -3270,13 +3313,113 @@ void ATourCarBody::SetBrakeIntensity(float Intensity)
 	}
 }
 
+void ATourCarBody::InitializeWheelBlurDiscs()
+{
+	// Visuals 3.0 Wave 3: Non-spinning hub-mounted annular radial-blur rim discs
+	// matched to each car's exact FTourWheelLayout radius & track offset.
+	UMaterialInterface* BlurMat = LoadObject<UMaterialInterface>(nullptr, TourCameraOptics::WheelRadialBlurMatPath);
+	const FTourWheelLayout& WheelLayout = Layout();
+	constexpr int32 RingSegments = 36;
+	constexpr float InnerRadiusRatio = 0.22f; // Clears center-lock nut / hub cap
+	constexpr float OuterRadiusRatio = 0.67f; // Covers forged spokes inside tire bead
+	constexpr float OutboardWidthRatio = 0.36f;
+
+	for (int32 Corner = 0; Corner < 4; ++Corner)
+	{
+		UProceduralMeshComponent* Disc = WheelBlurDiscs[Corner].Get();
+		if (!Disc) continue;
+		Disc->ClearAllMeshSections();
+		Disc->SetRelativeLocation(WheelLayout.Hub(Corner));
+		Disc->SetVisibility(false, false);
+
+		const float SideSign = (Corner % 2) ? 1.0f : -1.0f;
+		const float WheelR = float(WheelLayout.RadiusFor(Corner));
+		const float WheelW = float(WheelLayout.TireWidthForCorner(Corner) * MetersToCentimeters);
+		const float InnerR = FMath::Max(6.5f, WheelR * InnerRadiusRatio);
+		const float OuterR = FMath::Max(InnerR + 6.0f, WheelR * OuterRadiusRatio);
+		const float FaceY = SideSign * (WheelW * OutboardWidthRatio);
+
+		TArray<FVector> Verts;
+		TArray<int32> Tris;
+		TArray<FVector> Normals;
+		TArray<FVector2D> UVs;
+		TArray<FLinearColor> Colors;
+		Verts.Reserve((RingSegments + 1) * 2);
+		Normals.Reserve((RingSegments + 1) * 2);
+		UVs.Reserve((RingSegments + 1) * 2);
+		Colors.Reserve((RingSegments + 1) * 2);
+		Tris.Reserve(RingSegments * 6);
+
+		const FVector OutNormal(0.0, double(SideSign), 0.0);
+		for (int32 S = 0; S <= RingSegments; ++S)
+		{
+			const float Frac = float(S) / float(RingSegments);
+			const float Ang = Frac * UE_TWO_PI;
+			const float C = FMath::Cos(Ang);
+			const float Sn = FMath::Sin(Ang);
+
+			// Slight inward dish taper toward hub for authentic concave motorsport rim depth.
+			const float InnerY = FaceY - SideSign * 1.4f;
+			Verts.Add(FVector(double(InnerR * C), double(InnerY), double(InnerR * Sn)));
+			Normals.Add(OutNormal);
+			UVs.Add(FVector2D(0.0, double(Frac)));
+			Colors.Add(FLinearColor::White);
+
+			Verts.Add(FVector(double(OuterR * C), double(FaceY), double(OuterR * Sn)));
+			Normals.Add(OutNormal);
+			UVs.Add(FVector2D(1.0, double(Frac)));
+			Colors.Add(FLinearColor::White);
+
+			if (S < RingSegments)
+			{
+				const int32 BaseIdx = S * 2;
+				if (SideSign > 0.f)
+				{
+					Tris.Add(BaseIdx + 0);
+					Tris.Add(BaseIdx + 1);
+					Tris.Add(BaseIdx + 3);
+					Tris.Add(BaseIdx + 0);
+					Tris.Add(BaseIdx + 3);
+					Tris.Add(BaseIdx + 2);
+				}
+				else
+				{
+					Tris.Add(BaseIdx + 0);
+					Tris.Add(BaseIdx + 3);
+					Tris.Add(BaseIdx + 1);
+					Tris.Add(BaseIdx + 0);
+					Tris.Add(BaseIdx + 2);
+					Tris.Add(BaseIdx + 3);
+				}
+			}
+		}
+
+		Disc->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors, TArray<FProcMeshTangent>(), false);
+		if (BlurMat)
+		{
+			UMaterialInstanceDynamic* MID = UMaterialInstanceDynamic::Create(BlurMat, this);
+			if (MID)
+			{
+				MID->SetScalarParameterValue(TEXT("BlurAlpha"), 0.0f);
+				MID->SetScalarParameterValue(TEXT("SpinSpeed"), 0.0f);
+				MID->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), 0.0f);
+				MID->SetScalarParameterValue(TEXT("BrakeDust01"), 0.0f);
+				Disc->SetMaterial(0, MID);
+				WheelBlurDiscMIDs[Corner] = MID;
+			}
+		}
+	}
+}
+
 void ATourCarBody::SetWheelSpinSpeed(int32 Corner, float RadiansPerSecond)
 {
 	if (Corner < 0 || Corner >= 4) return;
 	const float AbsRad = FMath::IsFinite(RadiansPerSecond) ? FMath::Abs(RadiansPerSecond) : 0.f;
 	if (FMath::IsNearlyEqual(WheelSpinSpeedRad[Corner], AbsRad, 0.1f)) return;
 	WheelSpinSpeedRad[Corner] = AbsRad;
-	const float Norm = FMath::Clamp(AbsRad / 80.f, 0.f, 1.f);
+	const float Norm = FMath::Clamp(AbsRad / TourCameraOptics::WheelBlurFullMotionNormRadS, 0.f, 1.f);
+	const float Blur = bShowroomHeroLOD ? 0.f : TourCameraOptics::ComputeWheelBlurAlpha(AbsRad);
+	WheelBlurAlpha[Corner] = Blur;
 	const int32 Count = FMath::Min(WheelSpinMaterials.Num(), WheelSpinMaterialCorners.Num());
 	for (int32 Idx = 0; Idx < Count; ++Idx)
 	{
@@ -3285,6 +3428,29 @@ void ATourCarBody::SetWheelSpinSpeed(int32 Corner, float RadiansPerSecond)
 			WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
 		}
 	}
+	if (WheelBlurDiscMIDs[Corner])
+	{
+		WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BlurAlpha"), Blur);
+		WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+	}
+	if (UProceduralMeshComponent* Disc = WheelBlurDiscs[Corner].Get())
+	{
+		const bool bShowDisc = !bShowroomHeroLOD && (Blur > 0.01f) && (DetailTier != ERivalDetailTier::DistantFar);
+		if (Disc->IsVisible() != bShowDisc)
+		{
+			Disc->SetVisibility(bShowDisc, false);
+			if (bShowDisc && bHasCachedWheelPose[Corner])
+			{
+				Disc->SetRelativeLocationAndRotation(CachedWheelHubPos[Corner], CachedCaliperRot[Corner]);
+			}
+		}
+	}
+}
+
+float ATourCarBody::GetWheelBlurAlpha(int32 Corner) const
+{
+	if (Corner < 0 || Corner >= 4) return 0.f;
+	return WheelBlurAlpha[Corner];
 }
 
 void ATourCarBody::SetWheelSpinSpeeds(const float (&RadiansPerSecond)[4])
@@ -3343,6 +3509,90 @@ void ATourCarBody::SetBrakeDiscTempC(int32 Corner, float TempC)
 			WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), Norm);
 		}
 	}
+	if (WheelBlurDiscMIDs[Corner])
+	{
+		WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), Norm);
+	}
+}
+
+void ATourCarBody::SetStintGrime01(float Grime)
+{
+	const float Clamped = bShowroomHeroLOD ? 0.0f : FMath::Clamp(FMath::IsFinite(Grime) ? Grime : 0.0f, 0.0f, TourCameraOptics::StintGrimeMaxLevel);
+	StintGrime01 = Clamped;
+	if (AppliedStintGrime01 >= 0.f && FMath::IsNearlyEqual(AppliedStintGrime01, Clamped, TourCameraOptics::StintWearDirtyEps))
+	{
+		return;
+	}
+	AppliedStintGrime01 = Clamped;
+	if (PaintMaterial)
+	{
+		PaintMaterial->SetScalarParameterValue(TEXT("StintGrime01"), Clamped);
+	}
+}
+
+void ATourCarBody::SetBrakeDust01(float Dust)
+{
+	const float Clamped = bShowroomHeroLOD ? 0.0f : FMath::Clamp(FMath::IsFinite(Dust) ? Dust : 0.0f, 0.0f, TourCameraOptics::BrakeDustMaxLevel);
+	BrakeDust01 = Clamped;
+	if (AppliedBrakeDust01 >= 0.f && FMath::IsNearlyEqual(AppliedBrakeDust01, Clamped, TourCameraOptics::StintWearDirtyEps))
+	{
+		return;
+	}
+	AppliedBrakeDust01 = Clamped;
+	for (UMaterialInstanceDynamic* WheelMID : WheelSpinMaterials)
+	{
+		if (WheelMID)
+		{
+			WheelMID->SetScalarParameterValue(TEXT("BrakeDust01"), Clamped);
+		}
+	}
+	for (int32 Corner = 0; Corner < 4; ++Corner)
+	{
+		if (WheelBlurDiscMIDs[Corner])
+		{
+			WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BrakeDust01"), Clamped);
+		}
+	}
+}
+
+void ATourCarBody::ResetStintWear()
+{
+	AppliedStintGrime01 = -1.f;
+	AppliedBrakeDust01 = -1.f;
+	SetStintGrime01(0.0f);
+	SetBrakeDust01(0.0f);
+}
+
+void ATourCarBody::UpdateStintWear(float DeltaSeconds)
+{
+	const TCHAR* CmdLine = FCommandLine::Get();
+	const bool bFrozen = bShowroomHeroLOD
+		|| (CmdLine && (FParse::Param(CmdLine, TEXT("TourStability")) || FParse::Param(CmdLine, TEXT("TourSequence"))));
+	if (bFrozen)
+	{
+		if (StintGrime01 > 0.f || BrakeDust01 > 0.f)
+		{
+			ResetStintWear();
+		}
+		return;
+	}
+	float PeakDisc = 0.0f;
+	for (int32 Corner = 0; Corner < 4; ++Corner)
+	{
+		PeakDisc = FMath::Max(PeakDisc, GetBrakeDiscTempNorm(Corner));
+	}
+	float NextGrime = StintGrime01;
+	float NextDust = BrakeDust01;
+	TourCameraOptics::AccumulateStintWear(
+		DeltaSeconds,
+		FMath::Max(0.0f, AppliedCarSpeedMps),
+		AppliedGlobalWetness,
+		PeakDisc,
+		false,
+		NextGrime,
+		NextDust);
+	SetStintGrime01(NextGrime);
+	SetBrakeDust01(NextDust);
 }
 
 void ATourCarBody::SetBrakeDiscTempsC(const float (&TempC)[4])

@@ -303,13 +303,32 @@ def create_mpc_tour_weather():
         mpc = assets.load_asset(path)
         assert mpc, f"Failed to load {path}"
         # Preserve existing parameter GUIDs so no track/vehicle material loses its CollectionParameter reference!
-        existing_s = {str(p.get_editor_property("parameter_name")) for p in mpc.get_editor_property("scalar_parameters")}
-        existing_v = {str(p.get_editor_property("parameter_name")) for p in mpc.get_editor_property("vector_parameters")}
+        scalars_list = list(mpc.get_editor_property("scalar_parameters"))
+        vectors_list = list(mpc.get_editor_property("vector_parameters"))
+        existing_s = {str(p.get_editor_property("parameter_name")) for p in scalars_list}
+        existing_v = {str(p.get_editor_property("parameter_name")) for p in vectors_list}
         req_s = {"RainIntensity", "GlobalWetness", "GlobalPuddleLevel", "WeatherTime",
                  "RainLightActive", "HeadlightBoost", "CameraFovScale", "ShowroomMask"}
         req_v = {"WindAndCamVel", "CamWorldVel", "SunAndSkyTint"}
+        wave4_v = [
+            ("FocusHeadlightPos", u.LinearColor(0.0, 0.0, -50000.0, 0.0)),
+            ("FocusHeadlightDir", u.LinearColor(1.0, 0.0, 0.0, 5200.0)),
+        ]
         if req_s.issubset(existing_s) and req_v.issubset(existing_v):
-            u.log(f"Weather assets preserved existing {path} GUIDs ({len(existing_s)} scalars, {len(existing_v)} vectors)")
+            added = 0
+            for vname, vcol in wave4_v:
+                if vname not in existing_v:
+                    p = u.CollectionVectorParameter()
+                    p.set_editor_property("parameter_name", vname)
+                    p.set_editor_property("default_value", vcol)
+                    vectors_list.append(p)
+                    added += 1
+            if added > 0:
+                mpc.set_editor_property("vector_parameters", vectors_list)
+                assert assets.save_loaded_asset(mpc, False), f"Failed saving appended Wave 4 vectors to {path}"
+                u.log(f"Weather assets appended {added} Wave 4 vector(s) to {path} preserving existing GUIDs ({len(scalars_list)} scalars, {len(vectors_list)} vectors)")
+            else:
+                u.log(f"Weather assets preserved existing {path} GUIDs ({len(existing_s)} scalars, {len(existing_v)} vectors)")
             return mpc
     else:
         mpc = tools.create_asset(
@@ -334,6 +353,8 @@ def create_mpc_tour_weather():
         ("WindAndCamVel", u.LinearColor(0.0, 0.0, 0.0, 0.0)),
         ("CamWorldVel", u.LinearColor(0.0, 0.0, 0.0, 1.0)),
         ("SunAndSkyTint", u.LinearColor(0.42, 0.50, 0.62, 1.0)),
+        ("FocusHeadlightPos", u.LinearColor(0.0, 0.0, -50000.0, 0.0)),
+        ("FocusHeadlightDir", u.LinearColor(1.0, 0.0, 0.0, 5200.0)),
     ]
 
     scalars = []
@@ -561,18 +582,21 @@ return saturate(active * uEdge * vEdge * fovAtten * perStreak * 0.22);
 
 
 def create_tire_wet_spray_material(mpc, noise_lut):
-    """P1.3-A3 + M3 ACC-Intense 3-layer wet tire & diffuser twin-vortex spray material.
+    """Visuals 3.0 Wave 4 + P1.3-A3: Physically lit, VSM-shadow-receiving 3-layer wet tire &
+    diffuser twin-vortex spray material with Henyey-Greenstein headlight forward scattering.
 
-    Performance 1.3 (P1.3-A3): Replaces 20+ per-pixel transcendental sin/cos FBM evaluations with
-    2 bilinear texture lookups into the offline-baked 256x256 tileable T_TireWetSpray_NoiseLUT
-    while preserving 100% of 3-layer morphology (ContactSplash, RoosterTail, DiffuserVortex),
-    Mie sky lighting, ACES-safe deep crimson taillight/4Hz FIA rain-light internal backscatter,
-    MSM_UNLIT, BLEND_TRANSLUCENT, output_translucent_velocity=False, and DepthFade.
+    Uses MSM_DEFAULT_LIT + TLM_VOLUMETRIC_PER_VERTEX_DIRECTIONAL (modular across both CPU
+    UTourVfxQuadMeshComponent and GPU Niagara emitters via MPC_TourWeather), preserving
+    2-tap T_TireWetSpray_NoiseLUT morphology, output_translucent_velocity=False, and DepthFade.
     """
     mat = load_or_create_material("M_TireWetSpray")
     mat.set_editor_property("material_domain", u.MaterialDomain.MD_SURFACE)
     mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
-    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property(
+        "translucency_lighting_mode",
+        u.TranslucencyLightingMode.TLM_VOLUMETRIC_PER_VERTEX_DIRECTIONAL,
+    )
     mat.set_editor_property("two_sided", True)
     mat.set_editor_property("allow_front_layer_translucency", False)
     mat.set_editor_property("screen_space_reflections", False)
@@ -584,6 +608,10 @@ def create_tire_wet_spray_material(mpc, noise_lut):
     sun_sky = mpc_param(mat, mpc, "SunAndSkyTint", -1120, -520)
     showroom = mpc_param(mat, mpc, "ShowroomMask", -1120, -680)
     cam_vel = mpc_param(mat, mpc, "CamWorldVel", -1120, -840)
+    head_pos = mpc_param(mat, mpc, "FocusHeadlightPos", -1120, -1000)
+    head_dir = mpc_param(mat, mpc, "FocusHeadlightDir", -1120, -1140)
+    wpos = make_node(mat, "WorldPosition", -1120, -1280)
+    cpos = make_node(mat, "CameraPositionWS", -1120, -1420)
     depth_dist = make_node(mat, "ScalarParameter", -1120, 260, parameter_name="DepthFadeDistance", default_value=52.0)
     noise_tex = make_node(
         mat,
@@ -595,11 +623,12 @@ def create_tire_wet_spray_material(mpc, noise_lut):
         sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
     )
 
-    emissive = make_custom(
+    # Physical water-mist diffuse albedo fed into UE's directional + VSM shadow + SkyLight volumetric shading
+    base_col = make_custom(
         mat,
         -520,
-        -320,
-        "P1.3-A3 LUT-driven 3-layer Mie sky-lit wet spray + volumetric internal crimson taillight backscatter",
+        -680,
+        "Wave 4 volumetric lit/shadowed 3-layer wet spray diffuse albedo",
         """
 float2 p = (UV0 - 0.5) * 2.0;
 float layerIdx = floor(max(UV1.x, 0.0) + 1e-4);
@@ -609,32 +638,96 @@ float2 lutUv = UV0 * 0.85 + float2(seed * 1.37 + age * 0.16, seed * 0.79 - age *
 float4 nSample = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, lutUv, 0.0);
 float wisp = ((nSample.r * 0.65 + nSample.b * 0.35) - 0.5) * 2.0;
 float bright = max(CamVel.a, 0.45);
-float3 skyIrrad = max(SunSky.rgb, float3(0.24, 0.28, 0.34));
-// Directional top-lit cloud volume shading (lighter sky-lit crest, denser cool storm underside)
-float selfOcc = lerp(0.76, 1.18, saturate(0.52 - p.y * 0.38 + wisp * 0.18));
-// Contact splash (layer 0) sparkles brighter like fine liquid water jets; vortex wake (layer 2) is misty storm-grey
-float layerLuma = (layerIdx < 0.5) ? 1.32 : ((layerIdx < 1.5) ? 1.06 : 0.96);
-float3 baseMist = min(Col, float3(0.72, 0.72, 0.72)) * skyIrrad * bright * selfOcc * layerLuma;
+float selfOcc = lerp(0.68, 1.06, saturate(0.52 - p.y * 0.38 + wisp * 0.18));
+float layerLuma = (layerIdx < 0.5) ? 1.12 : ((layerIdx < 1.5) ? 0.96 : 0.86);
+// Optically thin translucent mist albedo (0.28..0.46) prevents double-lighting whiteout under 210 cd LED SpotLights
+float3 mistAlbedo = min(Col, float3(0.68, 0.68, 0.68)) * (0.48 * selfOcc * layerLuma * clamp(bright, 0.55, 1.05));
+return saturate(mistAlbedo) * saturate(Showroom);
+""",
+        3,
+        Col=(vc, ""),
+        UV0=uv0,
+        UV1=uv1,
+        CamVel=(cam_vel, ""),
+        Showroom=showroom,
+        NoiseLut=noise_tex,
+    )
+    out_prop(mat, base_col, "BASE_COLOR")
 
-// Real-time internal crimson taillight / brake-light / 4 Hz FIA rain-light volumetric backscatter:
-// Vivid crimson core immediately behind tail lamps & diffuser, decaying organically into stormy
-// silver-grey water mist across the towering upper & trailing ACC vortex wake (never pink cotton-candy).
+    rough_c = make_node(mat, "Constant", -520, -480, r=0.88)
+    out_prop(mat, rough_c, "ROUGHNESS")
+
+    emissive = make_custom(
+        mat,
+        -520,
+        -300,
+        "Wave 4 Henyey-Greenstein headlight forward scatter + internal crimson taillight backscatter",
+        """
+float show = saturate(Showroom);
+if (show <= 1e-4) return float3(0.0, 0.0, 0.0);
+float2 p = (UV0 - 0.5) * 2.0;
+float layerIdx = floor(max(UV1.x, 0.0) + 1e-4);
+float seed = frac(UV1.x);
+float age = saturate(UV1.y);
+float2 lutUv = UV0 * 0.85 + float2(seed * 1.37 + age * 0.16, seed * 0.79 - age * 0.12);
+float4 nSample = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, lutUv, 0.0);
+float wisp = ((nSample.r * 0.65 + nSample.b * 0.35) - 0.5) * 2.0;
+float turb = 0.78 + 0.40 * saturate(wisp * 0.5 + 0.5);
+
+// 1. Subtle sky-ambient volumetric fill (keeps spray shadowed under bridges/trees without crushing black)
+float3 skyIrrad = max(SunSky.rgb, float3(0.16, 0.20, 0.26));
+float3 ambientFill = min(Col, float3(0.68, 0.68, 0.68)) * skyIrrad * 0.08 * turb;
+
+// 2. Physical Henyey-Greenstein (g = 0.72) + Beer-Lambert (sigma_t = 0.00052 cm^-1) forward-scatter lobe
+//    (calibrated as a restrained anisotropic complement to TLM_VolumetricPerVertexDirectional SpotLight lighting)
+float3 headScatter = float3(0.0, 0.0, 0.0);
+float headStrength = saturate(HeadPos.w);
+if (headStrength > 1e-3)
+{
+    float3 toPuff = WPos - HeadPos.xyz;
+    float distCm = length(toPuff);
+    float maxRange = max(HeadDir.w, 1200.0);
+    if (distCm > 180.0 && distCm < maxRange)
+    {
+        float3 lightDir = toPuff / max(distCm, 1.0);
+        float3 beamAxis = normalize(HeadDir.xyz + float3(1e-5, 0.0, 0.0));
+        float cosCone = dot(lightDir, beamAxis);
+        // Dual-beam angular profile matching FocusHeadlightOuterConeDeg (36 deg) & inner core (15 deg)
+        float coneMask = smoothstep(0.8090, 0.9659, cosCone);
+        // Beer-Lambert optical extinction + gentle near-car ramp avoiding close-range SpotLight double-count
+        float rangeTrans = exp(-distCm * 0.00052) * smoothstep(180.0, 520.0, distCm) * (1.0 - smoothstep(maxRange * 0.72, maxRange, distCm));
+        // Henyey-Greenstein water-droplet phase function (g = 0.72)
+        float3 viewDir = normalize(WPos - CamPos);
+        float cosTheta = dot(viewDir, lightDir);
+        const float g = 0.72;
+        float denom = max(1.0 + g * g - 2.0 * g * cosTheta, 0.12);
+        float hgPhase = (1.0 - g * g) / (4.0 * 3.14159265 * pow(denom, 1.5));
+        float phaseGain = clamp(hgPhase * 1.45, 0.15, 1.35);
+        float3 ledColor = float3(0.88, 0.93, 1.00); // 5800 K motorsport LED headlamp spectrum
+        headScatter = ledColor * (headStrength * coneMask * rangeTrans * phaseGain * turb * 0.24);
+    }
+}
+
+// 3. Real-time internal crimson taillight / brake-light / 4 Hz FIA rain-light volumetric backscatter
 float redExcess = max(Col.r - 0.72, 0.0);
 float radialCore = exp(-dot(p, p) * lerp(2.6, 1.45, age));
 float ageFade = exp(-age * 3.4) * (1.0 - smoothstep(0.32, 0.72, age));
 float layerRedScale = (layerIdx > 1.5) ? 0.62 : 1.0;
-float redTurbulence = 0.80 + 0.36 * saturate(wisp * 0.5 + 0.5);
-float3 crimsonCol = float3(1.0, 0.012, 0.018); // ACES-safe deep crimson (never orange or salmon-pink!)
-float3 redBackscatter = crimsonCol * redExcess * ageFade * layerRedScale * (0.38 + 0.78 * radialCore) * redTurbulence * 1.25;
-return (baseMist + redBackscatter) * saturate(Showroom);
+float3 crimsonCol = float3(1.0, 0.012, 0.018);
+float3 redBackscatter = crimsonCol * redExcess * ageFade * layerRedScale * (0.38 + 0.78 * radialCore) * turb * 1.15;
+
+return (ambientFill + headScatter + redBackscatter) * show;
 """,
         3,
         Col=(vc, ""),
         UV0=uv0,
         UV1=uv1,
         SunSky=(sun_sky, ""),
-        CamVel=(cam_vel, ""),
         Showroom=showroom,
+        HeadPos=(head_pos, ""),
+        HeadDir=(head_dir, ""),
+        WPos=wpos,
+        CamPos=cpos,
         NoiseLut=noise_tex,
     )
     out_prop(mat, emissive, "EMISSIVE_COLOR")
@@ -1213,10 +1306,8 @@ def main() -> None:
     voronoi_lut = create_rain_lens_voronoi_lut_texture()
     create_rain_volume_material(mpc)
     create_tire_wet_spray_material(mpc, noise_lut)
-    create_rain_squall_sheets_material(mpc)
-    create_rain_splash_mist_material(mpc)
     create_rain_lens_pp_material(mpc, voronoi_lut)
-    u.log("WAVE0+WAVE2+PERF13 WEATHER ASSETS COMPLETE")
+    u.log("WAVE0+WAVE2+PERF13+VISUALS30_WAVE4 WEATHER ASSETS COMPLETE")
 
 
 if __name__ == "__main__":

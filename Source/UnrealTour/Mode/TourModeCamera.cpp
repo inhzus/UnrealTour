@@ -1,5 +1,6 @@
 #include "../TourMode.h"
 #include "../Menu/TourMenuStage.h"
+#include "../Rendering/TourCameraOptics.h"
 #include "../Rendering/TourLookDev.h"
 #include "../Rendering/TourWeatherSubsystem.h"
 #include "../Track/CircuitLayout.h"
@@ -37,6 +38,36 @@ namespace TourModeCameraInternal
         Rig.Offset = FMath::Lerp(FVector(0, 0, 30), Rig.Offset, Scale);
         Rig.Fov = FMath::Min(104., 2. * FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(
             FMath::DegreesToRadians(Rig.Fov * .5)) / Scale)));
+    }
+
+    bool IsStabilityOrFrozenSession()
+    {
+        const TCHAR* CmdLine = FCommandLine::Get();
+        return CmdLine && (FParse::Param(CmdLine, TEXT("TourStability")) || FParse::Param(CmdLine, TEXT("TourSequence")));
+    }
+
+    TourCameraOptics::ECameraOpticalMode MapTvShotToOpticalMode(ETourTvShotType ShotType)
+    {
+        switch (ShotType)
+        {
+        case ETourTvShotType::FrontApproach: return TourCameraOptics::ECameraOpticalMode::TvFrontApproach;
+        case ETourTvShotType::ApexPan:       return TourCameraOptics::ECameraOpticalMode::TvApexPan;
+        case ETourTvShotType::RearReceding:  return TourCameraOptics::ECameraOpticalMode::TvRearReceding;
+        case ETourTvShotType::ElevatedSweep: return TourCameraOptics::ECameraOpticalMode::TvElevatedSweep;
+        case ETourTvShotType::LowKerb:       return TourCameraOptics::ECameraOpticalMode::TvLowKerb;
+        default:                             return TourCameraOptics::ECameraOpticalMode::TvApexPan;
+        }
+    }
+
+    TourCameraOptics::ECameraOpticalMode MapChaseViewToOpticalMode(FTourChaseCamera::EView View)
+    {
+        switch (View)
+        {
+        case FTourChaseCamera::EView::Far:  return TourCameraOptics::ECameraOpticalMode::ChaseFar;
+        case FTourChaseCamera::EView::Hood: return TourCameraOptics::ECameraOpticalMode::Hood;
+        case FTourChaseCamera::EView::Close:
+        default:                            return TourCameraOptics::ECameraOpticalMode::ChaseClose;
+        }
     }
 }
 
@@ -183,12 +214,25 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
             Camera->SetWorldLocationAndRotation(TvOut.CamWorldPosCm, TvOut.CamWorldRot);
             const float TvFov = FMath::Clamp(TvOut.HorizontalFovDeg, 24.f, 60.f);
             Camera->SetFieldOfView(TvFov);
+            const ATourDriver* Focus = GetFocusedCar();
+            const float FocusDistCm = Focus ? float(FVector::Dist(TvOut.CamWorldPosCm, Focus->GetActorLocation())) : 0.f;
+            const float FocusSpeedMps = Focus ? FMath::Max(0.f, float(Focus->Speed) * (1.f / 3.6f)) : 0.f;
+            const bool bFrozen = bPauseWorldActive || TourModeCameraInternal::IsStabilityOrFrozenSession() || (DeltaTime <= 0.f);
+            const TourLookDev::FTourAtmosphereRecipe ActiveRecipe =
+                FTourLookDev::BuildAtmosphereRecipe(ActiveTrackId(), ActiveAtmosphere, Settings.bClouds);
+            const TourCameraOptics::FCameraOpticalProfile TvProfile = TourCameraOptics::ResolveCameraOpticalProfile(
+                TourModeCameraInternal::MapTvShotToOpticalMode(TvOut.ActiveShotType),
+                TvFov,
+                FocusDistCm,
+                FocusSpeedMps,
+                bFrozen,
+                Settings.Quality);
+            FTourLookDev::ApplyCameraOpticalProfile(Camera->PostProcessSettings, TvProfile, ActiveRecipe.OnTrackBloomIntensity);
             if (UWorld* World = GetWorld())
             {
                 if (UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>())
                 {
-                    const ATourDriver* Focus = GetFocusedCar();
-                    const double DistToFocusCm = Focus ? FVector::Dist(TvOut.CamWorldPosCm, Focus->GetActorLocation()) : 1e9;
+                    const double DistToFocusCm = double(FocusDistCm > 0.f ? FocusDistCm : 1e9f);
                     const bool bNearLowRig = (TvOut.ActiveShotType == ETourTvShotType::LowKerb
                         || TvOut.ActiveShotType == ETourTvShotType::RearReceding)
                         && (DistToFocusCm <= double(TourWeather::Constants::TvNearLowMaxDistCm));
@@ -236,6 +280,19 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         Camera->SetWorldLocationAndRotation(CamWorldPos, Heading + Chase.Aim);
         const float ChaseFov = FMath::Clamp(float(Chase.Fov), 35.f, 110.f);
         Camera->SetFieldOfView(ChaseFov);
+        const float FocusDistCm = float(FVector::Dist(CamWorldPos, Focus->GetActorLocation()));
+        const float FocusSpeedMps = FMath::Max(0.f, float(Focus->Speed) * (1.f / 3.6f));
+        const bool bFrozen = bPauseWorldActive || TourModeCameraInternal::IsStabilityOrFrozenSession() || (DeltaTime <= 0.f);
+        const TourLookDev::FTourAtmosphereRecipe ActiveRecipe =
+            FTourLookDev::BuildAtmosphereRecipe(ActiveTrackId(), ActiveAtmosphere, Settings.bClouds);
+        const TourCameraOptics::FCameraOpticalProfile ChaseProfile = TourCameraOptics::ResolveCameraOpticalProfile(
+            TourModeCameraInternal::MapChaseViewToOpticalMode(Chase.View),
+            ChaseFov,
+            FocusDistCm,
+            FocusSpeedMps,
+            bFrozen,
+            Settings.Quality);
+        FTourLookDev::ApplyCameraOpticalProfile(Camera->PostProcessSettings, ChaseProfile, ActiveRecipe.OnTrackBloomIntensity);
         if (UWorld* World = GetWorld())
         {
             if (UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>())
@@ -247,6 +304,14 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
                     /*bIsTvBroadcast=*/false, /*bTvNearLowRig=*/false);
             }
         }
+    }
+    else
+    {
+        const TourCameraOptics::FCameraOpticalProfile FrozenProfile = TourCameraOptics::ResolveCameraOpticalProfile(
+            TourCameraOptics::ECameraOpticalMode::FrozenCapture,
+            Camera ? Camera->FieldOfView : 60.f,
+            0.f, 0.f, true, Settings.Quality);
+        FTourLookDev::ApplyCameraOpticalProfile(Camera->PostProcessSettings, FrozenProfile);
     }
     Super::CalcCamera(DeltaTime, OutResult);
     if (!bPhoto && !bInspect) OutResult.AspectRatioAxisConstraint = AspectRatio_MaintainYFOV;

@@ -443,25 +443,24 @@ return saturate(Alpha * edge * pattern * tailFade * wetDamp);
 output(skid_opacity, "OPACITY")
 save()
 
-# Single-draw-call tire smoke, gravel dust, grass mist, and wet spray billboard material
-# (Item 204 / RFC Item 198 Section 3.2).
-# Unlit analytical hemisphere-lit soft radial cloud puff driven by VertexColor RGBA:
-# - RGB: physical smoke/dust albedo (cool light-grey hot rubber smoke, warm tan gravel dust,
-#        olive grass mist, cool wet spray)
-# - A:   puff lifetime envelope alpha
-# - UV0: [0..1] billboard quad coordinates
-# - UV1.x: per-puff deterministic rotation/noise phase
-# - UV1.y: normalized puff age [0..1] (tighter young core -> wispier expanding plume)
-# Item 164 anti-ghosting & 4K hygiene: MSM_UNLIT (bypasses Lumen ScreenProbeGather &
-# Reflections completely), output_translucent_velocity=False (never pollutes TSR car motion
-# vectors or creates rear-diffuser ghosting trails), soft DepthFade to eliminate hard seams.
+# Single-draw-call tire smoke, gravel dust, and grass mist billboard material
+# (Visuals 3.0 Wave 4: upgraded from MSM_UNLIT to MSM_DEFAULT_LIT + TLM_VOLUMETRIC_PER_VERTEX_DIRECTIONAL
+# with 2-tap T_TireWetSpray_NoiseLUT lookup and MPC_TourWeather Henyey-Greenstein headlight forward scatter).
+# Preserves Item 164 anti-ghosting: output_translucent_velocity=False, no SSR, no FrontLayer, soft DepthFade.
 mat = material("M_TireSmokePlume")
 mat.set_editor_property("two_sided", True)
 mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
-mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+mat.set_editor_property(
+    "translucency_lighting_mode",
+    u.TranslucencyLightingMode.TLM_VOLUMETRIC_PER_VERTEX_DIRECTIONAL,
+)
 mat.set_editor_property("allow_front_layer_translucency", False)
 mat.set_editor_property("screen_space_reflections", False)
 mat.set_editor_property("output_translucent_velocity", False)
+
+smoke_noise_lut = assets.load_asset("/Game/Rendering/T_TireWetSpray_NoiseLUT")
+assert smoke_noise_lut, "Missing /Game/Rendering/T_TireWetSpray_NoiseLUT; run CreateWeatherAssets.py first"
 
 smoke_vc = node("VertexColor", -1120, -320)
 smoke_uv0 = node("TextureCoordinate", -1120, -80, coordinate_index=0)
@@ -472,70 +471,102 @@ smoke_sun_col = node("VectorParameter", -1120, -680, parameter_name="SunColor",
                      default_value=u.LinearColor(1.0, 0.96, 0.88, 1.0))
 smoke_sky_col = node("VectorParameter", -1120, -840, parameter_name="SkyAmbientColor",
                      default_value=u.LinearColor(0.42, 0.50, 0.62, 1.0))
+smoke_head_pos = node("CollectionParameter", -1120, -1000, collection=weather_mpc, parameter_name="FocusHeadlightPos")
+smoke_head_dir = node("CollectionParameter", -1120, -1140, collection=weather_mpc, parameter_name="FocusHeadlightDir")
+smoke_wpos = node("WorldPosition", -1120, -1280)
+smoke_cpos = node("CameraPositionWS", -1120, -1420)
 smoke_depth_dist = scalar("DepthFadeDistance", 42.0, -1120, 320)
+smoke_lut_tex = node(
+    "TextureObjectParameter",
+    -1120,
+    460,
+    texture=smoke_noise_lut,
+    parameter_name="SmokeNoiseLUT",
+    sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+)
 
-smoke_emissive = custom(-520, -360, "Analytical hemisphere-lit cool bluish-grey smoke and dust plume", """
+smoke_base = custom(-520, -620, "Wave 4 lit volumetric smoke/dust diffuse albedo", """
 float2 p = (UV0 - 0.5) * 2.0;
-float r2 = dot(p, p);
-float z = sqrt(saturate(1.0 - r2));
-float ang = UV1.x * 6.2831853;
-float ca = cos(ang);
-float sa = sin(ang);
-float2 rp = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
-float wispN = sin(rp.x * 4.5 + UV1.x * 9.7) * cos(rp.y * 4.3 - UV1.x * 6.3);
-float3 puffN = normalize(float3(p.x * 0.72 + wispN * 0.22, p.y * 0.72 - wispN * 0.18, max(z, 0.18)));
-float3 sunN = normalize(SunDir.xyz + float3(0.0, 0.0, 1e-4));
-float wrap = saturate((dot(puffN, sunN) + 0.55) / 1.55);
-// Shadow-friendly cool sky ambient + restrained sun wrap keeps rubber smoke ~2x-3.5x sunlit asphalt
-// (never >5x asphalt or blinding snow-white under +0.32 EV auto-exposure).
-float3 ambient = SkyCol.rgb * 0.44;
-float3 direct = SunCol.rgb * (0.24 + 0.44 * wrap);
-float selfOcc = lerp(0.84, 1.04, saturate(0.5 - p.y * 0.35 + wispN * 0.18));
-return Col * (ambient + direct) * selfOcc;
+float seed = UV1.x;
+float age = saturate(UV1.y);
+float2 lutUv = UV0 * 0.78 + float2(seed * 1.43 + age * 0.14, seed * 0.89 - age * 0.11);
+float4 nS = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, lutUv, 0.0);
+float wisp = ((nS.r * 0.60 + nS.b * 0.40) - 0.5) * 2.0;
+float selfOcc = lerp(0.74, 1.02, saturate(0.52 - p.y * 0.35 + wisp * 0.20));
+return saturate(Col * selfOcc * 0.62);
+""", 3, Col=(smoke_vc, ""), UV0=smoke_uv0, UV1=smoke_uv1, NoiseLut=smoke_lut_tex)
+output(smoke_base, "BASE_COLOR")
+output(node("Constant", -520, -480, r=0.92), "ROUGHNESS")
+
+smoke_emissive = custom(-520, -320, "Wave 4 headlight forward scatter + subtle sky fill on tire smoke", """
+float2 p = (UV0 - 0.5) * 2.0;
+float seed = UV1.x;
+float age = saturate(UV1.y);
+float2 lutUv = UV0 * 0.78 + float2(seed * 1.43 + age * 0.14, seed * 0.89 - age * 0.11);
+float4 nS = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, lutUv, 0.0);
+float turb = 0.82 + 0.36 * saturate(nS.r * 0.6 + nS.b * 0.4);
+// Subtle shadowed sky ambient floor (preserves directional VSM shadow darkening under bridges/canopies)
+float3 ambient = Col * SkyCol.rgb * 0.12 * turb;
+// Physical Henyey-Greenstein (g = 0.65) headlamp beam scatter through lockup/drift smoke at Dusk/Rain
+float3 headScatter = float3(0.0, 0.0, 0.0);
+float headStrength = saturate(HeadPos.w);
+if (headStrength > 1e-3)
+{
+    float3 toPuff = WPos - HeadPos.xyz;
+    float distCm = length(toPuff);
+    float maxRange = max(HeadDir.w, 1200.0);
+    if (distCm > 80.0 && distCm < maxRange)
+    {
+        float3 lightDir = toPuff / max(distCm, 1.0);
+        float3 beamAxis = normalize(HeadDir.xyz + float3(1e-5, 0.0, 0.0));
+        float coneMask = smoothstep(0.8090, 0.9659, dot(lightDir, beamAxis));
+        float rangeTrans = exp(-distCm * 0.00052) * smoothstep(80.0, 300.0, distCm) * (1.0 - smoothstep(maxRange * 0.72, maxRange, distCm));
+        float3 viewDir = normalize(WPos - CamPos);
+        float cosTheta = dot(viewDir, lightDir);
+        const float g = 0.65;
+        float denom = max(1.0 + g * g - 2.0 * g * cosTheta, 0.10);
+        float hgPhase = (1.0 - g * g) / (4.0 * 3.14159265 * pow(denom, 1.5));
+        float phaseGain = clamp(hgPhase * 1.45, 0.18, 1.35);
+        headScatter = Col * float3(0.92, 0.95, 1.00) * (headStrength * coneMask * rangeTrans * phaseGain * turb * 0.28);
+    }
+}
+// Keep SunDir/SunCol referenced so dynamic MID updates remain valid without stripping parameters
+float sunTouch = saturate(dot(normalize(SunDir.xyz + float3(0.0, 0.0, 1e-4)), float3(0.0, 0.0, 1.0))) * 0.02;
+return ambient + headScatter + Col * SunCol.rgb * sunTouch;
 """, 3, Col=(smoke_vc, ""), UV0=smoke_uv0, UV1=smoke_uv1, SunDir=(smoke_sun_dir, ""),
-    SunCol=(smoke_sun_col, ""), SkyCol=(smoke_sky_col, ""))
+    SunCol=(smoke_sun_col, ""), SkyCol=(smoke_sky_col, ""), HeadPos=(smoke_head_pos, ""),
+    HeadDir=(smoke_head_dir, ""), WPos=smoke_wpos, CamPos=smoke_cpos, NoiseLut=smoke_lut_tex)
 output(smoke_emissive, "EMISSIVE_COLOR")
 
-smoke_shape = custom(-560, 40, "Multi-frequency organic domain-warped wispy smoke silhouette", """
+smoke_shape = custom(-560, 40, "Wave 4 2-tap LUT organic domain-warped wispy smoke silhouette", """
 float2 p = (UV0 - 0.5) * 2.0;
+float quadSafe = 1.0 - smoothstep(0.76, 0.98, length(p));
+if (quadSafe <= 1e-4) return 0.0;
 float age = saturate(UV1.y);
 float seed = UV1.x;
-float ang = seed * 6.2831853;
-float ca = cos(ang);
-float sa = sin(ang);
+float ang = seed * 6.2831853 + age * 0.85;
+float sa, ca;
+sincos(ang, sa, ca);
 float2 rp = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+float2 seedOff = float2(seed * 1.73, seed * 2.41);
 
-// Domain warp shatters circular cotton-ball symmetry into organic swirling wisps
-float2 warp;
-warp.x = sin(rp.y * 3.1 + seed * 13.7 + age * 1.9) * 0.24
-       + cos((rp.x - rp.y) * 5.3 - seed * 7.9) * 0.11;
-warp.y = cos(rp.x * 3.3 - seed * 11.3 + age * 1.6) * 0.24
-       + sin((rp.x + rp.y) * 5.7 + seed * 5.1) * 0.11;
-float2 wp = rp + warp * (0.65 + 0.55 * age);
-
-// Mild anisotropic stretch breaks uniform circular puff silhouettes
+float2 warpUv = rp * 0.46 + seedOff + float2(age * 0.16, -age * 0.14);
+float4 nWarp = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, warpUv, 0.0);
+float2 wp = rp + (nWarp.rg * 2.0 - 1.0) * (0.24 + 0.18 * age);
 float2 aniso = float2(wp.x * 0.92, wp.y * 1.12);
 float r = length(aniso);
 
-// 4-octave procedural turbulence (zero texture fetches)
-float f1 = sin(wp.x * 2.9 + seed * 17.3) * cos(wp.y * 3.1 - seed * 11.7);
-float f2 = sin((wp.x * 1.1 + wp.y * 0.9) * 5.8 + age * 2.6 + seed * 7.1)
-         * cos((wp.x * 0.8 - wp.y * 1.2) * 5.4 - seed * 9.3);
-float f3 = sin(wp.x * 11.3 - wp.y * 9.7 + seed * 23.1) * cos(wp.y * 10.9 + seed * 15.7);
-float f4 = sin((wp.x + wp.y) * 18.5 - age * 3.2) * cos((wp.x - wp.y) * 17.1 + seed * 19.3);
-float fbm = 0.45 * f1 + 0.30 * f2 + 0.16 * f3 + 0.09 * f4;
+float2 fbmUv = wp * 0.56 + seedOff * 1.19 + float2(age * 0.12, -age * 0.10);
+float4 nFbm = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, fbmUv, 0.0);
+float fbm = (nFbm.r * 0.50 + nFbm.b * 0.34 + nFbm.a * 0.16) * 2.0 - 1.0;
 
-// Hard outer safety margin guarantees zero square quad corner clipping
-float quadSafe = 1.0 - smoothstep(0.76, 0.98, length(p));
-
-// Organic eroded silhouette + internal translucent filament modulation
 float radialDist = r + fbm * (0.28 + 0.18 * age);
 float body = 1.0 - smoothstep(0.10, 0.88, radialDist);
 float wisp = saturate(0.58 + 0.42 * fbm);
 float ageErode = lerp(0.88, 0.62, age);
 float softCloud = pow(saturate(body), 1.45) * lerp(ageErode, 1.0, wisp) * quadSafe;
 return saturate(Alpha * softCloud);
-""", 1, Alpha=(smoke_vc, "A"), UV0=smoke_uv0, UV1=smoke_uv1)
+""", 1, Alpha=(smoke_vc, "A"), UV0=smoke_uv0, UV1=smoke_uv1, NoiseLut=smoke_lut_tex)
 
 smoke_depth_fade = node("DepthFade", -260, 180, fade_distance_default=42.0)
 wire(smoke_shape, smoke_depth_fade, "Opacity")

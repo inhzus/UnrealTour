@@ -81,6 +81,8 @@ rubber_grain = scalar("RubberGrain", 0.0, -1450, 560)
 spin_speed = scalar("SpinSpeed", 0.0, -1450, 660)
 brake_disc_temp_norm = scalar("BrakeDiscTempNorm", 0.0, -1450, 760)
 brake_disc_glow_enable = scalar("BrakeDiscGlowEnable", 0.0, -1450, 860)
+stint_grime = scalar("StintGrime01", 0.0, -1450, 960)
+brake_dust = scalar("BrakeDust01", 0.0, -1450, 1060)
 
 # Geometry vectors & object-local coordinates (rigidly attached to moving vehicle/wheels!)
 cam_vec = expression("CameraVectorWS", -1450, -820)
@@ -235,10 +237,24 @@ if (Wet.w > 1e-4 && Glow < 0.5)
     float wetDark = lerp(0.90, 0.72, saturate(Carbon + Rubber * 0.65));
     col *= lerp(1.0, wetDark, Wet.w * (0.65 + 0.35 * Wet.z));
 }
+// Visuals 3.0 Wave 4: Subtle progressive lower-sill stint grime/rubber film & rim brake dust (0 in Showroom)
+if (Grime > 1e-4 && Glow < 0.5)
+{
+    float lowZone = 1.0 - smoothstep(14.0, 52.0, LP.z);
+    float rearWake = smoothstep(-85.0, -185.0, LP.x) * (1.0 - smoothstep(42.0, 74.0, LP.z));
+    float noise = 0.72 + 0.28 * sin(LP.x * 0.14 + cos(LP.y * 0.19) * 2.1) * cos(LP.z * 0.22);
+    float gMask = saturate(max(lowZone, rearWake * 0.80) * noise * saturate(Grime));
+    col = lerp(col, col * 0.62 + float3(0.036, 0.034, 0.031), gMask * 0.58);
+}
+if (Dust > 1e-4 && Brushed > 0.05 && Glow < 0.5)
+{
+    col *= lerp(float3(1.0, 1.0, 1.0), float3(0.74, 0.72, 0.70), saturate(Dust));
+}
 return col;
 """,
     3, Paint=(paint, ""), Coat=coat, Metal=metallic, N=normal_ws, V=cam_vec, Detail=surface_detail,
     Wet=veh_wet, Carbon=carbon_weave, Rubber=rubber_grain, Glow=glow_param,
+    LP=local_pos, Grime=stint_grime, Dust=brake_dust, Brushed=brushed_metal,
 )
 output(base_color, "BASE_COLOR")
 
@@ -283,10 +299,20 @@ if (Wet.w > 1e-4 && Glow < 0.5)
     float wetMinR = lerp(lerp(0.14, 0.055, Wet.z), 0.24, saturate(Rubber));
     r = lerp(r, min(r, wetMinR), Wet.w * 0.70);
 }
+if (Grime > 1e-4 && Glow < 0.5)
+{
+    float lowZone = 1.0 - smoothstep(14.0, 52.0, LP.z);
+    float rearWake = smoothstep(-85.0, -185.0, LP.x) * (1.0 - smoothstep(42.0, 74.0, LP.z));
+    r = clamp(r + max(lowZone, rearWake * 0.80) * saturate(Grime) * 0.18, 0.04, 0.96);
+}
+if (Dust > 1e-4 && Brushed > 0.05 && Glow < 0.5)
+{
+    r = clamp(r + saturate(Dust) * 0.14, 0.04, 0.96);
+}
 return sqrt(saturate(r * r + SpecAA));
 """,
     1, Rough=roughness, Coat=coat, Metal=metallic, PaintMask=paint_mask, Detail=surface_detail, SpecAA=spec_aa_var,
-    Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
+    Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param, LP=local_pos, Grime=stint_grime, Dust=brake_dust, Brushed=brushed_metal,
 )
 output(base_rough, "ROUGHNESS")
 
@@ -355,35 +381,59 @@ return sqrt(saturate(cr * cr + SpecAA * 0.85));
 )
 output(coat_rough, "CUSTOM_DATA1")
 
-# Emissive glow for DRLs, running lights, dynamic brake-light flare, and SU7 Ceramic brake-disc blackbody glow
+# Emissive glow for DRLs, running lights, dynamic brake-light flare, and SU7 Ceramic brake-disc blackbody glow + inner rim bounce
 glow = custom(
-    -380, 120, "Coachwork lamp emissive + SU7 Ceramic brake-disc blackbody thermal glow", """
+    -380, 120, "Coachwork lamp emissive + SU7 Ceramic brake-disc blackbody thermal glow & rim bounce", """
 float3 baseEmissive = Glow * Paint;
-if (GlowEnable < 0.5 || TempNorm <= 1e-4)
+if (TempNorm <= 1e-4)
 {
     return baseEmissive;
 }
 float r = length(LP.xz);
-float radMask = smoothstep(10.2, 11.8, r) * (1.0 - smoothstep(19.4, 20.9, r));
 float t = saturate(TempNorm);
-float padBand = 0.68 + 0.32 * sin(saturate((r - 11.0) / 9.0) * 3.14159265);
-float trackTex = 0.88 + 0.12 * sin(r * 15.0);
-float effT = saturate(t * padBand);
 float3 cCherry = float3(1.00, 0.015, 0.002);
 float3 cCrimson = float3(1.00, 0.065, 0.005);
 float3 cBright = float3(1.00, 0.175, 0.010);
-float3 bbColor = (effT < 0.5)
-    ? lerp(cCherry, cCrimson, effT * 2.0)
-    : lerp(cCrimson, cBright, (effT - 0.5) * 2.0);
-float intensity = lerp(0.18, 4.20, pow(effT, 1.40)) * smoothstep(0.0, 0.08, t);
-return baseEmissive + bbColor * (intensity * radMask * trackTex);
+float3 directGlow = float3(0.0, 0.0, 0.0);
+if (GlowEnable >= 0.5)
+{
+    float radMask = smoothstep(10.2, 11.8, r) * (1.0 - smoothstep(19.4, 20.9, r));
+    float padBand = 0.68 + 0.32 * sin(saturate((r - 11.0) / 9.0) * 3.14159265);
+    float trackTex = 0.88 + 0.12 * sin(r * 15.0);
+    float effT = saturate(t * padBand);
+    float3 bbColor = (effT < 0.5)
+        ? lerp(cCherry, cCrimson, effT * 2.0)
+        : lerp(cCrimson, cBright, (effT - 0.5) * 2.0);
+    float intensity = lerp(0.18, 4.20, pow(effT, 1.40)) * smoothstep(0.0, 0.08, t);
+    directGlow = bbColor * (intensity * radMask * trackTex);
+}
+// Wave 4: Analytic warm glowing brake-disc bounce on brushed SU7 Alloy/Gunmetal inner rim spokes
+float3 rimBounce = float3(0.0, 0.0, 0.0);
+if (Brushed > 0.05 && GlowEnable < 0.5)
+{
+    float rimZone = smoothstep(11.5, 13.8, r) * (1.0 - smoothstep(23.8, 26.2, r)) * (1.0 - smoothstep(9.5, 13.5, abs(LP.y)));
+    if (rimZone > 1e-4)
+    {
+        float2 radDir = LP.xz / max(r, 1e-3);
+        float3 nLoc = normalize(LN + float3(0.0, 1e-5, 0.0));
+        float inwardFace = saturate(-dot(nLoc.xz, radDir) * 0.58 + 0.42);
+        float dRotorCm = max(0.0, r - 19.4) + max(0.0, abs(LP.y) - 6.0) * 0.55;
+        float invSq = 1.0 / (1.0 + dRotorCm * dRotorCm * 0.085);
+        float3 bounceCol = (t < 0.5) ? lerp(cCherry, cCrimson, t * 2.0) : lerp(cCrimson, cBright, (t - 0.5) * 2.0);
+        float bounceInt = lerp(0.06, 0.72, pow(t, 1.60)) * smoothstep(0.0, 0.10, t);
+        rimBounce = bounceCol * (bounceInt * rimZone * inwardFace * invSq);
+    }
+}
+return baseEmissive + directGlow + rimBounce;
 """,
     3,
     Glow=glow_param,
     Paint=(paint, ""),
     LP=local_pos,
+    LN=local_normal,
     TempNorm=brake_disc_temp_norm,
     GlowEnable=brake_disc_glow_enable,
+    Brushed=brushed_metal,
 )
 output(glow, "EMISSIVE_COLOR")
 

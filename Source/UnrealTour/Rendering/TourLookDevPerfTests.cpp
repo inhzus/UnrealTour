@@ -461,8 +461,8 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 			ScalabilityIni.GetInt(TEXT("AntiAliasingQuality@3"), TEXT("r.TSR.RejectionAntiAliasingQuality"), EpicTsrRej) && EpicTsrRej == 1);
 		TestTrue(TEXT("Item 295: Epic Effects SceneColorFormat == 3"),
 			ScalabilityIni.GetInt(TEXT("EffectsQuality@3"), TEXT("r.SceneColorFormat"), EpicSceneFmt) && EpicSceneFmt == 3);
-		TestTrue(TEXT("Item 295: Epic PostProcess LightShaftQuality == 0"),
-			ScalabilityIni.GetInt(TEXT("PostProcessQuality@3"), TEXT("r.LightShaftQuality"), EpicLightShaft) && EpicLightShaft == 0);
+		TestTrue(TEXT("Visuals 3.0 Wave 3: Epic PostProcess LightShaftQuality == 1 (Morning/Dusk canopy shafts)"),
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@3"), TEXT("r.LightShaftQuality"), EpicLightShaft) && EpicLightShaft == 1);
 		TestTrue(TEXT("Item 295: Epic TextureQuality Streaming.PoolSize == 2048"),
 			ScalabilityIni.GetInt(TEXT("TextureQuality@3"), TEXT("r.Streaming.PoolSize"), EpicTexPool) && EpicTexPool == 2048);
 		TestTrue(TEXT("Item 295: Epic TextureQuality AmortizeCPUToGPUCopy == 1"),

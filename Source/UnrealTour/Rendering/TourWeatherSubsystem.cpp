@@ -1,4 +1,5 @@
 #include "TourWeatherSubsystem.h"
+#include "TourCameraOptics.h"
 #include "TourVfxQuadMeshComponent.h"
 #include "../TourMode.h"
 #include "../Track/TourTrack.h"
@@ -1622,6 +1623,22 @@ void UTourWeatherSubsystem::PushMpcParameters(UWorld* World, const TourWeather::
 		Inst->SetVectorParameterValue(TEXT("SunAndSkyTint"), State.SunAndSkyTint);
 		CachedMpcSunSky = State.SunAndSkyTint;
 	}
+	// Visuals 3.0 Wave 4: Push shared focus-car headlight forward-scattering beam into MPC_TourWeather
+	// (consumed modularly by M_TireWetSpray, M_TireSmokePlume, and Niagara rain sprites).
+	const FLinearColor HeadPosVal = State.bShowroomIsolated
+		? FLinearColor(0.0f, 0.0f, -50000.0f, 0.0f)
+		: State.FocusHeadlightPosParam;
+	const FLinearColor HeadDirVal = State.FocusHeadlightDirParam;
+	if (bForceMpc || !CachedMpcHeadlightPos.Equals(HeadPosVal, 1.0e-2f))
+	{
+		Inst->SetVectorParameterValue(TEXT("FocusHeadlightPos"), HeadPosVal);
+		CachedMpcHeadlightPos = HeadPosVal;
+	}
+	if (bForceMpc || !CachedMpcHeadlightDir.Equals(HeadDirVal, 1.0e-3f))
+	{
+		Inst->SetVectorParameterValue(TEXT("FocusHeadlightDir"), HeadDirVal);
+		CachedMpcHeadlightDir = HeadDirVal;
+	}
 	LastMpcInstance = Inst;
 	bHasCachedMpcState = true;
 }
@@ -2810,7 +2827,30 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		Wx.bValid = true;
 	}
 
-	// Push all 11 frozen MPC_TourWeather parameters.
+	// Visuals 3.0 Wave 4: Populate shared MPC_TourWeather headlight forward-scatter cone for
+	// shadowed volumetric wet spray, tyre smoke, and Niagara rain catchlights (0 in Showroom/Clear midday).
+	if (FocusCar && !bInShowroom && VisualState.HeadlightBoost > 1.05f)
+	{
+		const FVector FocusPos = FocusCar->GetActorLocation();
+		const FVector Fwd = FocusCar->GetActorForwardVector().GetSafeNormal(1e-4, FVector::ForwardVector);
+		const FVector HeadPos = FocusPos + Fwd * 215.0 + FVector(0.0, 0.0, 14.0);
+		const bool bWetOrRain = (VisualState.RainIntensity > 0.05f || VisualState.GlobalWetness > 0.10f);
+		const float ScatterStrength = bWetOrRain
+			? FMath::Lerp(0.55f, TourCameraOptics::HeadlightScatterRainPeakScale,
+				FMath::Clamp((VisualState.HeadlightBoost - 1.05f) / 1.55f, 0.0f, 1.0f))
+			: TourCameraOptics::HeadlightScatterDuskDryScale;
+		VisualState.FocusHeadlightPosParam = FLinearColor(
+			float(HeadPos.X), float(HeadPos.Y), float(HeadPos.Z), ScatterStrength);
+		VisualState.FocusHeadlightDirParam = FLinearColor(
+			float(Fwd.X), float(Fwd.Y), float(Fwd.Z), TourCameraOptics::HeadlightBeamRangeCm);
+	}
+	else
+	{
+		VisualState.FocusHeadlightPosParam = FLinearColor(0.0f, 0.0f, -50000.0f, 0.0f);
+		VisualState.FocusHeadlightDirParam = FLinearColor(1.0f, 0.0f, 0.0f, TourCameraOptics::HeadlightBeamRangeCm);
+	}
+
+	// Push all frozen + Wave 4 MPC_TourWeather parameters.
 	PushMpcParameters(World, VisualState);
 
 	// Item 485 Q4 Ultra: Push moving-car tire-over-puddle V-wake diffusion wave parameters to bound wet road MIDs

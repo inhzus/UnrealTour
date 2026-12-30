@@ -561,6 +561,25 @@ void ReapplyCurrentScalabilityCaps(bool bInShowroom, bool bDlssActive)
 			Var->Set(WantLimit, ECVF_SetByCode);
 		}
 	}
+	// Visuals 3.0 Wave 3: On <=8 GB GPUs, cap MotionBlurQuality to 2 & HalfResGather=1 so
+	// enabled shutter motion blur keeps 4K RT pool peak safely <= 1550 MB.
+	if (ActiveTier == ETourVramTier::Constrained8GB)
+	{
+		if (IConsoleVariable* MbQual = Console.FindConsoleVariable(TEXT("r.MotionBlurQuality")))
+		{
+			if (CanModifyScalabilityCvar(MbQual) && MbQual->GetInt() > 2)
+			{
+				MbQual->Set(2, ECVF_SetByScalability);
+			}
+		}
+		if (IConsoleVariable* MbHalf = Console.FindConsoleVariable(TEXT("r.MotionBlur.HalfResGather")))
+		{
+			if (CanModifyScalabilityCvar(MbHalf) && MbHalf->GetInt() != 1)
+			{
+				MbHalf->Set(1, ECVF_SetByScalability);
+			}
+		}
+	}
 
 	GApplyingCaps = false;
 }

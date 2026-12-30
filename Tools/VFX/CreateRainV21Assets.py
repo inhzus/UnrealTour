@@ -29,7 +29,12 @@ ripple_png_path = os.path.abspath(os.path.join(project_dir, "Saved", "VFX", "T_R
 
 
 def import_ripple_texture():
+    tex_path = f"{VFX_PKG_PATH}/T_RainRipple_4Ch.T_RainRipple_4Ch"
     if not os.path.exists(ripple_png_path):
+        existing = u.load_object(None, tex_path)
+        if existing is not None:
+            u.log(f"[RainV21] Reusing existing {tex_path} (source PNG not present locally)")
+            return
         raise RuntimeError(
             f"Missing baked ripple PNG at {ripple_png_path}. "
             "Run: python Tools/VFX/BakeRainRippleTexture.py --out-png Saved/VFX/T_RainRipple_4Ch.png"
@@ -111,8 +116,8 @@ def connect_out(mat, expr, prop_name: str, src_pin: str = ""):
 
 
 def save_material(mat, label: str):
-    edit.recompile_material(mat)
-    assets.save_loaded_asset(mat)
+    # Commandlet runs with -NullRHI (no renderer); save directly without recompile_material.
+    assets.save_loaded_asset(mat, False)
     u.log(f"[RainV21] Saved Niagara sprite material: {label}")
 
 
@@ -128,8 +133,11 @@ def build_rain_drop_material(weather_mpc):
     show = make_node(mat, "CollectionParameter", -900, 120, collection=weather_mpc, parameter_name="ShowroomMask")
     rain = make_node(mat, "CollectionParameter", -900, 240, collection=weather_mpc, parameter_name="RainIntensity")
     sky = make_node(mat, "CollectionParameter", -900, 360, collection=weather_mpc, parameter_name="SunAndSkyTint")
+    head_pos = make_node(mat, "CollectionParameter", -900, 480, collection=weather_mpc, parameter_name="FocusHeadlightPos")
+    head_dir = make_node(mat, "CollectionParameter", -900, 600, collection=weather_mpc, parameter_name="FocusHeadlightDir")
+    wpos = make_node(mat, "WorldPosition", -900, 720)
 
-    em = make_custom(mat, -360, -140, "Raindrop bead-head + fading tail radiance", """
+    em = make_custom(mat, -360, -140, "Raindrop bead-head + fading tail radiance + Wave 4 headlight cone catchlight", """
 float v = saturate(UV0.y);
 // VelocityAligned Niagara sprite: v near 0.78..0.92 is leading droplet head; v -> 0 is trailing blur tail.
 float headCaustic = exp(-pow((v - 0.80) / 0.14, 2.0));
@@ -137,8 +145,23 @@ float uDist = abs(UV0.x - 0.5) * 2.0;
 float coreSpec = exp(-uDist * uDist * 5.2) * (0.55 + 0.85 * headCaustic);
 float3 skyBase = max(SunSky.rgb, float3(0.28, 0.33, 0.40));
 float3 dropColor = ParticleRGB * lerp(skyBase, float3(0.92, 0.96, 1.00), 0.35 + 0.45 * headCaustic);
-return dropColor * (0.72 + 0.88 * coreSpec) * saturate(Showroom);
-""", 3, UV0=uv0, ParticleRGB=(pcol, ""), SunSky=(sky, ""), Showroom=show)
+float headGlint = 0.0;
+float hs = saturate(HeadPos.w);
+if (hs > 1e-3)
+{
+    float3 toDrop = WPos - HeadPos.xyz;
+    float d = length(toDrop);
+    float maxR = max(HeadDir.w, 1200.0);
+    if (d > 60.0 && d < maxR)
+    {
+        float cone = smoothstep(0.8090, 0.9659, dot(toDrop / max(d, 1.0), normalize(HeadDir.xyz + float3(1e-5, 0.0, 0.0))));
+        float atten = exp(-d * 0.00052) * (1.0 - smoothstep(maxR * 0.72, maxR, d));
+        headGlint = hs * cone * atten * (0.65 + 1.15 * headCaustic);
+    }
+}
+float3 catchlight = float3(0.94, 0.97, 1.00) * headGlint * 1.45;
+return (dropColor * (0.72 + 0.88 * coreSpec) + catchlight) * saturate(Showroom);
+""", 3, UV0=uv0, ParticleRGB=(pcol, ""), SunSky=(sky, ""), Showroom=show, HeadPos=(head_pos, ""), HeadDir=(head_dir, ""), WPos=wpos)
     connect_out(mat, em, "EMISSIVE_COLOR")
 
     op = make_custom(mat, -360, 120, "Raindrop teardrop bead-head + tapered tail opacity", """
@@ -173,16 +196,34 @@ def build_rain_bokeh_material(weather_mpc):
     show = make_node(mat, "CollectionParameter", -900, 120, collection=weather_mpc, parameter_name="ShowroomMask")
     rain = make_node(mat, "CollectionParameter", -900, 240, collection=weather_mpc, parameter_name="RainIntensity")
     sky = make_node(mat, "CollectionParameter", -900, 360, collection=weather_mpc, parameter_name="SunAndSkyTint")
+    head_pos = make_node(mat, "CollectionParameter", -900, 480, collection=weather_mpc, parameter_name="FocusHeadlightPos")
+    head_dir = make_node(mat, "CollectionParameter", -900, 600, collection=weather_mpc, parameter_name="FocusHeadlightDir")
+    wpos = make_node(mat, "WorldPosition", -900, 720)
 
-    em = make_custom(mat, -360, -140, "Near-lens optical bokeh droplet radiance", """
+    em = make_custom(mat, -360, -140, "Near-lens optical bokeh droplet radiance + Wave 4 headlight catchlight", """
 float2 p = (UV0 - 0.5) * 2.0;
 float r = length(p);
 // Photographic lens bokeh: soft luminous disc with faint bright optical rim around r ~ 0.68
 float rim = exp(-pow((r - 0.66) / 0.18, 2.0)) * 0.42;
 float topGlint = saturate(-p.y * 0.5 + 0.5) * 0.22;
 float3 skyBase = max(SunSky.rgb, float3(0.32, 0.37, 0.44));
-return ParticleRGB * lerp(skyBase, float3(0.95, 0.98, 1.0), 0.45) * (0.78 + rim + topGlint) * saturate(Showroom);
-""", 3, UV0=uv0, ParticleRGB=(pcol, ""), SunSky=(sky, ""), Showroom=show)
+float headGlint = 0.0;
+float hs = saturate(HeadPos.w);
+if (hs > 1e-3)
+{
+    float3 toDrop = WPos - HeadPos.xyz;
+    float d = length(toDrop);
+    float maxR = max(HeadDir.w, 1200.0);
+    if (d > 60.0 && d < maxR)
+    {
+        float cone = smoothstep(0.8090, 0.9659, dot(toDrop / max(d, 1.0), normalize(HeadDir.xyz + float3(1e-5, 0.0, 0.0))));
+        float atten = exp(-d * 0.00052) * (1.0 - smoothstep(maxR * 0.72, maxR, d));
+        headGlint = hs * cone * atten * (0.75 + rim);
+    }
+}
+float3 baseCol = ParticleRGB * lerp(skyBase, float3(0.95, 0.98, 1.0), 0.45) * (0.78 + rim + topGlint);
+return (baseCol + float3(0.94, 0.97, 1.00) * headGlint * 1.15) * saturate(Showroom);
+""", 3, UV0=uv0, ParticleRGB=(pcol, ""), SunSky=(sky, ""), Showroom=show, HeadPos=(head_pos, ""), HeadDir=(head_dir, ""), WPos=wpos)
     connect_out(mat, em, "EMISSIVE_COLOR")
 
     op = make_custom(mat, -360, 120, "Near-lens optical bokeh droplet opacity", """

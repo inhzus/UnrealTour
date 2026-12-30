@@ -190,6 +190,9 @@ namespace TourWeather
 		FVector3f WindVelocityMps = FVector3f(1.5f, -0.8f, 0.0f);
 		FVector3f CamWorldVelMps  = FVector3f::ZeroVector;
 		FLinearColor SunAndSkyTint = FLinearColor(0.42f, 0.50f, 0.62f, 1.0f);
+		// Visuals 3.0 Wave 4: Shared MPC headlight forward-scattering cone (modular for both CPU & GPU Niagara spray).
+		FLinearColor FocusHeadlightPosParam = FLinearColor(0.0f, 0.0f, -50000.0f, 0.0f); // XYZ = cm, W = scatter [0..1]
+		FLinearColor FocusHeadlightDirParam = FLinearColor(1.0f, 0.0f, 0.0f, 5200.0f);   // XYZ = unit dir, W = range cm
 		float WetSprayBrightScale = 1.0f;
 
 		float LensPPWeight        = 0.0f;
@@ -592,6 +595,8 @@ private:
 	FLinearColor CachedMpcWindCam = FLinearColor(-1e6f, 0.f, 0.f, 0.f);
 	FLinearColor CachedMpcCamVel = FLinearColor(-1e6f, 0.f, 0.f, 0.f);
 	FLinearColor CachedMpcSunSky = FLinearColor(-1e6f, 0.f, 0.f, 0.f);
+	FLinearColor CachedMpcHeadlightPos = FLinearColor(-1e6f, 0.f, 0.f, 0.f);
+	FLinearColor CachedMpcHeadlightDir = FLinearColor(-1e6f, 0.f, 0.f, 0.f);
 	// P1.2-B3: 20 Hz drainage projection gate counters.
 	uint64 WetnessProjectionSkippedFrameCount = 0;
 	uint64 WetnessProjectionExecutedFrameCount = 0;

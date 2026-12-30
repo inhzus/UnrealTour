@@ -210,14 +210,16 @@ bool FTourPerf13GuardrailTest::RunTest(const FString&)
 			TestTrue(TEXT("P1.3-A3: T_TireWetSpray_NoiseLUT NeverStream == true"), NoiseLut->NeverStream != 0);
 		}
 
-		// M_TireWetSpray LUT wiring & elimination of 20+ sin/cos FBM loops
+		// M_TireWetSpray LUT wiring, Wave 4 volumetric lit/shadowed translucency & zero legacy sin/cos FBM
 		UMaterial* SprayMat = LoadObject<UMaterial>(nullptr, WetSprayMaterialPath);
 		if (TestNotNull(TEXT("P1.3-A3: M_TireWetSpray loads cleanly"), SprayMat))
 		{
 			TestEqual(TEXT("P1.3-A3: M_TireWetSpray keeps BLEND_Translucent"),
 				int32(SprayMat->GetBlendMode()), int32(BLEND_Translucent));
-			TestTrue(TEXT("P1.3-A3: M_TireWetSpray keeps MSM_Unlit"),
-				SprayMat->GetShadingModels().HasShadingModel(MSM_Unlit));
+			TestTrue(TEXT("Visuals 3.0 Wave 4: M_TireWetSpray uses MSM_DefaultLit volumetric shading"),
+				SprayMat->GetShadingModels().HasShadingModel(MSM_DefaultLit));
+			TestEqual(TEXT("Visuals 3.0 Wave 4: M_TireWetSpray uses TLM_VolumetricPerVertexDirectional"),
+				int32(SprayMat->TranslucencyLightingMode), int32(TLM_VolumetricPerVertexDirectional));
 			TestFalse(TEXT("P1.3-A3: M_TireWetSpray keeps OutputTranslucentVelocity == false"),
 				SprayMat->bOutputTranslucentVelocity != 0);
 

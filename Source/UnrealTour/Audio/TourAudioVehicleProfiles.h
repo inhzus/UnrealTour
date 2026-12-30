@@ -296,9 +296,9 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxFinalBasePitch = 0.32f; P.GearboxFinalSpeedSlope = 1.32f;
         P.GearboxInputBasePitch = 0.35f; P.GearboxInputRpmSlope = 0.84f;
 
-        P.CabinLpHz = 3800.f; P.CabinLpWet = 0.24f; P.CabinResHz = 1180.f;
-        P.CabinResQ = 1.00f; P.CabinResDb = 3.2f; P.IntakeBandLoHz = 340.f;
-        P.IntakeBandHiHz = 2600.f; P.IntakeLoadBoost = 0.96f; P.RearExhaustHoodAtten = 0.38f;
+        P.CabinLpHz = 4200.f; P.CabinLpWet = 0.20f; P.CabinResHz = 1280.f;
+        P.CabinResQ = 0.95f; P.CabinResDb = 3.2f; P.IntakeBandLoHz = 680.f;
+        P.IntakeBandHiHz = 3600.f; P.IntakeLoadBoost = 1.18f; P.RearExhaustHoodAtten = 0.48f;
 
         P.PrimaryFiringOrder = 4.0f; P.RoughnessAmpDepth = 0.135f; P.RoughnessPitchDepth = 0.0055f;
         P.ThroatClosedHz = 195.f; P.ThroatOpenHz = 6500.f; P.OffLoadGainScale = 0.40f;
@@ -573,7 +573,7 @@ inline const FShortFirSpec& GetVehicleFirSpec(TourSound::EVehicleProfile Profile
          {81, 0.19f, -1}, {94, -0.16f, 2}, {105, 0.13f, -1}, {115, -0.10f, 1}, {123, 0.08f, -1}}
     };
     static constexpr FShortFirSpec AmgHood = {
-        256, 0.40f, 0.56f, 0.30f, 76.f, 0.14f,
+        256, 0.36f, 0.42f, 0.26f, 76.f, 0.08f,
         {{16, 0.48f, 1}, {31, 0.38f, -1}, {49, -0.32f, 1}, {72, 0.26f, -1}, {98, -0.22f, 2},
          {126, 0.18f, -2}, {158, -0.14f, 1}, {188, 0.12f, -1}, {218, -0.09f, 1}, {244, 0.07f, -1}}
     };

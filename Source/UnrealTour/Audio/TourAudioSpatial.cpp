@@ -18,6 +18,7 @@ FDualAnchorGeometry FSpatializer::ComputeDualAnchorGeometry(
     const FRotationMatrix CamMat(CamRot);
     const FVector CamFwd = CamMat.GetScaledAxis(EAxis::X);
     const FVector CamRight = CamMat.GetScaledAxis(EAxis::Y);
+    const FVector CamUp = CamMat.GetScaledAxis(EAxis::Z);
 
     const FVector DeltaFocusM = (SourcePosCm - FocusPosCm) * 0.01;
     const double DistM = DeltaFocusM.Size();
@@ -46,6 +47,7 @@ FDualAnchorGeometry FSpatializer::ComputeDualAnchorGeometry(
     Out.DistanceM = float(DistM);
     Out.Pan = float(FMath::Clamp((DeltaPanM | CamRight) / FMath::Max(DistPanM, double(ST::PanMinDenomM)), -1., 1.));
     Out.FrontDot = float(FMath::Clamp(DirPan | CamFwd, -1., 1.));
+    Out.ElevationDot = float(FMath::Clamp(DirPan | CamUp, -1., 1.));
     Out.ExhaustDot = float(FMath::Clamp(DirFocus | SourceForward, -1., 1.));
     Out.RadialVelMps = float(FMath::Clamp(-((SafeSrcVel - SafeLisVel) | DirCam), -double(ST::MaxClosingMps), double(ST::MaxClosingMps)));
     return Out;
@@ -104,9 +106,23 @@ FSpatialResult FSpatializer::Evaluate(const FSpatialSourceParams& Params, float 
 
     const float HoodCapFc = FMath::Lerp(ST::HoodCapFcOpenHz, ST::HoodCapFcClosedHz, HoodTrim);
     Fc = FMath::Clamp(FMath::Min(Fc, HoodCapFc), ST::AirFcMinClampHz, ST::HoodCapFcOpenHz);
+    // Audio 3.0 Wave 3.0B Pillar 5: Zero-ray geometric occlusion smooth diffraction LPF & direct path attenuation
+    // (0-default safe -> bit-identical when Occlusion == 0).
+    namespace GO = GeometricOcclusionAcoustics;
+    const float Occl = Unit(FMath::IsFinite(Params.Occlusion) ? Params.Occlusion : 0.f);
+    float DirectOcclMul = 1.f;
+    float RevOcclMul = 1.f;
+    if (Occl > GO::ActiveEps)
+    {
+        const float OcclFcScale = FMath::Lerp(1.f, GO::AirFcOccludedMinScale, Occl);
+        Fc = FMath::Clamp(Fc * OcclFcScale, GO::MinDiffractionFcHz, ST::HoodCapFcOpenHz);
+        DirectOcclMul = 1.f - GO::DirectAttenMax * Occl;
+        RevOcclMul = 1.f - GO::ReverbAttenMax * Occl;
+    }
     Fc = ComputeAntiAliasCutoffHz(Fc, SafeRate, Params.MaxResampleStep);
 
-    Out.SpatialGain = PerspMul * DistAtten * Cull * Directivity;
+    const float BaseSpatialGain = PerspMul * DistAtten * Cull * Directivity;
+    Out.SpatialGain = BaseSpatialGain * DirectOcclMul;
     const float PanClamped = Pan * PanSpread;
     const float Theta = (PanClamped + 1.f) * 0.25f * UE_PI;
     Out.GainL = Out.SpatialGain * FMath::Cos(Theta);
@@ -117,8 +133,8 @@ FSpatialResult FSpatializer::Evaluate(const FSpatialSourceParams& Params, float 
     Out.ItdDelaySamples = FMath::Clamp(FMath::Abs(Pan) * ST::MaxItdSec * SafeRate, 0.f, float(FMicroItdDelay::BufSize - 4));
     Out.bDelayLeft = (Pan > 0.f);
     Out.ReverbSend = bIsRival
-        ? (Out.SpatialGain * FMath::Clamp(ST::RivalRevBase + ST::RivalRevSpan * Unit((Dist - 6.f) / 40.f), ST::RivalRevMin, ST::RivalRevMax))
-        : (Out.SpatialGain * FMath::Clamp(ST::EventRevBase + ST::EventRevSpan * Unit((Dist - 5.f) / 35.f), ST::EventRevMin, ST::EventRevMax));
+        ? (BaseSpatialGain * RevOcclMul * FMath::Clamp(ST::RivalRevBase + ST::RivalRevSpan * Unit((Dist - 6.f) / 40.f), ST::RivalRevMin, ST::RivalRevMax))
+        : (BaseSpatialGain * RevOcclMul * FMath::Clamp(ST::EventRevBase + ST::EventRevSpan * Unit((Dist - 5.f) / 35.f), ST::EventRevMin, ST::EventRevMax));
     return Out;
 }
 }

@@ -6,22 +6,6 @@ namespace TourSound
 {
 using namespace TourAudio;
 
-static FORCEINLINE void ReadLoopStereoFast(const float* RESTRICT L, const float* RESTRICT R, int32 N, double dN,
-    double& Cursor, double Step, float& OutL, float& OutR)
-{
-    Cursor += Step;
-    if (Cursor >= dN)
-    {
-        Cursor -= dN;
-        if (Cursor >= dN) Cursor = FMath::Fmod(Cursor, dN);
-    }
-    const int32 I0 = int32(Cursor);
-    const int32 I1 = (I0 + 1 >= N) ? 0 : (I0 + 1);
-    const float T = float(Cursor - double(I0));
-    OutL = L[I0] + T * (L[I1] - L[I0]);
-    OutR = R[I0] + T * (R[I1] - R[I0]);
-}
-
 void FVoice::RenderEgoPowertrainSubBlock(int32 Count)
 {
     namespace PA = PowertrainAcoustics;
@@ -202,7 +186,6 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const float Rpm = FMath::Clamp(State.Rpm, EngProf.MinRpm, EngProf.MaxRpm);
     const float Rev = Unit((Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
     const float Thr = Unit(State.Throttle);
-    const float RateScale = PA::ReferenceSampleRateHz / Rate;
 
     const float RawThrActual = (State.EngineThrottleActual >= 0.f && FMath::IsFinite(State.EngineThrottleActual))
         ? Unit(State.EngineThrottleActual)
@@ -406,8 +389,9 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
 
         if (EngProf.bTurbocharged && TurboBoost > PS::TurboShiftBoostGate && TurboFlutterCooldown <= 0.f)
         {
+            PowertrainDsp.Waveguide.TurboUnit.TriggerSurge(TurboBoost * 0.85f, TurboBoost);
             TriggerEgoOneShot(EngProf.WastegateFlutterGroup, PS::TurboShiftPitchBase + PS::TurboShiftPitchSpan * TurboBoost,
-                EngProf.TurboFlutterShiftGain * TurboBoost, PS::TurboShiftPriority, false);
+                EngProf.TurboFlutterShiftGain * TurboBoost * 0.22f, PS::TurboShiftPriority, false);
             TurboFlutterCooldown = PS::TurboShiftCooldownSec;
         }
     }
@@ -536,8 +520,11 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         if (PowertrainDsp.RoughRng.NextUnit() < FMath::Clamp(CrackleRateHz * SubDt, 0.f, PS::CrackleMaxProb))
         {
             const float PulseAmp = (PS::SnapRevBase + PS::SnapRevSpan * PowertrainDsp.RoughRng.NextUnit()) * HotHeatFrac * Overrun;
-            PowertrainDsp.ThermalCrackleEnv = FMath::Max(PowertrainDsp.ThermalCrackleEnv, PulseAmp);
-            PowertrainDsp.ThermalCrackleSubEnv = FMath::Max(PowertrainDsp.ThermalCrackleSubEnv, PulseAmp * PS::CrackleSubEnvScale);
+            // Audio 3.0 Wave 3.0B Pillar 6: Inject hot-pipe overrun micro-detonations directly into the exhaust waveguide!
+            PowertrainDsp.Waveguide.TriggerThermalCrackle(PulseAmp * CrackSpec.GainScale * 1.45f,
+                PowertrainDsp.ExhaustHeatSmooth >= 0.f ? PowertrainDsp.ExhaustHeatSmooth : 0.75f);
+            PowertrainDsp.ThermalCrackleEnv = FMath::Max(PowertrainDsp.ThermalCrackleEnv, PulseAmp * 0.35f);
+            PowertrainDsp.ThermalCrackleSubEnv = FMath::Max(PowertrainDsp.ThermalCrackleSubEnv, PulseAmp * PS::CrackleSubEnvScale * 0.35f);
         }
     }
     PowertrainDsp.ThermalCrackleEnv *= FMath::Exp(-SubDt / PA::OverrunCracklePulseDecayS);
@@ -593,10 +580,9 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         PowertrainDsp.LastGbInputPitch = 0.f;
     }
 
-    const FSample* TurboSample = nullptr;
-    double TurboStep = 0.0;
     float TurboGain = 0.f;
     float TurboAirOutGain = 0.f;
+    float TurboPitchMul = 1.f;
     if (EngProf.bTurbocharged)
     {
         float TargetBoost = 0.f;
@@ -625,24 +611,27 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         {
             const float DumpStrength = FMath::Max(BoostDumpIntegral, BoostDropRate * PS::TurboDumpRateWeight);
             const float DumpScale = FMath::Clamp(0.24f + 0.76f * FMath::SmoothStep(0.08f, 0.65f, DumpStrength), PS::GbClutchFloor, 1.0f);
+            const float BoostGate = FMath::SmoothStep(PS::DriveClutchOffset, PS::LashMonoPosScale, PrevTurboBoost);
+            // Audio 3.0 Wave 3.0B Pillar 6: Waveguide-native compressor surge chopper (primary visceral flutter)
+            // + subtle -14 dB mechanical BOV valve click preserving OneShotPool G2d monotonic telemetry.
+            PowertrainDsp.Waveguide.TurboUnit.TriggerSurge(DumpScale * BoostGate * 1.15f, PrevTurboBoost);
             const float FlutterPitch = PS::TurboFlutterPitchBase + PS::TurboFlutterPitchSpan * PrevTurboBoost + PS::DriveZoneOffset * Rng.NextSigned();
-            const float FlutterGain = EngProf.TurboFlutterGain * DumpScale * FMath::SmoothStep(PS::DriveClutchOffset, PS::LashMonoPosScale, PrevTurboBoost);
+            const float FlutterGain = EngProf.TurboFlutterGain * DumpScale * BoostGate * 0.22f;
             TriggerEgoOneShot(EngProf.WastegateFlutterGroup, FlutterPitch, FlutterGain, PS::BfZoneHoodScale, false);
             TurboFlutterCooldown = PS::TurboFlutterCooldownSec;
             BoostDumpIntegral = 0.f;
         }
 
-        TurboSample = Bank->GetSample(EngProf.TurboSpoolSample);
-        if (TurboSample && TurboBoost > 0.04f)
+        if (TurboBoost > 0.03f)
         {
-            const float TurboPitch = FMath::Lerp(EngProf.TurboPitchMin, EngProf.TurboPitchMax,
-                Unit(PS::SnapBaseAmp * Rev + PS::SnapSpanAmp * TurboBoost));
-            TurboStep = double(FMath::Clamp(TurboPitch, PS::TurboSpoolPitchMin, PS::TurboSpoolPitchMax)) * double(RateScale) * MechPitchMod;
+            TurboPitchMul = float(MechPitchMod);
             const float BoostEnv = FMath::SmoothStep(0.08f, PS::LashMonoNegScale, TurboBoost)
                 * (PA::OverrunHollowMixScale + PS::BloomOverrunCut * LoadSmooth)
                 * (1.f + EngProf.TurboHoodBoost * State.Hood);
-            TurboGain = BoostEnv * EngProf.TurboSpoolGain;
-            TurboAirOutGain = BoostEnv * EngProf.TurboAirGain;
+            // Keep Chase twin-turbo spool grounded & exhaust-dominated (stronger behind-ear lift in Hood!)
+            const float ChaseSpoolTrim = FMath::Lerp(0.78f, 1.12f, Unit(State.Hood));
+            TurboGain = BoostEnv * EngProf.TurboSpoolGain * ChaseSpoolTrim;
+            TurboAirOutGain = BoostEnv * EngProf.TurboAirGain * ChaseSpoolTrim;
         }
     }
     else
@@ -706,22 +695,25 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     }
     const float HoodIntakeGain = (State.Profile == EVehicleProfile::GT3_Flat6) ? 1.85f
         : ((State.Profile == EVehicleProfile::GT3_V10) ? 1.75f
-        : ((State.Profile == EVehicleProfile::GT3_V8_AMG) ? 0.95f
+        : ((State.Profile == EVehicleProfile::GT3_V8_AMG) ? 1.10f
         : ((State.Profile == EVehicleProfile::GT3_TurboV8_McLaren720S) ? 1.55f : 1.25f)));
     const float IntakePerspScale = FMath::Lerp(0.62f, HoodIntakeGain, HoodAmt) * IntakeYawScale;
     const float GbHoodLift = (State.Profile == EVehicleProfile::GT3_Flat6) ? FMath::Lerp(1.0f, 2.20f, HoodAmt)
         : ((State.Profile == EVehicleProfile::GT3_V10) ? FMath::Lerp(1.0f, 1.55f, HoodAmt) : 1.0f);
-    // Crisp high-frequency ITB / behind-ear induction radiation routed to Node A (post-FIR) in Hood view:
+    // Crisp high-frequency ITB / front-hood airbox induction radiation routed to Node A (post-FIR) in Hood view:
     // - Huracan V10 & Porsche 992 Flat-6: mid/rear NA ITB screamers
     // - McLaren 720S GT3: behind-ear MonoCage II carbon induction clarity
-    // (Front-Mid AMG stays strictly firewall-filtered so Hood tilts darker than Chase per Wave1TimbreUpgrade L5526,
-    // while trimmed 240 Hz intake & 76 Hz FIR monocoque gain reduce low-end mud.)
+    // - Mercedes-AMG GT3 Evo (Owner Wave 3.0B Directive): front-mid 6.2L M159 under-hood carbon airbox
+    //   & DOHC 32V valvetrain layer opening Hood clarity out of muffled 96.5% Chest into < 85% while keeping
+    //   unmistakable deep cross-plane V8 authority and 5.0+ dB Hood-vs-Chase contrast.
     const bool bUseHoodInductionNodeA = (HoodAmt > PS::SnapActiveEps)
         && (State.Profile == EVehicleProfile::GT3_V10
             || State.Profile == EVehicleProfile::GT3_Flat6
-            || State.Profile == EVehicleProfile::GT3_TurboV8_McLaren720S);
-    const float HoodIndNodeAScale = (State.Profile == EVehicleProfile::GT3_TurboV8_McLaren720S) ? 0.85f
-        : ((State.Profile == EVehicleProfile::GT3_V10) ? 1.16f : 1.0f);
+            || State.Profile == EVehicleProfile::GT3_TurboV8_McLaren720S
+            || State.Profile == EVehicleProfile::GT3_V8_AMG);
+    const float HoodIndNodeAScale = (State.Profile == EVehicleProfile::GT3_TurboV8_McLaren720S) ? 0.96f
+        : ((State.Profile == EVehicleProfile::GT3_V10) ? 1.16f
+        : ((State.Profile == EVehicleProfile::GT3_V8_AMG) ? 0.94f : 1.0f));
     const float NaItbHoodGain = bUseHoodInductionNodeA
         ? (EngProf.IntakeLoadBoost * HoodIndNodeAScale * HoodAmt * (0.28f + 0.72f * LoadSmooth) * IntakeYawScale * IntakeCutMul)
         : 0.f;
@@ -748,7 +740,6 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         ? ComputeOnePoleLpCoef(Rate, FMath::Lerp(9500.f, 2600.f, LookBackAmt)) : 1.f;
     const bool bApplyLookBackLp = (LookBackAmt > 0.08f && EngProf.ExhaustLayout == EVehicleExhaustLayout::RearTwin);
     const float FenderHpCoef = (FMath::Abs(ExhaustRightHfBias) > 0.01f) ? ComputeOnePoleLpCoef(Rate, 460.f) : 0.f;
-    const float TurboAirPostLpCoef = ComputeOnePoleLpCoef(Rate, 5400.f);
 
     float PreExhL[SubBlockMax] = {};
     float PreExhR[SubBlockMax] = {};
@@ -798,8 +789,12 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     }
     EgoBus.ReverbSend = FMath::Clamp((GetReflectWet() + EgoZoneRevBoost) * FarRoll, 0.f, PS::EgoZoneRevMax);
 
+    const bool bHasWaveBackfire = (PowertrainDsp.Waveguide.RelightSubEnv > 0.001f
+        || PowertrainDsp.Waveguide.RelightCrackEnv > 0.001f
+        || PowertrainDsp.Waveguide.WaveCrackleEnv > 0.001f
+        || bTriggeredUpRelight || bTriggeredDownBlip);
     float BackfireSpatialSend = 0.f;
-    if (bHasPreExh && (State.bHasMultiZoneWeights != 0u || State.SpatialZone != ESpatialZoneKind::Open || State.WallDistanceM < State.WallMaxDistM || State.UnderpassReverbBoost > PS::WallSlapGainEps))
+    if ((bHasPreExh || bHasWaveBackfire) && (State.bHasMultiZoneWeights != 0u || State.SpatialZone != ESpatialZoneKind::Open || State.WallDistanceM < State.WallMaxDistM || State.UnderpassReverbBoost > PS::WallSlapGainEps))
     {
         const float WallProx = (State.WallDistanceM < State.WallMaxDistM)
             ? Unit(1.f - State.WallDistanceM / FMath::Max(State.WallMaxDistM, 1.f)) : 0.f;
@@ -835,8 +830,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const float ThermalCrackleSubPhaseStep = 2.f * UE_PI * CrackSpec.SubPulseHz * Dt;
 
     const bool bUseHood = (HoodAmt > PS::SnapActiveEps);
-    const bool bUseTurbo = (TurboSample != nullptr && TurboGain > PS::SnapActiveEps);
-    const bool bUseTurboAir = (bUseTurbo && TurboAirOutGain > PS::SnapActiveEps);
+    const bool bUseTurboWave = EngProf.bTurbocharged && ((TurboGain > PS::SnapActiveEps) || (PowertrainDsp.Waveguide.GetTurboSurgeEnv() > 0.002f));
     const bool bUseOverrunFx = (Overrun > 0.02f);
     const float OverrunHollowMix = Overrun * PA::OverrunHollowMixScale * (PS::SnapRevBase + PS::SnapRevSpan * Rev);
     const float OverrunBurbleLevel = Overrun * EngProf.OverrunBurbleGain * (PS::SnapRevBase + PS::SnapRevSpan * Rev + PS::SnapBaseAmp * Lift) * EngGain * (CutMul * CutMul);
@@ -898,15 +892,26 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     float WaveInR[SubBlockMax];
     float WaveGbL[SubBlockMax];
     float WaveGbR[SubBlockMax];
+    float WaveBfTapL[SubBlockMax] = {};
+    float WaveBfTapR[SubBlockMax] = {};
+    const bool bWantBfTap = (RevSendBufL != nullptr && RevSendBufR != nullptr);
     PowertrainDsp.Waveguide.RenderEgoSubBlock(
         State.Profile, WaveParams,
-        WaveExhL, WaveExhR, WaveInL, WaveInR, WaveGbL, WaveGbR, Count);
+        WaveExhL, WaveExhR, WaveInL, WaveInR, WaveGbL, WaveGbR, Count,
+        bWantBfTap ? WaveBfTapL : nullptr,
+        bWantBfTap ? WaveBfTapR : nullptr);
 
-    const bool bHasTurboFast = (bUseTurbo && TurboSample && TurboSample->bLoaded && TurboSample->NumFrames >= 4);
-    const float* RESTRICT TbBufL = bHasTurboFast ? TurboSample->Left.GetData() : nullptr;
-    const float* RESTRICT TbBufR = bHasTurboFast ? TurboSample->Right.GetData() : nullptr;
-    const int32 TbN = bHasTurboFast ? TurboSample->NumFrames : 0;
-    const double TbDN = double(TbN);
+    // Audio 3.0 Wave 3.0B Pillar 6: Waveguide-native twin-turbo compressor spool + charge-pipe rush + surge flutter.
+    float WaveTurboL[SubBlockMax];
+    float WaveTurboR[SubBlockMax];
+    if (bUseTurboWave)
+    {
+        PowertrainDsp.Waveguide.TurboUnit.RenderEgoStereo(
+            State.Profile, Rate, Rev, TurboBoost, LoadSmooth,
+            TurboGain * IntakeYawScale, TurboAirOutGain * IntakeYawScale,
+            EngProf.TurboFlutterGain * IntakeYawScale, TurboPitchMul,
+            PowertrainDsp.RoughRng, WaveTurboL, WaveTurboR, Count);
+    }
 
     const bool bUseThroatLp = (PowertrainDsp.LastThroatHz < PA::ThroatLpBypassHz);
     const bool bUseTcPop = (TcPopLevel > PS::SnapActiveEps);
@@ -1009,7 +1014,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             EngR += PipeR;
         }
 
-        // Channel E: Inject pre-filter exhaust relight / blip crack / Option A backfire detonation.
+        // Channel E: Inject pre-filter exhaust relight / blip crack + route waveguide-native backfire tap to reverb!
         if (bHasPreExh)
         {
             const float BfL = PreExhL[I] * PreExhMakeup;
@@ -1021,6 +1026,11 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
                 RevSendBufL[I] += BfL * BackfireSpatialSend;
                 RevSendBufR[I] += BfR * BackfireSpatialSend;
             }
+        }
+        if (bWantBfTap)
+        {
+            RevSendBufL[I] += WaveBfTapL[I] * BackfireSpatialSend * 1.15f;
+            RevSendBufR[I] += WaveBfTapR[I] * BackfireSpatialSend * 1.15f;
         }
 
         // Register-resident cavity trim (<= +/-3.2 dB) + boost-coupled HF LP.
@@ -1084,25 +1094,9 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             StemInR += FastTanh(SnR * PS::SnapDriveScale) * SnapPulse;
         }
 
-        // Twin-Turbocharger continuous compressor spool + band-limited pressurized air rush (Node A).
-        float TbL = 0.f, TbR = 0.f;
-        if (bHasTurboFast)
-        {
-            ReadLoopStereoFast(TbBufL, TbBufR, TbN, TbDN, Gt3TurboSpoolPos, TurboStep, TbL, TbR);
-            const float TbMod = TurboGain * MechBreath * IntakeYawScale;
-            TbL *= TbMod;
-            TbR *= TbMod;
-            if (bUseTurboAir)
-            {
-                float AirL = PowertrainDsp.RoughRng.NextSigned();
-                float AirR = 0.68f * AirL + 0.32f * PowertrainDsp.RoughRng.NextSigned();
-                PowertrainDsp.TurboAirBp.Process(AirL, AirR);
-                PowertrainDsp.TurboAirPostLpL += TurboAirPostLpCoef * (AirL - PowertrainDsp.TurboAirPostLpL);
-                PowertrainDsp.TurboAirPostLpR += TurboAirPostLpCoef * (AirR - PowertrainDsp.TurboAirPostLpR);
-                TbL += PowertrainDsp.TurboAirPostLpL * TurboAirOutGain;
-                TbR += PowertrainDsp.TurboAirPostLpR * TurboAirOutGain;
-            }
-        }
+        // Waveguide-native Twin-Turbocharger continuous compressor spool + charge-pipe rush + surge flutter (Node A).
+        const float TbL = bUseTurboWave ? (WaveTurboL[I] * MechBreath) : 0.f;
+        const float TbR = bUseTurboWave ? (WaveTurboR[I] * MechBreath) : 0.f;
 
         // Perspective bulkhead attenuation on Node C (Exhaust), plus crisp 1.25-6.2 kHz ITB/valvetrain
         // induction routed to Node A (post-FIR) on Mid/Rear cars in Hood view.

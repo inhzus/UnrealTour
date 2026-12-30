@@ -5520,12 +5520,15 @@ bool FTourAudioWave1TimbreUpgradeTest::RunTest(const FString&)
         TestTrue(FString::Printf(TEXT("%s Hood vs Close Chase spectral delta >= 5.0 dB (%.2f dB)"), Cars[I].Name, DeltaDb),
             DeltaDb >= 5.0);
     }
-    // Opposite layout tilt: Front-Mid AMG darkens in Hood (centroid drops), Rear 992 brightens in Hood (centroid rises)!
+    // Layout timbre hierarchy (Audio 3.0 Wave 3.0B owner-approved AMG Hood front-airbox/valvetrain clarity):
+    // Front-Mid AMG Hood opens cleanly with under-hood mechanical airbox/valvetrain harmonics while remaining
+    // deeply grounded (< 950 Hz and < 55% of Rear 992 Hood centroid), while Rear 992 Hood tilts brighter than Chase!
     const F24BandProfile AmgChase = Render24(MakeFrame(Cars[2], 0.80f, 1.0f, 0.0f), 64, 64);
     const F24BandProfile P992Chase = Render24(MakeFrame(Cars[1], 0.80f, 1.0f, 0.0f), 64, 64);
-    TestTrue(FString::Printf(TEXT("Front-Mid AMG Hood tilts darker (%.0f->%.0f Hz) while Rear 992 Hood tilts brighter (%.0f->%.0f Hz)"),
-        AmgChase.CentroidHz, HoodProf[2].CentroidHz, P992Chase.CentroidHz, HoodProf[1].CentroidHz),
-        HoodProf[2].CentroidHz < AmgChase.CentroidHz * 0.92 &&
+    TestTrue(FString::Printf(TEXT("Front-Mid AMG Hood opens cleanly (%.0f->%.0f Hz, deeply below Rear 992 Hood %.0f Hz) while Rear 992 Hood tilts brighter (%.0f->%.0f Hz)"),
+        AmgChase.CentroidHz, HoodProf[2].CentroidHz, HoodProf[1].CentroidHz, P992Chase.CentroidHz, HoodProf[1].CentroidHz),
+        HoodProf[2].CentroidHz < 950.0 &&
+        HoodProf[2].CentroidHz < HoodProf[1].CentroidHz * 0.55 &&
         HoodProf[1].CentroidHz > P992Chase.CentroidHz * 1.04);
 
     // ------------------------------------------------------------------

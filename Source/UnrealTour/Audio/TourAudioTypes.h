@@ -301,9 +301,30 @@ struct FRivalFrame
     uint8 ShiftPhase = 0u;          // TourSound::EShiftPhase (0=None,1=UpshiftCut,2=UpshiftEngage,3=DownshiftBlip,4=DownshiftSync)
     uint32 ShiftEventCounter = 0u;  // Monotonic physical dog-ring shift completion counter
     uint32 BackfireEventId = 0u;    // Monotonic TourExhaustBackfire Option A flame detonation ID (0 = none / EV)
+    // Audio 3.0 Wave 3.0B Pillars 4-5: Elevation binaural cue, zero-ray geometric occlusion,
+    // and close rival brake squeal / lockup / off-track gravel-grass spray (0-default POD safe).
+    float ElevationDot = 0.f;       // ListenerUp dot DirToRival in [-1, +1] (+1 overhead e.g. Suzuka overpass)
+    float Occlusion = 0.f;          // [0..1] deterministic analytic crest/overpass/wall/car-body occlusion
+    float BrakeSqueal = 0.f;        // [0..1] Hero rival cast-iron brake squeal intensity (< 45 m)
+    float Lockup = 0.f;             // [0..1] Hero rival braking lockup howl intensity (< 45 m)
+    float OffTrackSpray = 0.f;      // [0..1] Hero rival gravel/grass off-track spray intensity (< 45 m)
 };
 static_assert(std::is_trivially_copyable_v<FWheelTelemetry>, "TourSound::FWheelTelemetry must remain lock-free POD");
 static_assert(std::is_trivially_copyable_v<FRivalFrame>, "TourSound::FRivalFrame must remain lock-free POD");
+
+// Audio 3.0 Wave 3.0B Pillar 5: Aggregated distant pack field summary for cars #8..#N (< 250 m).
+// Strictly 0-default POD (zero CPU & exact 0 output when CarCount == 0).
+struct FDistantPackBedFrame
+{
+    uint8 CarCount = 0u;        // Number of distant cars beyond MaxRivals (#8..#N) within 250 m
+    float Energy = 0.f;         // Distance-weighted acoustic energy sum [0..2.5]
+    float Pan = 0.f;            // Energy-weighted stereo pan [-1..+1]
+    float MeanRpm = 5200.f;     // Energy-weighted mean RPM
+    float MeanLoad = 0.5f;      // Energy-weighted mean load [0..1]
+    float MeanDistM = 85.f;     // Energy-weighted mean distance (m)
+    float MeanWetSpray = 0.f;   // Energy-weighted wet wake spray [0..1]
+};
+static_assert(std::is_trivially_copyable_v<FDistantPackBedFrame>, "TourSound::FDistantPackBedFrame must remain lock-free POD");
 
 // Lock-free POD audio control frame passed through TTripleBuffer<FFrame> (zero heap allocation).
 struct FFrame
@@ -426,6 +447,8 @@ struct FFrame
     float ZoneValleyWeight = 0.f;      // [0..1] open hillside / valley acoustic bowl weight
     float OverheadTrafficRumble = 0.f; // [0..1] Suzuka crossover overhead bridge deck rumble (rival dZ > 4m, XY < 25m)
     float GrandstandCrowdExcite = 0.f; // [0..1] subtle pack-passage crowd energy near covered grandstands
+    // Audio 3.0 Wave 3.0B Pillar 5: Scalable 12+ car distant pack field bed summary (#8..#N within 250 m).
+    FDistantPackBedFrame DistantPackBed;
 };
 static_assert(std::is_trivially_copyable_v<FFrame>, "TourSound::FFrame must remain lock-free POD");
 

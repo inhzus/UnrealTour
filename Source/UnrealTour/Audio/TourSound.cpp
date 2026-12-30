@@ -166,6 +166,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.ZoneValleyWeight = Unit(FMath::IsFinite(Target.ZoneValleyWeight) ? Target.ZoneValleyWeight : 0.f);
     State.OverheadTrafficRumble = Unit(FMath::IsFinite(Target.OverheadTrafficRumble) ? Target.OverheadTrafficRumble : 0.f);
     State.GrandstandCrowdExcite = Unit(FMath::IsFinite(Target.GrandstandCrowdExcite) ? Target.GrandstandCrowdExcite : 0.f);
+    State.DistantPackBed = Target.DistantPackBed;
     State.Road = Target.Road;
 
     Gt3TurboSpoolPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
@@ -234,6 +235,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     StartToneVoice.Reset();
 
     for (int32 I = 0; I < MaxRivals; ++I) RivalVoices[I].Reset();
+    DistantPackBed.Reset();
     LastConsumedImpactId = SavedImpactId;
     LastConsumedPropImpactId = SavedPropImpactId;
     LastConsumedStartToneId = SavedStartToneId;
@@ -266,6 +268,16 @@ float FVoice::GetRivalDoppler(int32 CarIndex) const
             return RivalVoices[I].Doppler;
     }
     return 1.f;
+}
+
+float FVoice::GetRivalOcclusion(int32 CarIndex) const
+{
+    for (int32 I = 0; I < MaxRivals; ++I)
+    {
+        if (RivalVoices[I].bActive && RivalVoices[I].CarIndex == CarIndex)
+            return RivalVoices[I].Occlusion;
+    }
+    return 0.f;
 }
 
 float FVoice::GetReflectWet() const
@@ -315,27 +327,22 @@ void FVoice::IngestBackfireEvent(const FFrame& Target)
     {
         LastConsumedBackfireEventId = Target.BackfireEventId;
         LastConsumedBackfireKind = Target.BackfireTriggerKind;
-        const FEngineAudioProfile& EngProf = GetEngineAudioProfile(State.Profile);
-        const float Rev = Unit((State.Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
         const float BfInt = FMath::Clamp(
             (FMath::IsFinite(Target.BackfireIntensity) && Target.BackfireIntensity > 0.f) ? Target.BackfireIntensity : 0.85f,
             0.25f, 1.35f);
-        // Audio 2.0 Wave 2.0-A: Activate BackfireTriggerKind 4-state acoustic differentiation
-        // (1=UpshiftCut crisp +1.5 dB/+6% pitch, 2=DownshiftBlip compact, 3=LiftOffOverrun heat-coupled deep chain, 4=LimiterCutPop tight HP).
+        // Audio 3.0 Wave 3.0B Pillar 6: Waveguide-native 4-state tailpipe detonation injected directly
+        // into BankLine/TailLine (retires legacy ExhaustPop WAV stacking on Ego Option A backfires;
+        // waveguide backfire tap drives AmbienceReverbBus wall/underpass reflections cleanly!).
         const PowertrainAcoustics::FBackfireKindSpec Spec = PowertrainAcoustics::GetBackfireKindSpec(Target.BackfireTriggerKind);
         const float Heat = (State.ExhaustHeat >= 0.f) ? Unit(State.ExhaustHeat) : 0.65f;
         const float HeatScale = (Target.BackfireTriggerKind == 3u) ? FMath::Lerp(0.84f, 1.16f, Heat) : 1.0f;
-        // Audio 2.1 Pillar A: Inject physical 4-state detonation directly into the exhaust waveguide tailpipes,
-        // and trim legacy ExhaustPopGroup WAV accent so waveguide resonance leads without double-stacking.
-        PowertrainDsp.Waveguide.TriggerBackfire(Target.BackfireTriggerKind, BfInt * HeatScale, Heat);
-        const float Pitch = (0.94f + 0.20f * Rev + 0.06f * Rng.NextSigned()) * Spec.PitchMul;
-        const float Gain = 0.30f * BfInt * Spec.GainMul * HeatScale;
-        TriggerEgoOneShot(EngProf.ExhaustPopGroup, Pitch, Gain, Spec.Priority, true);
+        PowertrainDsp.Waveguide.TriggerBackfire(Target.BackfireTriggerKind, BfInt * HeatScale * 1.12f, Heat);
         if (Spec.CrackleAddGain > 0.01f)
         {
-            PowertrainDsp.ThermalCrackleEnv = FMath::Max(PowertrainDsp.ThermalCrackleEnv, Spec.CrackleAddGain * BfInt * HeatScale);
+            PowertrainDsp.Waveguide.TriggerThermalCrackle(Spec.CrackleAddGain * BfInt * HeatScale * 0.55f, Heat);
+            PowertrainDsp.ThermalCrackleEnv = FMath::Max(PowertrainDsp.ThermalCrackleEnv, Spec.CrackleAddGain * BfInt * HeatScale * 0.35f);
             if (Spec.SubThumpMul > 0.9f)
-                PowertrainDsp.ThermalCrackleSubEnv = FMath::Max(PowertrainDsp.ThermalCrackleSubEnv, 0.35f * Spec.SubThumpMul * BfInt * HeatScale);
+                PowertrainDsp.ThermalCrackleSubEnv = FMath::Max(PowertrainDsp.ThermalCrackleSubEnv, 0.28f * Spec.SubThumpMul * BfInt * HeatScale);
         }
         ++EgoBackfireDetonationTriggers;
     }
@@ -624,6 +631,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         State.ZoneValleyWeight += SubSlow * (Unit(FMath::IsFinite(Target.ZoneValleyWeight) ? Target.ZoneValleyWeight : 0.f) - State.ZoneValleyWeight);
         State.OverheadTrafficRumble += SubFast * (Unit(FMath::IsFinite(Target.OverheadTrafficRumble) ? Target.OverheadTrafficRumble : 0.f) - State.OverheadTrafficRumble);
         State.GrandstandCrowdExcite += SubSlow * (Unit(FMath::IsFinite(Target.GrandstandCrowdExcite) ? Target.GrandstandCrowdExcite : 0.f) - State.GrandstandCrowdExcite);
+        State.DistantPackBed = Target.DistantPackBed;
     }
 
     Mixer.BeginSubBlock(SubCount);
@@ -677,9 +685,14 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         || (State.Engine < 0.001f)
         || (Target.BusTrim[static_cast<int32>(EAudioBus::EgoPowertrain)] < 0.001f);
 
-    if (Target.NumRivals > 0 || GetActiveRivalCount() > 0)
+    const bool bHasDistantBed = (State.DistantPackBed.CarCount > 0u && State.DistantPackBed.Energy > 0.005f)
+        || (DistantPackBed.Env > 1e-4f);
+    if (Target.NumRivals > 0 || GetActiveRivalCount() > 0 || bHasDistantBed)
     {
-        RenderRivalSubBlock(SubCount);
+        if (Target.NumRivals > 0 || GetActiveRivalCount() > 0)
+            RenderRivalSubBlock(SubCount);
+        if (bHasDistantBed)
+            RenderDistantPackBedSubBlock(SubCount);
         if (TvCutStartGain < 0.9999f || TvCutEndGain < 0.9999f)
         {
             FAudioBusStrip& RivalBus = Mixer.Bus(EAudioBus::RivalPowertrain);
@@ -784,6 +797,18 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
 
     // 4) Aero Wind -> AeroWind bus.
     RenderAeroWindSubBlock(SubCount);
+
+    // Audio 3.0 Wave 3.0B Pillar 4: Rotate Tires, Brakes, and Aero Crosswind stereo soundstages coherently
+    // with continuous CameraYawRelRad (0-cost bypassed when |CameraYawRelRad| <= 0.04 rad or TV broadcast).
+    if (State.bTvBroadcast == 0u && FMath::Abs(State.CameraYawRelRad) > 0.04f)
+    {
+        FAudioBusStrip& TireBus  = Mixer.Bus(EAudioBus::TiresAndSurface);
+        FAudioBusStrip& BrakeBus = Mixer.Bus(EAudioBus::BrakesAndAssists);
+        FAudioBusStrip& WindBus  = Mixer.Bus(EAudioBus::AeroWind);
+        TourAudio::RotateStereoByCameraYaw(TireBus.BufL,  TireBus.BufR,  SubCount, State.CameraYawRelRad);
+        TourAudio::RotateStereoByCameraYaw(BrakeBus.BufL, BrakeBus.BufR, SubCount, State.CameraYawRelRad);
+        TourAudio::RotateStereoByCameraYaw(WindBus.BufL,  WindBus.BufR,  SubCount, State.CameraYawRelRad);
+    }
 
     // 5) 12-Voice Hybrid One-Shot Pool (ego shift/overrun pops + collision/prop impacts) & 4-Channel Scrapes.
     if (OneShotPool.GetActiveCount() > 0)

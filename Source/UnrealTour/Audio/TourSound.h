@@ -87,6 +87,11 @@ public:
     int32 GetFdnActiveDelayLen(int32 Ch) const { return Mixer.GetFdnActiveDelayLen(Ch); }
     float GetMonocoqueRoadEnv() const { return TiresBrakes.LastMonocoqueRoadEnv; }
     float GetGearboxBacklashEnv() const { return PowertrainDsp.Waveguide.GbBacklashEnv; }
+    float GetDistantPackBedEnv() const { return DistantPackBed.Env; }
+    float GetRivalOcclusion(int32 CarIndex) const;
+    float GetTurboSurgeEnv() const { return PowertrainDsp.Waveguide.GetTurboSurgeEnv(); }
+    float GetWaveCrackleEnv() const { return PowertrainDsp.Waveguide.GetWaveCrackleEnv(); }
+    int32 GetActiveHeroWaveguideCount() const { return GetActiveHeroRivalCount(); }
     const FAudioMetersSnapshot& GetBusMetersSnapshot() const { return Meters; }
     static float DetuneForCar(int32 CarIndex);
 
@@ -131,7 +136,9 @@ private:
         float WetSpray = 0.f, PuddleDepthMm = 0.f;
         float PuddleBurstEnv = 0.f, PuddleDebounceS = 0.f, PrevPuddleDepthMm = 0.f;
         bool bInPuddle = false;
-        float DistanceM = 100.f, Pan = 0.f, FrontDot = 0.f, ExhaustDot = 0.f;
+        float DistanceM = 100.f, Pan = 0.f, FrontDot = 0.f, ElevationDot = 0.f, ExhaustDot = 0.f;
+        float Occlusion = 0.f;
+        float BrakeSqueal = 0.f, Lockup = 0.f, OffTrackSpray = 0.f;
         float Doppler = 1.f;
         float UnderpassBoost = 0.f;
         float Cut = 0.f, Blip = 0.f;
@@ -190,6 +197,19 @@ private:
         TourAudio::FMonoBiquad NearLowShelf;
         float LastNearLowBoostDb = 0.f;
         float IldFarEarLp = 0.f;
+
+        // Audio 3.0 Wave 3.0B Pillar 4: Lightweight analytical front/back & elevation binaural pinna EQ (Hero slots 0-3).
+        TourAudio::FMonoBiquad PinnaShelfBq;
+        TourAudio::FMonoBiquad PinnaNotchBq;
+        float LastPinnaFront = -10.f;
+        float LastPinnaElev = -10.f;
+        float LastPinnaDistW = -1.f;
+
+        // Audio 3.0 Wave 3.0B Pillar 5: Close Hero rival brake squeal, lockup howl & off-track gravel/grass spray (< 45 m).
+        FBand RivBrakeSqBp;
+        FBand RivLockBp;
+        FBand RivOffTrackBp;
+        bool bRivSurfFiltersInit = false;
 
         // Wave 2E: Hero-only lightweight 2-pole rival wake spray & puddle burst filter (isolated RNG).
         FBand SprayBp;
@@ -253,6 +273,7 @@ private:
     void RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float TvCutEndGain, bool bApplyTvCut);
     void UpdateRivalSlots(const FFrame& Target);
     void RenderRivalSubBlock(int32 Count);
+    void RenderDistantPackBedSubBlock(int32 Count);
     void RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* OutStereo, bool bResetFadeOnly);
 
     // Stage 2 per-side stereo tire, surface & multi-layer GT3/SU7 brake DSP state (zero heap allocation).
@@ -821,6 +842,34 @@ private:
 
     // Multi-car 3D spatial rival pool (4 Hero + 3 Mid-Field).
     FRivalVoice RivalVoices[MaxRivals];
+
+    // Audio 3.0 Wave 3.0B Pillar 5: 1-voice aggregated Distant Pack Field Bed for 12+ car grids (#8..#N < 250 m).
+    struct FDistantPackBedDsp
+    {
+        float Env = 0.f;
+        float PanSmooth = 0.f;
+        float RpmSmooth = 5200.f;
+        float LoadSmooth = 0.5f;
+        float DistSmooth = 85.f;
+        float WetSmooth = 0.f;
+        float Phase0 = 0.11f;
+        float Phase1 = 0.37f;
+        float Phase2 = 0.73f;
+        float AirLp1 = 0.f;
+        float AirLp2 = 0.f;
+        FBand BodyBp;
+        FBand SnarlBp;
+        FBand SprayBp;
+        TourAudio::FRng Rng = { 0x4b91d7a3u };
+        bool bFiltersInit = false;
+
+        void Reset()
+        {
+            *this = FDistantPackBedDsp{};
+            Rng.Reset(0x4b91d7a3u);
+        }
+    };
+    FDistantPackBedDsp DistantPackBed;
 
     // Monotonic event dedupers.
     uint32 LastConsumedImpactId = 0;

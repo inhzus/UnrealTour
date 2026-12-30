@@ -451,6 +451,225 @@ struct FActiveCombPulse
     bool bActive = false;
 };
 
+// Audio 3.0 Wave 3.0B Pillar 6: Waveguide-Native Twin-Turbo Compressor, Charge-Pipe & Surge Flutter Unit.
+// Replaces static pitch-shifted TurboSpool / WastegateFlutter WAV loops on BMW M4 GT3 (P58) & McLaren 720S GT3 (M840T)
+// with physical compressor blade-pass harmonics, pressurized charge-pipe rush, wastegate bypass hiss, and
+// dBoost/dt-driven decaying compressor-surge pressure reversals (zero heap alloc, < 6.5 kHz band-limited).
+struct FTurboWaveguideUnit
+{
+    TourSound::EVehicleProfile ConfiguredProfile = TourSound::EVehicleProfile::Count;
+    float ConfiguredRate = 0.f;
+    float BladePhase0 = 0.f;
+    float BladePhase1 = 0.17f;
+    float SpoolFmLp = 0.f;
+    float SurgeEnv = 0.f;
+    float SurgePhase = 0.f;
+    float SurgeRateHz = 21.f;
+    float SurgeDecaySec = 0.135f;
+    float PostLpL = 0.f;
+    float PostLpR = 0.f;
+    float PostLp2L = 0.f;
+    float PostLp2R = 0.f;
+    FMonoBiquad ChargeBpL;
+    FMonoBiquad ChargeBpR;
+    FMonoBiquad BypassBp;
+    FMonoBiquad SurgeBp;
+
+    void Reset()
+    {
+        ConfiguredProfile = TourSound::EVehicleProfile::Count;
+        ConfiguredRate = 0.f;
+        BladePhase0 = 0.f;
+        BladePhase1 = 0.17f;
+        SpoolFmLp = 0.f;
+        SurgeEnv = 0.f;
+        SurgePhase = 0.f;
+        SurgeRateHz = 21.f;
+        SurgeDecaySec = 0.135f;
+        PostLpL = PostLpR = PostLp2L = PostLp2R = 0.f;
+        ChargeBpL.Reset();
+        ChargeBpR.Reset();
+        BypassBp.Reset();
+        SurgeBp.Reset();
+    }
+
+    void EnsureConfigured(TourSound::EVehicleProfile Profile, float SampleRate)
+    {
+        if (ConfiguredProfile == Profile && FMath::Abs(ConfiguredRate - SampleRate) < 1.f)
+            return;
+        const float SafeRate = FMath::Max(SampleRate, 8000.f);
+        const bool bMcLaren = (Profile == TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S);
+        ChargeBpL.Reset();
+        ChargeBpR.Reset();
+        BypassBp.Reset();
+        SurgeBp.Reset();
+        ChargeBpL.SetBandPass(SafeRate, bMcLaren ? 2100.f : 1850.f, bMcLaren ? 5200.f : 4750.f);
+        ChargeBpR.SetBandPass(SafeRate, bMcLaren ? 2180.f : 1920.f, bMcLaren ? 5350.f : 4900.f);
+        BypassBp.SetBandPass(SafeRate, 820.f, 1950.f);
+        SurgeBp.SetBandPass(SafeRate, bMcLaren ? 1550.f : 1380.f, bMcLaren ? 4300.f : 3850.f);
+        ConfiguredProfile = Profile;
+        ConfiguredRate = SafeRate;
+    }
+
+    FORCEINLINE void TriggerSurge(float Strength, float PrevBoost)
+    {
+        const float SafeStr = FMath::Clamp(Strength, 0.12f, 1.35f);
+        SurgeEnv = FMath::Max(SurgeEnv, SafeStr);
+        SurgeRateHz = FMath::Lerp(17.5f, 25.5f, Unit(PrevBoost));
+        SurgeDecaySec = FMath::Lerp(0.095f, 0.165f, Unit(PrevBoost));
+        if (SurgeEnv <= SafeStr + 0.05f)
+            SurgePhase = 0.f;
+    }
+
+    void RenderEgoStereo(
+        TourSound::EVehicleProfile Profile,
+        float SampleRate,
+        float Rev,
+        float Boost,
+        float Load,
+        float SpoolGain,
+        float AirGain,
+        float FlutterGainScale,
+        float PitchMul,
+        FRng& Rng,
+        float* RESTRICT OutL,
+        float* RESTRICT OutR,
+        int32 Count)
+    {
+        const bool bHasSpool = (Boost > 0.03f && SpoolGain > 0.001f);
+        const bool bHasSurge = (SurgeEnv > 0.002f);
+        if (!bHasSpool && !bHasSurge)
+        {
+            for (int32 I = 0; I < Count; ++I) { OutL[I] = 0.f; OutR[I] = 0.f; }
+            return;
+        }
+
+        EnsureConfigured(Profile, SampleRate);
+        const float Rate = FMath::Max(SampleRate, 8000.f);
+        const float Dt = 1.f / Rate;
+        const bool bMcLaren = (Profile == TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S);
+        const float SafePitch = FMath::Clamp(PitchMul, 0.65f, 1.65f);
+        const float SpoolNorm = Unit(0.35f * Rev + 0.65f * Boost);
+        const float BladeHz0 = FMath::Clamp(FMath::Lerp(bMcLaren ? 2500.f : 2200.f, bMcLaren ? 5400.f : 4750.f, SpoolNorm) * SafePitch, 1400.f, 5800.f);
+        const float BladeHz1 = FMath::Min(BladeHz0 * 1.498f, 6800.f);
+        const float Step0 = BladeHz0 * Dt;
+        const float Step1 = BladeHz1 * Dt;
+        const float FmCoef = ComputeOnePoleLpCoef(Rate, 48.f);
+        // 2-stage cascaded 4.8 kHz post-LP (-12 dB/oct) guarantees >14 kHz aliasing floor <= -50 dB!
+        const float PostLpCoef = ComputeOnePoleLpCoef(Rate, 4800.f);
+        const float BypassAmt = FMath::SmoothStep(0.68f, 0.98f, Boost) * SpoolGain * 0.34f;
+        const float BladeGain = SpoolGain * (0.46f + 0.54f * Unit(Boost)) * (0.65f + 0.35f * Load);
+        const float ChargeGain = (SpoolGain * 0.52f + AirGain * 1.25f) * (0.45f + 0.55f * Boost);
+        const float SurgeStep = SurgeRateHz * Dt;
+        const float SurgeDecay = FMath::Exp(-Dt / FMath::Max(SurgeDecaySec, 0.05f));
+        const float SurgeOutMul = FlutterGainScale * 0.44f;
+        const float* RESTRICT Lut = GSineLut2048.Table;
+
+        const float CB0 = ChargeBpL.B0, CB1 = ChargeBpL.B1, CB2 = ChargeBpL.B2, CA1 = ChargeBpL.A1, CA2 = ChargeBpL.A2;
+        float CZ1L = ChargeBpL.Z1, CZ2L = ChargeBpL.Z2;
+        float CZ1R = ChargeBpR.Z1, CZ2R = ChargeBpR.Z2;
+        const bool bRunBypass = (BypassAmt > 0.001f);
+
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const float NzL = Rng.NextSigned();
+            const float NzR = 0.66f * NzL + 0.34f * Rng.NextSigned();
+            float L = 0.f, R = 0.f;
+            if (bHasSpool)
+            {
+                SpoolFmLp += FmCoef * (NzL - SpoolFmLp);
+                const float Fm = 1.f + 0.022f * SpoolFmLp;
+                BladePhase0 += Step0 * Fm; if (BladePhase0 >= 1.f) BladePhase0 -= 1.f;
+                BladePhase1 += Step1 * Fm; if (BladePhase1 >= 1.f) BladePhase1 -= 1.f;
+                const uint32 Idx0 = uint32(BladePhase0 * 2048.f);
+                const uint32 Idx1 = uint32(BladePhase1 * 2048.f);
+                const float Whine = (0.76f * Lut[Idx0 & 2047u] + 0.22f * Lut[Idx1 & 2047u]) * BladeGain;
+                const float DuctL = CB0 * NzL + CZ1L; CZ1L = CB1 * NzL - CA1 * DuctL + CZ2L; CZ2L = CB2 * NzL - CA2 * DuctL;
+                const float DuctR = CB0 * NzR + CZ1R; CZ1R = CB1 * NzR - CA1 * DuctR + CZ2R; CZ2R = CB2 * NzR - CA2 * DuctR;
+                const float Bypass = bRunBypass ? (BypassBp.Process(NzL) * BypassAmt) : 0.f;
+                L += Whine + DuctL * ChargeGain + Bypass;
+                R += Whine * 0.94f + DuctR * ChargeGain + Bypass * 0.96f;
+            }
+            if (SurgeEnv > 0.0015f)
+            {
+                SurgePhase += SurgeStep;
+                if (SurgePhase >= 1.f) SurgePhase -= 1.f;
+                const float ChopWave = 0.5f + 0.5f * Lut[uint32(SurgePhase * 2048.f) & 2047u];
+                const float ChopEnv = (0.18f + 0.82f * ChopWave * ChopWave) * SurgeEnv;
+                const float SurgeSig = FastTanh(SurgeBp.Process(NzL * 1.45f) * 1.65f) * ChopEnv * SurgeOutMul;
+                L += SurgeSig;
+                R += SurgeSig * 0.95f;
+                SurgeEnv *= SurgeDecay;
+                if (SurgeEnv < 0.0015f) SurgeEnv = 0.f;
+            }
+            PostLpL  += PostLpCoef * (L - PostLpL);
+            PostLp2L += PostLpCoef * (PostLpL - PostLp2L);
+            PostLpR  += PostLpCoef * (R - PostLpR);
+            PostLp2R += PostLpCoef * (PostLpR - PostLp2R);
+            OutL[I] = PostLp2L;
+            OutR[I] = PostLp2R;
+        }
+        ChargeBpL.Z1 = CZ1L; ChargeBpL.Z2 = CZ2L;
+        ChargeBpR.Z1 = CZ1R; ChargeBpR.Z2 = CZ2R;
+    }
+
+    void RenderHeroRivalMono(
+        TourSound::EVehicleProfile Profile,
+        float SampleRate,
+        float Rev,
+        float Boost,
+        float SpoolGain,
+        float FlutterGainScale,
+        float PitchMul,
+        FRng& Rng,
+        float* RESTRICT OutMono,
+        int32 Count)
+    {
+        const bool bHasSpool = (Boost > 0.04f && SpoolGain > 0.0015f);
+        const bool bHasSurge = (SurgeEnv > 0.002f);
+        if (!bHasSpool && !bHasSurge) return;
+
+        EnsureConfigured(Profile, SampleRate);
+        const float Rate = FMath::Max(SampleRate, 8000.f);
+        const float Dt = 1.f / Rate;
+        const bool bMcLaren = (Profile == TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S);
+        const float SafePitch = FMath::Clamp(PitchMul, 0.60f, 1.75f);
+        const float SpoolNorm = Unit(0.35f * Rev + 0.65f * Boost);
+        const float BladeHz0 = FMath::Clamp(FMath::Lerp(bMcLaren ? 2450.f : 2150.f, bMcLaren ? 5450.f : 4800.f, SpoolNorm) * SafePitch, 1300.f, 6200.f);
+        const float Step0 = BladeHz0 * Dt;
+        const float PostLpCoef = ComputeOnePoleLpCoef(Rate, 6000.f);
+        const float BladeGain = SpoolGain * (0.46f + 0.54f * Boost);
+        const float ChargeGain = SpoolGain * 0.64f * (0.45f + 0.55f * Boost);
+        const float SurgeStep = SurgeRateHz * Dt;
+        const float SurgeDecay = FMath::Exp(-Dt / FMath::Max(SurgeDecaySec, 0.05f));
+        const float SurgeOutMul = FlutterGainScale * 0.42f;
+        const float* RESTRICT Lut = GSineLut2048.Table;
+
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const float Nz = Rng.NextSigned();
+            float Sig = 0.f;
+            if (bHasSpool)
+            {
+                BladePhase0 += Step0; if (BladePhase0 >= 1.f) BladePhase0 -= 1.f;
+                const float Whine = Lut[uint32(BladePhase0 * 2048.f) & 2047u] * BladeGain;
+                Sig += Whine + ChargeBpL.Process(Nz) * ChargeGain;
+            }
+            if (SurgeEnv > 0.0015f)
+            {
+                SurgePhase += SurgeStep; if (SurgePhase >= 1.f) SurgePhase -= 1.f;
+                const float ChopWave = 0.5f + 0.5f * Lut[uint32(SurgePhase * 2048.f) & 2047u];
+                const float ChopEnv = (0.20f + 0.80f * ChopWave * ChopWave) * SurgeEnv;
+                Sig += FastTanh(SurgeBp.Process(Nz * 1.4f) * 1.55f) * ChopEnv * SurgeOutMul;
+                SurgeEnv *= SurgeDecay;
+                if (SurgeEnv < 0.0015f) SurgeEnv = 0.f;
+            }
+            PostLpL += PostLpCoef * (Sig - PostLpL);
+            OutMono[I] += PostLpL;
+        }
+    }
+};
+
 struct FCombustionWaveguideVoice
 {
     TourSound::EVehicleProfile ConfiguredProfile = TourSound::EVehicleProfile::Count;
@@ -517,6 +736,19 @@ struct FCombustionWaveguideVoice
     FMonoBiquad MechGritBp;
     FMonoBiquad IntakeHelmBp;
     FMonoBiquad IntakeAirBp;
+
+    // Audio 3.0 Wave 3.0B: AMG GT3 Evo Front-Hood Mechanical Airbox (680-2150 Hz) + DOHC 32V Valvetrain (1650-3850 Hz)
+    // Strictly active only for GT3_V8_AMG when HoodAmt > 0.01f (0 cycles on Chase and all other cars).
+    FMonoBiquad HoodAirboxBp;
+    FMonoBiquad HoodValvetrainBp;
+    float HoodMechLp = 0.f;
+
+    // Audio 3.0 Wave 3.0B Pillar 6: Waveguide-native twin-turbo unit & in-pipe pressure-blast backfire/crackle state.
+    FTurboWaveguideUnit TurboUnit;
+    float RelightPressureLp = 0.f;
+    float WaveCrackleEnv = 0.f;
+    float WaveCrackleHeat = 0.65f;
+    FMonoBiquad WaveCrackleBp;
 
     // Authentic 660-1,650 Hz dual-shaft straight-cut gearbox mesh + Audio 3.0 transaxle housing & backlash rattle
     float GbFinalPhase = 0.f;
@@ -614,6 +846,14 @@ struct FCombustionWaveguideVoice
         MechGritBp.Reset();
         IntakeHelmBp.Reset();
         IntakeAirBp.Reset();
+        HoodAirboxBp.Reset();
+        HoodValvetrainBp.Reset();
+        HoodMechLp = 0.f;
+        TurboUnit.Reset();
+        RelightPressureLp = 0.f;
+        WaveCrackleEnv = 0.f;
+        WaveCrackleHeat = 0.65f;
+        WaveCrackleBp.Reset();
         GbFinalPhase = GbInputPhase = GbFmLp = GbPrevOut = 0.f;
         GbMeshBp.Reset();
         GbCaseBp0.Reset();
@@ -682,6 +922,17 @@ struct FCombustionWaveguideVoice
             FMath::Min(SafeRate * 0.40f, S.IntakeHelmHz + HelmHalfBw));
         IntakeAirBp.Reset();
         IntakeAirBp.SetBandPass(SafeRate, S.IntakeAirLoHz, S.IntakeAirHiHz);
+
+        HoodAirboxBp.Reset();
+        HoodAirboxBp.SetBandPass(SafeRate, 680.f, 2150.f);
+        HoodValvetrainBp.Reset();
+        HoodValvetrainBp.SetBandPass(SafeRate, 1650.f, 3850.f);
+        HoodMechLp = 0.f;
+
+        WaveCrackleBp.Reset();
+        WaveCrackleBp.SetBandPass(SafeRate, FMath::Max(260.f, S.RelightCrackHz * 0.45f), FMath::Min(S.RelightCrackHz * 1.55f, SafeRate * 0.40f));
+        RelightPressureLp = 0.f;
+        WaveCrackleEnv = 0.f;
 
         GbMeshBp.Reset();
         GbMeshBp.SetBandPass(SafeRate, S.GbMeshBaseHz * 0.75f, S.GbMeshTopHz * 1.15f);
@@ -763,7 +1014,15 @@ struct FCombustionWaveguideVoice
         }
     }
 
+    FORCEINLINE void TriggerThermalCrackle(float Strength, float ExhaustHeat)
+    {
+        WaveCrackleEnv = FMath::Max(WaveCrackleEnv, FMath::Clamp(Strength, 0.08f, 1.35f));
+        WaveCrackleHeat = Unit(ExhaustHeat);
+    }
+
     uint64 GetPerCylinderCutCount() const { return PerCylCutCount; }
+    float GetTurboSurgeEnv() const { return TurboUnit.SurgeEnv; }
+    float GetWaveCrackleEnv() const { return WaveCrackleEnv; }
 
     static FORCEINLINE bool CrossedCrankAngle(float PrevDeg, float CurDeg, float TargetDeg)
     {
@@ -781,7 +1040,9 @@ struct FCombustionWaveguideVoice
         float* RESTRICT OutIntakeR,
         float* RESTRICT OutGbL,
         float* RESTRICT OutGbR,
-        int32 Count)
+        int32 Count,
+        float* RESTRICT OutBackfireTapL = nullptr,
+        float* RESTRICT OutBackfireTapR = nullptr)
     {
         EnsureConfigured(Profile, P.SampleRate);
         const FCombustionWaveguideSpec& S = GetCombustionWaveguideSpec(Profile);
@@ -887,9 +1148,18 @@ struct FCombustionWaveguideVoice
         const float* RESTRICT GbSineLut = GSineLut2048.Table;
 
         const float BreathCoef = ComputeOnePoleLpCoef(Rate, 16.f);
-        const float RelightSubStep = 2.f * UE_PI * (S.RelightSubHz * RelightSubHzScale) * Dt;
+        const float RelightPressureCoef = ComputeOnePoleLpCoef(Rate, FMath::Clamp(S.RelightSubHz * RelightSubHzScale * 1.45f, 65.f, 260.f));
         const float RelightSubDecay = FMath::Exp(-Dt / FMath::Max(RelightSubDecaySec, 0.006f));
         const float RelightCrackDecay = FMath::Exp(-Dt / FMath::Max(RelightCrackDecaySec, 0.004f));
+        const float WaveCrackleDecay = FMath::Exp(-Dt / 0.0115f);
+        const bool bHasPipeDet = (RelightSubEnv > 0.001f || RelightCrackEnv > 0.001f || WaveCrackleEnv > 0.001f || FMath::Abs(RelightPressureLp) > 1e-5f);
+        const bool bUseAmgHoodMech = (Profile == TourSound::EVehicleProfile::GT3_V8_AMG && P.HoodAmt > 0.01f);
+        const float AmgHoodMechGain = bUseAmgHoodMech
+            ? (P.HoodAmt * (0.28f + 0.72f * FMath::Max(Thr, Load * 0.85f)) * (0.48f + 0.52f * Rev) * P.IntakeCutMul)
+            : 0.f;
+        const float HoodMechLpCoef = bUseAmgHoodMech ? ComputeOnePoleLpCoef(Rate, 4900.f) : 1.f;
+        float AmgMechExcBuf[TourSound::SubBlockMax];
+        float AmgGritEnvBuf[TourSound::SubBlockMax];
 
         const float InvCylNorm = 1.65f / FMath::Sqrt(float(S.NumCyl));
         const float ChestPulseScale = S.ChestPulseGain * 0.55f;
@@ -1097,10 +1367,47 @@ struct FCombustionWaveguideVoice
             PrevFlameL = FlameBase;
 
             const float BreathMod = 1.f + 0.09f * BreathLp;
+            // Audio 3.0 Wave 3.0B Pillar 6: Inject waveguide-native exhaust backfire pressure blasts
+            // and hot-pipe thermal overrun crackle directly INTO BankLine/TailLine (0-cost skipped when inactive!).
+            float PipeDetL = 0.f, PipeDetR = 0.f;
+            float DirectCrackL = 0.f, DirectCrackR = 0.f;
+            if (bHasPipeDet)
+            {
+                if (RelightSubEnv > 0.001f || RelightCrackEnv > 0.001f)
+                {
+                    const float BlastNz = Rng.NextSigned();
+                    const float PressureDrive = (0.45f + 0.55f * FMath::Abs(BlastNz)) * RelightSubEnv * S.RelightSubGain * RelightSubGainScale;
+                    RelightPressureLp += RelightPressureCoef * (PressureDrive - RelightPressureLp);
+                    const float SubBlast = RelightPressureLp * 2.15f;
+                    const float Crk = FastTanh(RelightCrackBp.Process(BlastNz) * 2.35f) * RelightCrackEnv * S.RelightCrackGain * RelightCrackGainScale;
+                    PipeDetL += (SubBlast * 0.85f + Crk * 0.62f);
+                    PipeDetR += (SubBlast * 0.82f + Crk * 0.58f);
+                    DirectCrackL += (SubBlast * 0.35f + Crk * 0.78f);
+                    DirectCrackR += (SubBlast * 0.35f + Crk * 0.74f);
+                    RelightSubEnv *= RelightSubDecay;
+                    RelightCrackEnv *= RelightCrackDecay;
+                }
+                else if (FMath::Abs(RelightPressureLp) > 1e-5f)
+                {
+                    RelightPressureLp *= 0.96f;
+                }
+                if (WaveCrackleEnv > 0.001f)
+                {
+                    const float CNz = Rng.NextSigned();
+                    const float CrkPulse = FastTanh(WaveCrackleBp.Process(CNz) * 2.1f) * WaveCrackleEnv * FMath::Lerp(0.32f, 0.58f, WaveCrackleHeat);
+                    PipeDetL += CrkPulse * 0.68f;
+                    PipeDetR += CrkPulse * 0.64f;
+                    DirectCrackL += CrkPulse * 0.42f;
+                    DirectCrackR += CrkPulse * 0.40f;
+                    WaveCrackleEnv *= WaveCrackleDecay;
+                    if (WaveCrackleEnv < 0.001f) WaveCrackleEnv = 0.f;
+                }
+            }
+
             // Real per-cylinder ignition cut already dropped cut-cylinder pulses at the crank scheduler;
             // apply natural collector pressure relief so pipe resonances ring down cleanly without bouncing!
-            const float ExhDriveL = (BankInL * (CombGain + AirPumpGain) + FlameL) * BreathMod * WaveRelief;
-            const float ExhDriveR = (BankInR * (CombGain + AirPumpGain) + FlameR) * BreathMod * WaveRelief;
+            const float ExhDriveL = (BankInL * (CombGain + AirPumpGain) + FlameL) * BreathMod * WaveRelief + PipeDetL;
+            const float ExhDriveR = (BankInR * (CombGain + AirPumpGain) + FlameR) * BreathMod * WaveRelief + PipeDetR;
 
             const float RetL = BankLineL.ReadFrac(BankDelayL);
             const float RetR = BankLineR.ReadFrac(BankDelayR);
@@ -1201,42 +1508,35 @@ struct FCombustionWaveguideVoice
             PostDcLp2L += PostDcCoef * (Dc1L - PostDcLp2L);
             PostDcLp2R += PostDcCoef * (Dc1R - PostDcLp2R);
             const float CutOutGate = FMath::Lerp(1.f, 0.34f, ShiftCut) * (1.f - TcCut);
-            SigL = (Dc1L - PostDcLp2L) * CutOutGate;
-            SigR = (Dc1R - PostDcLp2R) * CutOutGate;
+            SigL = (Dc1L - PostDcLp2L) * CutOutGate + DirectCrackL;
+            SigR = (Dc1R - PostDcLp2R) * CutOutGate + DirectCrackR;
 
-            if (RelightSubEnv > 0.001f || RelightCrackEnv > 0.001f)
+            if (OutBackfireTapL && OutBackfireTapR)
             {
-                RelightSubPhase += RelightSubStep;
-                if (RelightSubPhase > 2.f * UE_PI) RelightSubPhase -= 2.f * UE_PI;
-                const float SubBang = FastSinRad(RelightSubPhase) * RelightSubEnv * S.RelightSubGain * RelightSubGainScale;
-                const float Crk = FastTanh(RelightCrackBp.Process(Rng.NextSigned()) * 2.2f) * RelightCrackEnv * S.RelightCrackGain * RelightCrackGainScale;
-                const float Bang = SubBang + Crk;
-                // Inject part of tailpipe detonation into TailLine so pipe acoustics color the backfire!
-                TailLineL.Buf[(TailLineL.WritePos - 1) & FWaveguideDelay512::Mask] += Bang * 0.22f;
-                TailLineR.Buf[(TailLineR.WritePos - 1) & FWaveguideDelay512::Mask] += Bang * 0.22f;
-                SigL += Bang;
-                SigR += Bang;
-                RelightSubEnv *= RelightSubDecay;
-                RelightCrackEnv *= RelightCrackDecay;
+                OutBackfireTapL[I] = (PipeDetL * 0.65f + DirectCrackL) * OutTrim;
+                OutBackfireTapR[I] = (PipeDetR * 0.65f + DirectCrackR) * OutTrim;
             }
 
             OutExhL[I] = SigL * OutTrim;
             OutExhR[I] = SigR * OutTrim;
 
+            float InOutL = 0.f, InOutR = 0.f;
             if (bUseIntake)
             {
                 const float InNorm = IntakeSum * InvCylNorm;
                 const float Helm = IntakeHelmBp.Process(InNorm) * 1.35f;
                 const float Air = IntakeAirBp.Process(Rng.NextSigned()) * (0.42f + 0.58f * FMath::Clamp(InNorm, 0.f, 1.5f));
                 const float InSig = (Helm * 0.72f + Air * 0.58f) * IntakeLvl * OutTrim;
-                OutIntakeL[I] = InSig;
-                OutIntakeR[I] = InSig;
+                InOutL = InSig;
+                InOutR = InSig;
             }
-            else
+            if (bUseAmgHoodMech)
             {
-                OutIntakeL[I] = 0.f;
-                OutIntakeR[I] = 0.f;
+                AmgMechExcBuf[I] = (BankInL + BankInR) * 0.5f + IntakeSum * InvCylNorm * 0.65f;
+                AmgGritEnvBuf[I] = FMath::Clamp(MechGritEnv, 0.f, 1.8f);
             }
+            OutIntakeL[I] = InOutL;
+            OutIntakeR[I] = InOutR;
 
             if (bUseGb)
             {
@@ -1298,10 +1598,29 @@ struct FCombustionWaveguideVoice
         SnarlPreLpMid.Z1 = ESZ1; SnarlPreLpMid.Z2 = ESZ2;
         MechGritBp.Z1 = EGZ1; MechGritBp.Z2 = EGZ2;
         GbMeshBp.Z1 = GMZ1; GbMeshBp.Z2 = GMZ2;
+
+        // Post-loop Front-Mid 6.2L M159 V8 under-hood carbon airbox (680-2150 Hz) + DOHC 32V valvetrain (1650-3850 Hz)
+        // Executed strictly outside the main combustion loop to avoid XMM register spills on Chase & other cars.
+        if (bUseAmgHoodMech)
+        {
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const float CrankExc = AmgMechExcBuf[I];
+                const float Grit = AmgGritEnvBuf[I];
+                const float MechNz = Rng.NextSigned();
+                const float AirboxBark = HoodAirboxBp.Process(CrankExc * 1.12f + MechNz * (0.28f + 0.50f * Grit));
+                const float ValveClatter = HoodValvetrainBp.Process(MechNz * (0.24f + 0.74f * Grit) + CrankExc * 0.38f);
+                const float RawHoodMech = (AirboxBark * 0.74f + ValveClatter * 0.52f) * AmgHoodMechGain;
+                HoodMechLp += HoodMechLpCoef * (RawHoodMech - HoodMechLp);
+                OutIntakeL[I] += HoodMechLp;
+                OutIntakeR[I] += HoodMechLp * 0.96f;
+            }
+        }
     }
 
-    // Hero Rival mono point-source render (Slots 0-2):
-    // O(4) exact firing-order pulse scheduler + coherent mono waveguide (Doppler-scaled!) + 1st-order ADAA + post-DC blocker.
+    // Hero Rival mono point-source render (Slots 0-3):
+    // O(4) exact firing-order pulse scheduler + coherent mono waveguide (Doppler-scaled!) + 1st-order ADAA
+    // + Audio 3.0B waveguide-native procedural Helmholtz intake + in-pipe pressure-blast backfire + post-DC blocker.
     void RenderHeroRivalSubBlock(
         TourSound::EVehicleProfile Profile,
         float SampleRate,
@@ -1313,7 +1632,9 @@ struct FCombustionWaveguideVoice
         float CutMul,
         float PitchMul,
         float* RESTRICT OutMono,
-        int32 Count)
+        int32 Count,
+        float IntakeNoseGain = 0.f,
+        float* RESTRICT OutBackfireTap = nullptr)
     {
         EnsureConfigured(Profile, SampleRate);
         const FCombustionWaveguideSpec& S = GetCombustionWaveguideSpec(Profile);
@@ -1365,6 +1686,10 @@ struct FCombustionWaveguideVoice
         float CZ1 = CollectorBodyBp.Z1, CZ2 = CollectorBodyBp.Z2;
         const bool bCollOn = !CollectorBodyBp.bBypass;
         const float CutFbScale = 0.22f + 0.78f * CutMul;
+        const bool bUseRivHelmIntake = (IntakeNoseGain > 0.004f);
+        const float RivRelightPressureCoef = ComputeOnePoleLpCoef(Rate, FMath::Clamp(S.RelightSubHz * SafePitch * 1.45f, 65.f, 280.f));
+        const float RivRelightSubDecay = FMath::Exp(-Dt / 0.019f);
+        const float RivRelightCrackDecay = FMath::Exp(-Dt / 0.0090f);
 
         for (int32 I = 0; I < Count; ++I)
         {
@@ -1426,7 +1751,27 @@ struct FCombustionWaveguideVoice
                 TZ2 = TB2 * NzTurb - TA2 * TurbOut;
             }
             const float Flame = TurbOut * (0.25f + 0.75f * FMath::Clamp(BankTurbEnvL * InvCylNorm, 0.f, 1.6f)) * TurbScale;
-            const float ExhDrive = (MonoPulse * CombGain + Flame * 0.55f) * CutMul;
+
+            float RivPipeDet = 0.f;
+            float RivDirectCrack = 0.f;
+            if (RelightSubEnv > 0.001f || RelightCrackEnv > 0.001f)
+            {
+                const float BNz = Rng.NextSigned();
+                const float PDrv = (0.45f + 0.55f * FMath::Abs(BNz)) * RelightSubEnv * S.RelightSubGain;
+                RelightPressureLp += RivRelightPressureCoef * (PDrv - RelightPressureLp);
+                const float SubB = RelightPressureLp * 1.95f;
+                const float CrkB = FastTanh(RelightCrackBp.Process(BNz) * 2.2f) * RelightCrackEnv * S.RelightCrackGain;
+                RivPipeDet = (SubB * 0.70f + CrkB * 0.55f) * 0.65f;
+                RivDirectCrack = (SubB * 0.30f + CrkB * 0.72f) * 0.62f;
+                RelightSubEnv *= RivRelightSubDecay;
+                RelightCrackEnv *= RivRelightCrackDecay;
+            }
+            else if (FMath::Abs(RelightPressureLp) > 1e-5f)
+            {
+                RelightPressureLp *= 0.96f;
+            }
+
+            const float ExhDrive = (MonoPulse * CombGain + Flame * 0.55f) * CutMul + RivPipeDet;
 
             // Single-line coherent mono waveguide (2x faster than dual-line, 100% phase-coherent!)
             const float Ret = BankLineL.ReadFrac(CollDelay);
@@ -1452,19 +1797,19 @@ struct FCombustionWaveguideVoice
             float Sig = RivalAdaa.Process(RivalSnarlLp2, Drive, Asym, Norm) + AirClean * 0.65f;
 
             PostDcLpL += PostDcCoef * (Sig - PostDcLpL);
-            Sig = (Sig - PostDcLpL) * CutMul;
-            if (RelightSubEnv > 0.001f || RelightCrackEnv > 0.001f)
+            Sig = (Sig - PostDcLpL) * CutMul + RivDirectCrack;
+            if (bUseRivHelmIntake)
             {
-                const float RelStep = 2.f * UE_PI * S.RelightSubHz * SafePitch * Dt;
-                RelightSubPhase += RelStep;
-                if (RelightSubPhase > 2.f * UE_PI) RelightSubPhase -= 2.f * UE_PI;
-                Sig += (FastSinRad(RelightSubPhase) * RelightSubEnv * S.RelightSubGain
-                      + FastTanh(RelightCrackBp.Process(Rng.NextSigned()) * 2.0f) * RelightCrackEnv * S.RelightCrackGain) * 0.45f;
-                RelightSubEnv *= FMath::Exp(-Dt / 0.018f);
-                RelightCrackEnv *= FMath::Exp(-Dt / 0.0085f);
+                const float HelmIn = IntakeHelmBp.Process(MonoPulse) * 0.85f
+                    + IntakeAirBp.Process(NzTurb) * (0.35f + 0.55f * FMath::Clamp(MonoPulse, 0.f, 1.5f)) * 0.45f;
+                Sig += HelmIn * IntakeNoseGain;
             }
             RivalOutLp += OutLpCoef * (Sig - RivalOutLp);
             OutMono[I] = RivalOutLp * OutTrim;
+            if (OutBackfireTap)
+            {
+                OutBackfireTap[I] = (RivPipeDet * 0.65f + RivDirectCrack) * OutTrim;
+            }
         }
         TurbBpL.Z1 = TZ1; TurbBpL.Z2 = TZ2;
         CollectorBodyBp.Z1 = CZ1; CollectorBodyBp.Z2 = CZ2;

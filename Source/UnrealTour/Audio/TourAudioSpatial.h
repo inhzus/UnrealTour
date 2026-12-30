@@ -21,6 +21,7 @@ struct FDualAnchorGeometry
     float DistanceM = 1000.f;
     float Pan = 0.f;
     float FrontDot = 0.f;
+    float ElevationDot = 0.f;
     float ExhaustDot = 0.f;
     float RadialVelMps = 0.f;
 };
@@ -30,8 +31,10 @@ struct FSpatialSourceParams
     float DistanceM = 100.f;
     float Pan = 0.f;
     float FrontDot = 0.f;
+    float ElevationDot = 0.f;
     float ExhaustDot = 0.f;
     float RadialVelMps = 0.f;
+    float Occlusion = 0.f; // [0..1] Audio 3.0B zero-ray geometric occlusion (0 = unobstructed)
     float HoodTrim = 0.f;
     float FarTrim = 0.f;
     float TimbreTilt = 0.f;
@@ -136,4 +139,27 @@ struct FSpatializer
     // distance/rear/windscreen air-absorption LPF, Doppler pitch ratio, micro-ITD, and reverb send.
     static FSpatialResult Evaluate(const FSpatialSourceParams& Params, float SampleRate);
 };
+
+// Audio 3.0 Wave 3.0B Pillar 4: Phase-safe stereo rotation for Tires, Brakes, and Aero Crosswind
+// when CameraYawRelRad rotates (Look-Back cleanly swaps L/R; side-orbit smoothly narrows without phase inversion).
+// Strictly 0-cost bypassed when |CameraYawRelRad| <= 0.04 rad!
+FORCEINLINE void RotateStereoByCameraYaw(float* RESTRICT BufL, float* RESTRICT BufR, int32 Count, float CameraYawRelRad)
+{
+    if (FMath::Abs(CameraYawRelRad) <= 0.04f || Count <= 0) return;
+    const float CosYaw = FMath::Cos(CameraYawRelRad);
+    const float WSameRaw = 0.5f * (1.f + CosYaw);
+    const float WSwapRaw = 0.5f * (1.f - CosYaw);
+    // Gentle constant-power blend so decorrelated stereo doesn't dip at +/-90 deg while mono stays unity.
+    const float EnergyNorm = 1.f / FMath::Sqrt(FMath::Max(WSameRaw * WSameRaw + WSwapRaw * WSwapRaw, 0.25f));
+    const float Scale = 0.5f + 0.5f * EnergyNorm;
+    const float WSame = WSameRaw * Scale;
+    const float WSwap = WSwapRaw * Scale;
+    for (int32 I = 0; I < Count; ++I)
+    {
+        const float L = BufL[I];
+        const float R = BufR[I];
+        BufL[I] = WSame * L + WSwap * R;
+        BufR[I] = WSame * R + WSwap * L;
+    }
+}
 }

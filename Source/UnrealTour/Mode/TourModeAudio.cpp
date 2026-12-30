@@ -173,6 +173,99 @@ static TourSound::ECircuitAcousticId ToCircuitAcousticId(TourTrackRegistry::ETou
     }
 }
 
+// Audio 3.0 Wave 3.0B Pillar 5: Zero-raycast deterministic analytic geometric occlusion
+// (hill crests via FRoute midpoint elevation, Suzuka figure-8 overpass/underpass vertical separation,
+// pit-wall lateral shielding, and intervening pack car-body cone masking; 0 UE traces, 0 heap allocs).
+static float ComputeRivalGeometricOcclusion(
+    const FVector& ListenerPosCm,
+    const FVector& RivalPosCm,
+    const TourDrive::FRoute& Route,
+    int32 HintEdge,
+    const TourSound::FFrame& ListenerSound,
+    const TArrayView<const FVector>& OtherCarPositionsCm,
+    int32 SelfOtherIdx)
+{
+    const FVector DeltaCm = RivalPosCm - ListenerPosCm;
+    const double DistCm = DeltaCm.Size();
+    if (!FMath::IsFinite(DistCm) || DistCm < 250.0)
+        return 0.f;
+
+    const double DistXYM = FVector2D(DeltaCm.X, DeltaCm.Y).Size() * 0.01;
+    const double AbsDeltaZM = FMath::Abs(DeltaCm.Z) * 0.01;
+
+    // 1) Track Crest / Hill Elevation Occlusion (midpoint route elevation rising above line-of-sight)
+    float CrestOccl = 0.f;
+    if (DistXYM > 18.0 && DistXYM < 165.0 && Route.Length > 0.0 && !Route.Points.IsEmpty() && Route.ElevationsCm.Num() == Route.Points.Num())
+    {
+        const FVector MidPosCm = 0.5 * (ListenerPosCm + RivalPosCm);
+        const TourDrive::FProjection MidProj = Route.Project3D(MidPosCm, HintEdge);
+        if (MidProj.Distance < 3000.0 && MidProj.Edge >= 0 && MidProj.Edge < Route.ElevationsCm.Num())
+        {
+            const double CrestRiseM = (Route.ElevationsCm[MidProj.Edge] - MidPosCm.Z) * 0.01;
+            if (CrestRiseM > 1.1)
+            {
+                CrestOccl = float(FMath::SmoothStep(1.1, 4.5, CrestRiseM)) * 0.72f;
+            }
+        }
+    }
+
+    // 2) Suzuka 3D Figure-8 Overpass / Underpass Deck Occlusion
+    float OverpassOccl = 0.f;
+    if (Route.Survey.IsValid() && Route.Survey->Crossover.bActive && AbsDeltaZM > 4.2 && DistXYM < 65.0)
+    {
+        const float VertW = float(FMath::SmoothStep(4.2, 6.5, AbsDeltaZM));
+        const float HorizW = 1.f - float(FMath::SmoothStep(18.0, 65.0, DistXYM));
+        OverpassOccl = VertW * HorizW * 0.68f;
+    }
+
+    // 3) Concrete Pit-Wall / Close Lateral Barrier Shielding
+    float WallOccl = 0.f;
+    if (ListenerSound.ZoneWallWeight > 0.40f && ListenerSound.WallDistanceM < 5.0f && DistXYM > 8.0)
+    {
+        const bool bWallLeft = (ListenerSound.LeftWallDistanceM >= 0.f && ListenerSound.LeftWallDistanceM < 5.0f);
+        const bool bWallRight = (ListenerSound.RightWallDistanceM >= 0.f && ListenerSound.RightWallDistanceM < 5.0f);
+        if ((bWallLeft || bWallRight) && Route.Length > 0.0 && !Route.Points.IsEmpty())
+        {
+            const TourDrive::FProjection LProj = Route.Project3D(ListenerPosCm, HintEdge);
+            const FVector2D TrackRight(-LProj.Tangent.Y, LProj.Tangent.X);
+            const double RelLatM = (FVector2D(DeltaCm.X, DeltaCm.Y) | TrackRight) * 0.01;
+            if (bWallLeft && RelLatM < -double(ListenerSound.LeftWallDistanceM) - 0.5)
+            {
+                const double BeyondM = (-RelLatM) - double(ListenerSound.LeftWallDistanceM);
+                WallOccl = float(FMath::SmoothStep(0.5, 3.5, BeyondM)) * 0.62f * ListenerSound.ZoneWallWeight;
+            }
+            else if (bWallRight && RelLatM > double(ListenerSound.RightWallDistanceM) + 0.5)
+            {
+                const double BeyondM = RelLatM - double(ListenerSound.RightWallDistanceM);
+                WallOccl = float(FMath::SmoothStep(0.5, 3.5, BeyondM)) * 0.62f * ListenerSound.ZoneWallWeight;
+            }
+        }
+    }
+
+    // 4) Intervening Pack Car-Body Acoustic Cone Masking (cars directly between listener and rival)
+    float CarBodyOccl = 0.f;
+    if (DistCm > 1000.0 && OtherCarPositionsCm.Num() > 1)
+    {
+        const FVector Dir = DeltaCm / DistCm;
+        for (int32 J = 0; J < OtherCarPositionsCm.Num(); ++J)
+        {
+            if (J == SelfOtherIdx) continue;
+            const FVector ToOther = OtherCarPositionsCm[J] - ListenerPosCm;
+            const double ProjCm = ToOther | Dir;
+            if (ProjCm <= 250.0 || ProjCm >= DistCm - 250.0) continue;
+            const FVector Perp = ToOther - Dir * ProjCm;
+            if (FMath::Abs(Perp.Z) < 140.0 && (Perp.X * Perp.X + Perp.Y * Perp.Y) < (165.0 * 165.0))
+            {
+                CarBodyOccl += 0.24f;
+                if (CarBodyOccl >= 0.55f) { CarBodyOccl = 0.55f; break; }
+            }
+        }
+    }
+
+    const float Unoccluded = (1.f - CrestOccl) * (1.f - OverpassOccl) * (1.f - WallOccl) * (1.f - CarBodyOccl);
+    return FMath::Clamp(1.f - Unoccluded, 0.f, 0.92f);
+}
+
 // Audio 3.0 Wave 3.0A Pillar 2: Unified read-only 1D-station + L/R barrier acoustic geometry query
 // (supports simultaneous continuous multi-zone blend weights AND independent TV camera queries at CamPos).
 static void QueryTrackAcousticGeometry(
@@ -1448,7 +1541,7 @@ void ATourDriver::PublishFocusedAudio()
     }
 
     auto FillRivalSlot = [](TourSound::FRivalFrame& Dst, int32 CarIdx, const ATourDriver* Car,
-        const TourAudio::FDualAnchorGeometry& Geom, float FinalDistanceM)
+        const TourAudio::FDualAnchorGeometry& Geom, float FinalDistanceM, float GeometricOcclusion)
     {
         const TourSound::FFrame& Src = Car->LastSoundFrame;
         Dst = {};
@@ -1457,7 +1550,9 @@ void ATourDriver::PublishFocusedAudio()
         Dst.DistanceM = FinalDistanceM;
         Dst.Pan = Geom.Pan;
         Dst.FrontDot = Geom.FrontDot;
+        Dst.ElevationDot = Geom.ElevationDot;
         Dst.ExhaustDot = Geom.ExhaustDot;
+        Dst.Occlusion = FMath::Clamp(GeometricOcclusion, 0.f, 0.95f);
         Dst.RadialVelMps = Geom.RadialVelMps;
         Dst.SpeedKph = Src.SpeedKph;
         Dst.Rpm = Src.Rpm;
@@ -1473,16 +1568,40 @@ void ATourDriver::PublishFocusedAudio()
         Dst.MotorLoad = Src.MotorLoad;
         Dst.RegenLoad = Src.RegenLoad;
         float RivalUnifiedSlip = 0.f;
+        float RivalMaxLockup = 0.f;
+        float RivalBrakeSq = 0.f;
+        float RivalOffTrack = 0.f;
         if (Src.Wheel.bValid)
         {
+            float MaxDiscC = 40.f;
+            float MaxBrakeNm = 0.f;
             for (int32 WIdx = 0; WIdx < TourSound::NumWheels; ++WIdx)
             {
                 RivalUnifiedSlip = FMath::Max(RivalUnifiedSlip,
                     FMath::Max3(Src.Wheel.BurnoutIntensity[WIdx], Src.Wheel.DriftIntensity[WIdx], Src.Wheel.LockupIntensity[WIdx]));
+                RivalMaxLockup = FMath::Max(RivalMaxLockup, Src.Wheel.LockupIntensity[WIdx]);
+                MaxDiscC = FMath::Max(MaxDiscC, Src.Wheel.BrakeDiscTempC[WIdx]);
+                MaxBrakeNm = FMath::Max(MaxBrakeNm, Src.Wheel.BrakeFrictionTorqueNm[WIdx]);
+                RivalOffTrack = FMath::Max(RivalOffTrack,
+                    FMath::Max(Src.Wheel.GravelDustIntensity[WIdx], Src.Wheel.GravelFraction[WIdx] + 0.55f * Src.Wheel.GrassFraction[WIdx]));
             }
+            if (Src.Wheel.BrakeDiscMaterial == 0u && Src.SpeedKph > 15.f && MaxBrakeNm > 280.f)
+            {
+                // Cast-iron GT3 brake squeal peaks on moderate-to-hard braking before ultra-hot glazing
+                const float TorqueW = FMath::SmoothStep(280.f, 1800.f, MaxBrakeNm);
+                const float TempW = FMath::SmoothStep(65.f, 260.f, MaxDiscC) * (1.f - 0.35f * FMath::SmoothStep(620.f, 820.f, MaxDiscC));
+                RivalBrakeSq = FMath::Clamp(TorqueW * (0.35f + 0.65f * TempW), 0.f, 1.f);
+            }
+        }
+        else
+        {
+            RivalOffTrack = FMath::Clamp(Src.Road.Loose + 0.55f * Src.Road.Turf, 0.f, 1.f);
         }
         Dst.TireScrub = FMath::Max(Src.Road.Scrub, RivalUnifiedSlip);
         Dst.Kerb = Src.Road.Kerb;
+        Dst.BrakeSqueal = RivalBrakeSq;
+        Dst.Lockup = FMath::Clamp(RivalMaxLockup, 0.f, 1.f);
+        Dst.OffTrackSpray = FMath::Clamp(RivalOffTrack, 0.f, 1.f);
         Dst.UnderpassBoost = FMath::Clamp(Src.UnderpassReverbBoost, 0.f, TourSound::UnderpassReverbBoostMax);
 
         float RivalWetMean = 0.f;
@@ -1516,6 +1635,7 @@ void ATourDriver::PublishFocusedAudio()
         }
     };
 
+    Sound.DistantPackBed = {};
     if (bTvAudioMode)
     {
         // Wave 3 TV Trackside Pass-By Audio Routing (RFC Section 4.2, zero DSP changes):
@@ -1541,7 +1661,7 @@ void ATourDriver::PublishFocusedAudio()
             FocusWorldPos, SafeVelMps(Focus), Focus->GetActorForwardVector(),
             /*FocusPosCm=*/CamPos, CamPos, CamRot, ListenerVelMps);
         const float FocusAudioDistM = float(FTourTvDirector::CompressBroadcastAudioDistanceM(FocusGeom.DistanceM));
-        FillRivalSlot(Sound.RivalSlots[0], FocusCarIndex, Focus, FocusGeom, FocusAudioDistM);
+        FillRivalSlot(Sound.RivalSlots[0], FocusCarIndex, Focus, FocusGeom, FocusAudioDistM, 0.f);
         int32 NextSlot = 1;
 
         struct FTvRivalCand
@@ -1553,7 +1673,9 @@ void ATourDriver::PublishFocusedAudio()
             double ScoreDistM = 0.;
             FVector CarPos = FVector::ZeroVector;
         };
-        TArray<FTvRivalCand, TInlineAllocator<16>> Candidates;
+        TArray<FTvRivalCand, TInlineAllocator<24>> Candidates;
+        TArray<FVector, TInlineAllocator<24>> ActiveCarPositions;
+        ActiveCarPositions.Add(FocusWorldPos);
         constexpr double MaxTvRivalDistM = 420.;
         constexpr double MaxTvSlipstreamFocusDistM = 55.;
         constexpr double HysteresisBonusM = 4.;
@@ -1568,6 +1690,7 @@ void ATourDriver::PublishFocusedAudio()
             if (!FMath::IsFinite(DistToCamM) || (DistToCamM > MaxTvRivalDistM && DistToFocusM > MaxTvSlipstreamFocusDistM)) continue;
             const bool bWasActive = LastAudioRivalIndices.Contains(I);
             Candidates.Add({ I, Car, DistToCamM, DistToFocusM, bWasActive ? (DistToCamM - HysteresisBonusM) : DistToCamM, CarPos });
+            ActiveCarPositions.Add(CarPos);
         }
         Candidates.Sort([](const FTvRivalCand& A, const FTvRivalCand& B)
         {
@@ -1589,10 +1712,49 @@ void ATourDriver::PublishFocusedAudio()
             const float CompressedDistM = float(FTourTvDirector::CompressBroadcastAudioDistanceM(RawDistM));
             const float DistBlend = float(FMath::SmoothStep(20.0, 45.0, C.DistToFocusM));
             const float FinalDistM = FMath::Lerp(CompressedDistM, RawDistM, DistBlend);
-            FillRivalSlot(Sound.RivalSlots[NextSlot], C.CarIndex, C.Car, Geom, FinalDistM);
+            const float Occl = TourAudio::ComputeRivalGeometricOcclusion(
+                CamPos, C.CarPos, Focus->Route, Focus->LastRoadEdge, Sound, ActiveCarPositions, -1);
+            FillRivalSlot(Sound.RivalSlots[NextSlot], C.CarIndex, C.Car, Geom, FinalDistM, Occl);
             ++NextSlot;
         }
         Sound.NumRivals = uint8(NextSlot);
+
+        // Audio 3.0B Pillar 5: Aggregate overflow cars (#8..#N within 250 m) into 1-voice DistantPackBed.
+        if (Candidates.Num() > ExtraCount)
+        {
+            double EnergySum = 0.0, PanNum = 0.0, RpmNum = 0.0, LoadNum = 0.0, DistNum = 0.0, WetNum = 0.0;
+            uint8 OverflowCnt = 0u;
+            const FRotationMatrix TvMat(CamRot);
+            const FVector TvRight = TvMat.GetScaledAxis(EAxis::Y);
+            for (int32 K = ExtraCount; K < Candidates.Num(); ++K)
+            {
+                const FTvRivalCand& C = Candidates[K];
+                if (C.DistToCamM >= 250.0) continue;
+                const double W = FMath::Pow(14.0 / FMath::Max(C.DistToCamM, 14.0), 0.72)
+                    * (1.0 - FMath::SmoothStep(150.0, 250.0, C.DistToCamM));
+                if (W <= 1e-4) continue;
+                const FVector RelM = (C.CarPos - CamPos) * 0.01;
+                const double Pan = FMath::Clamp((RelM | TvRight) / FMath::Max(C.DistToCamM, 1.5), -1.0, 1.0);
+                const TourSound::FFrame& Src = C.Car->LastSoundFrame;
+                EnergySum += W;
+                PanNum += W * Pan;
+                RpmNum += W * double(Src.Rpm);
+                LoadNum += W * double(Src.Throttle);
+                DistNum += W * C.DistToCamM;
+                WetNum += W * double(Src.TrackWetnessGlobal * FMath::SmoothStep(25.f, 160.f, Src.SpeedKph));
+                ++OverflowCnt;
+            }
+            if (OverflowCnt > 0u && EnergySum > 1e-4)
+            {
+                Sound.DistantPackBed.CarCount = OverflowCnt;
+                Sound.DistantPackBed.Energy = float(FMath::Clamp(EnergySum, 0.0, 2.5));
+                Sound.DistantPackBed.Pan = float(FMath::Clamp(PanNum / EnergySum, -1.0, 1.0));
+                Sound.DistantPackBed.MeanRpm = float(FMath::Clamp(RpmNum / EnergySum, 1200.0, 9200.0));
+                Sound.DistantPackBed.MeanLoad = float(FMath::Clamp(LoadNum / EnergySum, 0.0, 1.0));
+                Sound.DistantPackBed.MeanDistM = float(FMath::Clamp(DistNum / EnergySum, 15.0, 250.0));
+                Sound.DistantPackBed.MeanWetSpray = float(FMath::Clamp(WetNum / EnergySum, 0.0, 1.0));
+            }
+        }
     }
     else if (RaceCars.Num() > 1)
     {
@@ -1609,8 +1771,9 @@ void ATourDriver::PublishFocusedAudio()
             double ScoreDistM = 0.;
             FVector CarPos = FVector::ZeroVector;
         };
-        TArray<FRivalCandidate, TInlineAllocator<16>> Candidates;
-        constexpr double MaxRivalDistM = 205.;
+        TArray<FRivalCandidate, TInlineAllocator<24>> Candidates;
+        TArray<FVector, TInlineAllocator<24>> ActiveCarPositions;
+        constexpr double MaxRivalDistM = 255.;
         constexpr double HysteresisBonusM = 4.;
 
         for (int32 I = 0; I < RaceCars.Num(); ++I)
@@ -1622,6 +1785,7 @@ void ATourDriver::PublishFocusedAudio()
             if (!FMath::IsFinite(DistM) || DistM > MaxRivalDistM) continue;
             const bool bWasActive = LastAudioRivalIndices.Contains(I);
             Candidates.Add({I, Car, DistM, bWasActive ? (DistM - HysteresisBonusM) : DistM, CarPos});
+            ActiveCarPositions.Add(CarPos);
         }
         Candidates.Sort([](const FRivalCandidate& A, const FRivalCandidate& B)
         {
@@ -1645,7 +1809,46 @@ void ATourDriver::PublishFocusedAudio()
             const TourAudio::FDualAnchorGeometry Geom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
                 C.CarPos, RivalVelMps, Car->GetActorForwardVector(),
                 FocusPos, CamPos, CamRot, ListenerVelMps);
-            FillRivalSlot(Sound.RivalSlots[S], C.CarIndex, Car, Geom, Geom.DistanceM);
+            const float Occl = TourAudio::ComputeRivalGeometricOcclusion(
+                CamPos, C.CarPos, Focus->Route, Focus->LastRoadEdge, Sound, ActiveCarPositions, -1);
+            FillRivalSlot(Sound.RivalSlots[S], C.CarIndex, Car, Geom, Geom.DistanceM, Occl);
+        }
+
+        // Audio 3.0B Pillar 5: Aggregate distant pack cars (#8..#N within 250 m) into 1-voice DistantPackBed.
+        if (Candidates.Num() > Selected)
+        {
+            double EnergySum = 0.0, PanNum = 0.0, RpmNum = 0.0, LoadNum = 0.0, DistNum = 0.0, WetNum = 0.0;
+            uint8 OverflowCnt = 0u;
+            const FRotationMatrix CamMat(CamRot);
+            const FVector CamRight = CamMat.GetScaledAxis(EAxis::Y);
+            for (int32 K = Selected; K < Candidates.Num(); ++K)
+            {
+                const FRivalCandidate& C = Candidates[K];
+                if (C.DistM >= 250.0) continue;
+                const double W = FMath::Pow(14.0 / FMath::Max(C.DistM, 14.0), 0.72)
+                    * (1.0 - FMath::SmoothStep(150.0, 250.0, C.DistM));
+                if (W <= 1e-4) continue;
+                const FVector RelM = (C.CarPos - CamPos) * 0.01;
+                const double Pan = FMath::Clamp((RelM | CamRight) / FMath::Max(C.DistM, 1.5), -1.0, 1.0);
+                const TourSound::FFrame& Src = C.Car->LastSoundFrame;
+                EnergySum += W;
+                PanNum += W * Pan;
+                RpmNum += W * double(Src.Rpm);
+                LoadNum += W * double(Src.Throttle);
+                DistNum += W * C.DistM;
+                WetNum += W * double(Src.TrackWetnessGlobal * FMath::SmoothStep(25.f, 160.f, Src.SpeedKph));
+                ++OverflowCnt;
+            }
+            if (OverflowCnt > 0u && EnergySum > 1e-4)
+            {
+                Sound.DistantPackBed.CarCount = OverflowCnt;
+                Sound.DistantPackBed.Energy = float(FMath::Clamp(EnergySum, 0.0, 2.5));
+                Sound.DistantPackBed.Pan = float(FMath::Clamp(PanNum / EnergySum, -1.0, 1.0));
+                Sound.DistantPackBed.MeanRpm = float(FMath::Clamp(RpmNum / EnergySum, 1200.0, 9200.0));
+                Sound.DistantPackBed.MeanLoad = float(FMath::Clamp(LoadNum / EnergySum, 0.0, 1.0));
+                Sound.DistantPackBed.MeanDistM = float(FMath::Clamp(DistNum / EnergySum, 15.0, 250.0));
+                Sound.DistantPackBed.MeanWetSpray = float(FMath::Clamp(WetNum / EnergySum, 0.0, 1.0));
+            }
         }
     }
 

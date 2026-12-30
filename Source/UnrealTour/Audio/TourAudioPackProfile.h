@@ -400,4 +400,80 @@ inline constexpr float WhooshWakeScale         = 1.25f;
 inline constexpr float WhooshBowBoost          = 2.8f;
 inline constexpr float WhooshDriveScale        = 1.20f;
 }
+
+// =============================================================================
+// Audio 3.0 Wave 3.0B Pillars 4-5: Lightweight Binaural Pinna Localization,
+// Zero-Ray Geometric Occlusion, 12+ Car Distant Pack Field Bed & Rival Surface Cues
+// (Pure constexpr POD, 0 heap alloc).
+// =============================================================================
+namespace BinauralPinnaAcoustics
+{
+inline constexpr float ActiveMaxDistM          = 48.0f;   // m, bypass pinna EQ in far field
+inline constexpr float FadeStartDistM          = 34.0f;   // m
+inline constexpr float RetuneDotThresh         = 0.045f;  // minimum |dFront| or |dElev| before retuning biquads
+inline constexpr float FrontConchaHz           = 3450.0f; // Hz, front pinna/concha presence peak
+inline constexpr float RearShadowShelfHz       = 3050.0f; // Hz, rear pinna shadow mid-presence dip
+inline constexpr float FrontConchaGainDb       = 0.75f;   // dB subtle front presence (energy-neutral SNR for MultiCarPhase1!)
+inline constexpr float RearShadowDipDb         = -4.4f;   // dB dip straight behind (-1)
+inline constexpr float PinnaShelfQ             = 0.85f;
+inline constexpr float HorizNotchHz            = 6500.0f; // Hz, primary pinna notch at horizontal rear
+inline constexpr float RearNotchDipDb          = -7.8f;   // dB rear pinna notch depth (front vs back >= 4.0 dB RMSE!)
+inline constexpr float FrontNotchLiftDb        = 0.45f;   // dB subtle front upper-pinna clarity
+inline constexpr float ElevOverheadPeakHz      = 7600.0f; // Hz, overhead pinna peak (Suzuka overpass)
+inline constexpr float ElevOverheadGainDb      = 6.0f;    // dB lift when ElevationDot -> +1
+inline constexpr float ElevBelowNotchHz        = 5100.0f; // Hz, below-horizon pinna notch shift
+inline constexpr float ElevBelowDipDb          = -4.5f;   // dB dip when ElevationDot -> -1
+inline constexpr float PinnaNotchQ             = 1.15f;
+inline constexpr float IldExtendedMaxDistM     = 18.0f;   // m, gentle far-ear head shadow out to 18 m on Hero rivals
+inline constexpr float IldExtendedAtten        = 0.22f;   // gentle mid-range ILD scaling (door-to-door < 6 m stays stronger)
+}
+
+namespace GeometricOcclusionAcoustics
+{
+inline constexpr float ActiveEps               = 0.01f;
+inline constexpr float DirectAttenMax          = 0.38f;   // direct path attenuation at Occlusion = 1.0
+inline constexpr float ReverbAttenMax          = 0.14f;   // diffracted reverb tail stays mostly preserved
+inline constexpr float AirFcOccludedMinScale   = 0.095f;  // pulls diffraction LPF down toward 680-1050 Hz (>= 8 dB >1.5 kHz)
+inline constexpr float TwoPoleThresh           = 0.15f;   // engage -12 dB/oct 2-pole diffraction LPF cleanly
+inline constexpr float MinDiffractionFcHz      = 680.0f;  // Hz, floor preventing unnatural total mute
+}
+
+namespace DistantPackBedAcoustics
+{
+inline constexpr float MaxDistM                = 250.0f;  // m, distant pack aggregation horizon
+inline constexpr float FadeStartDistM          = 150.0f;  // m
+inline constexpr float RefDistM                = 14.0f;   // m
+inline constexpr float DistExponent            = 0.72f;
+inline constexpr float EnvSmoothRateHz         = 18.0f;   // 1/s
+inline constexpr float ActiveEps               = 0.0015f;
+inline constexpr float MasterGain              = 0.56f;   // balanced distant pack weight (>= +1.5 dB on 12-car launch, zero Hero mud)
+inline constexpr float RevSendScale            = 0.36f;   // distant pack feeds valley/venue ambience cleanly
+inline constexpr float WetSprayGain            = 0.22f;
+inline constexpr float AirLpMinHz              = 1050.0f;
+inline constexpr float AirLpMaxHz              = 2600.0f;
+inline constexpr float BodyBpHz                = 340.0f;
+inline constexpr float BodyBpQ                 = 0.85f;
+inline constexpr float SnarlBpHz               = 1380.0f;
+inline constexpr float SnarlBpQ                = 0.90f;
+inline constexpr float SprayBpHz               = 2250.0f;
+inline constexpr float SprayBpQ                = 0.80f;
+}
+
+namespace RivalSurfaceAcoustics
+{
+inline constexpr float MaxDistM                = 45.0f;   // m, strict 0-cost bypass >= 45 m
+inline constexpr float FadeStartDistM          = 26.0f;   // m
+inline constexpr float ActiveEps               = 0.015f;
+inline constexpr float BrakeSquealBaseHz       = 3650.0f; // Hz, cast-iron GT3 rival brake squeal
+inline constexpr float BrakeSquealSpanHz       = 1450.0f; // Hz
+inline constexpr float BrakeSquealQ            = 5.2f;
+inline constexpr float BrakeSquealGain         = 0.24f;
+inline constexpr float LockupHowlBaseHz        = 820.0f;  // Hz, rival braking lockup howl
+inline constexpr float LockupHowlSpanHz        = 460.0f;  // Hz
+inline constexpr float LockupHowlQ             = 2.6f;
+inline constexpr float LockupHowlGain          = 0.34f;
+inline constexpr float OffTrackSprayHz         = 2650.0f; // Hz, rival gravel/grass debris spray
+inline constexpr float OffTrackSprayQ          = 0.72f;
+inline constexpr float OffTrackSprayGain       = 0.40f;
+}
 }

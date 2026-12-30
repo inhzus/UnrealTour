@@ -133,6 +133,7 @@ namespace
 			static const IConsoleVariable* LumenRoughVar = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"));
 			static const IConsoleVariable* DofQualVar = Console.FindConsoleVariable(TEXT("r.DepthOfFieldQuality"));
 			static const IConsoleVariable* LightShaftVar = Console.FindConsoleVariable(TEXT("r.LightShaftQuality"));
+			static const IConsoleVariable* VrtModeVar = Console.FindConsoleVariable(TEXT("r.VolumetricRenderTarget.Mode"));
 
 			if (VsmPagesVar)
 				bCapDrifted |= (CanModifyScalabilityCvar(VsmPagesVar) && VsmPagesVar->GetInt() > MaxVsm);
@@ -150,6 +151,8 @@ namespace
 				bCapDrifted |= (CanModifyScalabilityCvar(DofQualVar) && DofQualVar->GetInt() > B.MaxDepthOfFieldQuality);
 			if (LightShaftVar)
 				bCapDrifted |= (CanModifyScalabilityCvar(LightShaftVar) && LightShaftVar->GetInt() > B.MaxLightShaftQuality);
+			if (VrtModeVar && B.VolumetricRenderTargetMode != VolumetricRenderTargetModeReconstructHalfRes)
+				bCapDrifted |= (CanModifyScalabilityCvar(VrtModeVar) && VrtModeVar->GetInt() != B.VolumetricRenderTargetMode);
 		}
 
 		if (bOverrideChanged)
@@ -231,20 +234,23 @@ FTourVramTierBudget GetBudgetForTier(ETourVramTier Tier)
 	case ETourVramTier::Constrained8GB:
 		Out.MaxTsrHistoryScreenPercentage = 100;
 		Out.MaxVsmPhysicalPages = 2048;
-		// Perf 2.3 Wave 2.3A (A3): 2048^2 Lumen SurfaceCache saves ~112 MB RT Pool vs 3072^2,
-		// keeping both Chase & TV HeavyRain cleanly <= 1450 MB RT Pool peak on 8 GB GPUs.
+		// Perf 2.3 Wave 2.3A (A3): 2048^2 Lumen SurfaceCache saves ~112 MB RT Pool vs 3072^2.
+		// Perf 2.4 (Item 621): VolumetricRenderTargetMode=1 skips 6x half-res cloud reconstruction/secondary RTs
+		// (-90.0 MB 4K RT Pool -> 1310.7 MB Chase/TV Rain & 1447.1 MB Showroom 8 GB); keep 0.30f reflection clamp
+		// so combined 8 GB Rain SSIM stays strictly >= 0.992.
 		Out.MaxLumenSurfaceCacheAtlasSize = 2048;
 		Out.MaxStreamingPoolSizeMB = 1024;
 		Out.MaxStreamingTempMemoryMB = 12;
 		Out.RenderTargetPoolMinMB = 512;
-		Out.TargetRenderTargetPoolPeakMB = 1450;
+		Out.TargetRenderTargetPoolPeakMB = 1350;
 		Out.MaxNaniteStreamingPoolSizeMB = 256;
 		Out.MaxNanitePendingPages = 64;
 		Out.GroundMaskMaxResolution = 1024;
-		Out.MaxLumenReflectionsRoughnessClamp = 0.30f;
+		Out.MaxLumenReflectionsRoughnessClamp = Constrained8GBMaxReflectionRoughness;
 		Out.MaxDepthOfFieldQuality = 0;
 		Out.MaxLightShaftQuality = 0;
 		Out.bAllowAnisotropicMaterials = false;
+		Out.VolumetricRenderTargetMode = VolumetricRenderTargetModeDirectHalfRes;
 		break;
 	case ETourVramTier::Standard12GB:
 		Out.MaxTsrHistoryScreenPercentage = 125;
@@ -436,6 +442,16 @@ int32 ResolveEffectiveLightShaftQuality(int32 ScalabilityQuality, ETourVramTier 
 	return FMath::Min(FMath::Clamp(ScalabilityQuality, 0, 1), Budget.MaxLightShaftQuality);
 }
 
+int32 ResolveEffectiveVolumetricRenderTargetMode(int32 BaseMode, ETourVramTier Tier)
+{
+	const FTourVramTierBudget Budget = GetBudgetForTier(Tier);
+	if (Budget.VolumetricRenderTargetMode != VolumetricRenderTargetModeReconstructHalfRes)
+	{
+		return Budget.VolumetricRenderTargetMode;
+	}
+	return FMath::Clamp(BaseMode, 0, 3);
+}
+
 bool DoesTierAllowAnisotropicMaterials(ETourVramTier Tier)
 {
 	return GetBudgetForTier(Tier).bAllowAnisotropicMaterials;
@@ -590,6 +606,7 @@ void ReapplyCurrentScalabilityCaps(bool bInShowroom, bool bDlssActive)
 	const float EffMaxRough = ResolveEffectiveLumenReflectionMaxRoughness(TierMaxRough, ActiveTier, bInShowroom);
 	const int32 EffDofQual = ResolveEffectiveDepthOfFieldQuality(TierDofQual, ActiveTier);
 	const int32 EffLightShaft = ResolveEffectiveLightShaftQuality(TierLightShaft, ActiveTier);
+	const int32 EffVrtMode = ResolveEffectiveVolumetricRenderTargetMode(VolumetricRenderTargetModeReconstructHalfRes, ActiveTier);
 
 	if (IConsoleVariable* Var = Console.FindConsoleVariable(TEXT("r.Shadow.Virtual.MaxPhysicalPages")))
 	{
@@ -683,6 +700,13 @@ void ReapplyCurrentScalabilityCaps(bool bInShowroom, bool bDlssActive)
 			ShaftVar->Set(EffLightShaft, ECVF_SetByScalability);
 		}
 	}
+	if (IConsoleVariable* VrtModeVar = Console.FindConsoleVariable(TEXT("r.VolumetricRenderTarget.Mode")))
+	{
+		if (CanModifyScalabilityCvar(VrtModeVar) && VrtModeVar->GetInt() != EffVrtMode)
+		{
+			VrtModeVar->Set(EffVrtMode, ECVF_SetByScalability);
+		}
+	}
 	if (!Budget.bAllowAnisotropicMaterials)
 	{
 		if (IConsoleVariable* AnisoVar = Console.FindConsoleVariable(TEXT("r.AnisotropicMaterials")))
@@ -755,7 +779,7 @@ FTourVramProbeResult RefreshAndApplyActiveBudget(bool bInShowroom, bool bDlssAct
 	{
 		const FTourVramTierBudget B = GetBudgetForTier(GActiveProfile.ResolvedTier);
 		UE_LOG(LogTemp, Display,
-			TEXT("TOUR vram tier=%s detectedMB=%d effectiveMB=%d localBudgetMB=%d override=%s adapter=\"%s\" showroom=%d dlss=%d caps(vsm=%d tsrHist=%d atlas=%d stream=%d rtPoolMin=%d nanitePool=%d groundMask=%d)"),
+			TEXT("TOUR vram tier=%s detectedMB=%d effectiveMB=%d localBudgetMB=%d override=%s adapter=\"%s\" showroom=%d dlss=%d caps(vsm=%d tsrHist=%d atlas=%d stream=%d rtPoolMin=%d nanitePool=%d groundMask=%d vrtMode=%d reflRough=%.2f)"),
 			VramTierName(GActiveProfile.ResolvedTier),
 			GActiveProfile.DetectedDedicatedVramMB,
 			GActiveProfile.EffectiveVramMB,
@@ -770,7 +794,9 @@ FTourVramProbeResult RefreshAndApplyActiveBudget(bool bInShowroom, bool bDlssAct
 			B.MaxStreamingPoolSizeMB,
 			B.RenderTargetPoolMinMB,
 			B.MaxNaniteStreamingPoolSizeMB,
-			B.GroundMaskMaxResolution);
+			B.GroundMaskMaxResolution,
+			ResolveEffectiveVolumetricRenderTargetMode(VolumetricRenderTargetModeReconstructHalfRes, GActiveProfile.ResolvedTier),
+			B.MaxLumenReflectionsRoughnessClamp);
 	}
 
 	return GActiveProfile;

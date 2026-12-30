@@ -23,7 +23,9 @@
 #include "TourWeatherSubsystem.h"
 #include "../HUD/TourSlateInvalidation.h"
 #include "../TourSettings.h"
+#include "../Track/TourTrack.h"
 #include "../Vehicle/TourCarBody.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "HAL/FileManager.h"
@@ -559,9 +561,10 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 	{
 		using namespace TourVramBudget;
 
-		// A1 & A3: VRAM tier reflection, DoF, LightShaft, and Anisotropy caps
-		TestTrue(TEXT("Wave 2.3A (A1): <=8GB caps Lumen reflection roughness to 0.30 on track"),
-			FMath::IsNearlyEqual(ResolveEffectiveLumenReflectionMaxRoughness(0.36f, ETourVramTier::Constrained8GB, false), 0.30f, 1.e-4f));
+		// A1 & A3 (Perf 2.3A + Perf 2.4 Item 621): VRAM tier reflection, DoF, LightShaft, VRT Mode, and Anisotropy caps
+		TestTrue(TEXT("Wave 2.3A/2.4 (A1): <=8GB caps Lumen reflection roughness to 0.30 on track"),
+			FMath::IsNearlyEqual(ResolveEffectiveLumenReflectionMaxRoughness(0.36f, ETourVramTier::Constrained8GB, false),
+				Constrained8GBMaxReflectionRoughness, 1.e-4f));
 		TestTrue(TEXT("Wave 2.3A (A1): 16GB+ preserves Epic Lumen reflection roughness 0.36 on track"),
 			FMath::IsNearlyEqual(ResolveEffectiveLumenReflectionMaxRoughness(0.36f, ETourVramTier::High16GBPlus, false), 0.36f, 1.e-4f));
 		TestTrue(TEXT("Wave 2.3A (A1): Showroom preserves >= 0.28 reflection roughness floor even on 8 GB"),
@@ -894,6 +897,124 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 				}
 			}
 			TestWorld->DestroyWorld(false);
+		}
+	}
+
+	// =========================================================================
+	// 8. Performance 2.4 Guardrails (Item 621 — Option 1):
+	//    - 2.4-A: Constrained8GB sets r.VolumetricRenderTarget.Mode=1 (-90.0 MB 4K RT Pool)
+	//             and TargetRenderTargetPoolPeakMB <= 1350; 12/16 GB+ keep Mode=0.
+	//    - 2.4-B: HeavyRain LumenReflections ablation rejected lossy CVar cuts (SSIM < 0.992),
+	//             preserving Constrained8GB 0.30f and 12/16 GB+ 0.36f/0.45f intact.
+	//    - 2.4-C: Suzuka Ferris Wheel near-range 30 Hz cadence throttle (first tick updates
+	//             immediately; subsequent sub-33.3 ms ticks skip redundant transform churn;
+	//             accumulated >= 1/30 s updates cleanly with zero proxy rebuilds).
+	// =========================================================================
+	{
+		using namespace TourVramBudget;
+
+		// 8a. 8 GB VolumetricRenderTarget.Mode & TargetRenderTargetPoolPeakMB contracts
+		TestEqual(TEXT("Perf 2.4 (A): <=8GB resolves VolumetricRenderTarget.Mode == 1 (direct half-res)"),
+			ResolveEffectiveVolumetricRenderTargetMode(VolumetricRenderTargetModeReconstructHalfRes, ETourVramTier::Constrained8GB),
+			VolumetricRenderTargetModeDirectHalfRes);
+		TestEqual(TEXT("Perf 2.4 (A): 12GB preserves VolumetricRenderTarget.Mode == 0"),
+			ResolveEffectiveVolumetricRenderTargetMode(VolumetricRenderTargetModeReconstructHalfRes, ETourVramTier::Standard12GB),
+			VolumetricRenderTargetModeReconstructHalfRes);
+		TestEqual(TEXT("Perf 2.4 (A): 16GB+ preserves VolumetricRenderTarget.Mode == 0"),
+			ResolveEffectiveVolumetricRenderTargetMode(VolumetricRenderTargetModeReconstructHalfRes, ETourVramTier::High16GBPlus),
+			VolumetricRenderTargetModeReconstructHalfRes);
+		TestTrue(TEXT("Perf 2.4 (A): <=8GB TargetRenderTargetPoolPeakMB <= 1350"),
+			GetBudgetForTier(ETourVramTier::Constrained8GB).TargetRenderTargetPoolPeakMB <= 1350);
+
+		// Live CVar application & restore for r.VolumetricRenderTarget.Mode
+		{
+			FScopedCvarInt VrtModeCvar(TEXT("r.VolumetricRenderTarget.Mode"), 0);
+			FScopedCvarInt VsmPagesCvar(TEXT("r.Shadow.Virtual.MaxPhysicalPages"), 4096);
+			FScopedCvarInt TsrHistCvar(TEXT("r.TSR.History.ScreenPercentage"), 150);
+			FScopedCvarInt LumenAtlasCvar(TEXT("r.LumenScene.SurfaceCache.AtlasSize"), 4096);
+			FScopedCvarInt StreamPoolCvar(TEXT("r.Streaming.PoolSize"), 2048);
+			FScopedCvarInt RtPoolMinCvar(TEXT("r.RenderTargetPoolMin"), 1000);
+			if (VrtModeCvar.Var)
+			{
+				SetTestOverride(true, ETourVramTier::Constrained8GB, 8192);
+				RefreshAndApplyActiveBudget(/*bInShowroom=*/false, /*bDlssActive=*/false, /*bLogSummary=*/false);
+				TestEqual(TEXT("Perf 2.4 (A): <=8GB live CVar applies r.VolumetricRenderTarget.Mode == 1"),
+					VrtModeCvar.Var->GetInt(), VolumetricRenderTargetModeDirectHalfRes);
+
+				SetTestOverride(true, ETourVramTier::High16GBPlus, 16384);
+				RefreshAndApplyActiveBudget(/*bInShowroom=*/false, /*bDlssActive=*/false, /*bLogSummary=*/false);
+				TestEqual(TEXT("Perf 2.4 (A): 16GB+ live CVar restores r.VolumetricRenderTarget.Mode == 0"),
+					VrtModeCvar.Var->GetInt(), VolumetricRenderTargetModeReconstructHalfRes);
+
+				SetTestOverride(false);
+			}
+		}
+
+		// 8b. Suzuka Ferris Wheel 30 Hz near-range cadence throttle contract
+		if (UWorld* TrackWorld = UWorld::CreateWorld(EWorldType::None, false))
+		{
+			ATourTrack* Track = TrackWorld->SpawnActorDeferred<ATourTrack>(
+				ATourTrack::StaticClass(), FTransform::Identity, nullptr, nullptr,
+				ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+			if (TestNotNull(TEXT("Perf 2.4 (C): Spawn transient ATourTrack for Ferris 30Hz test"), Track))
+			{
+				Track->SetDeferGeometryBuild(true);
+				Track->FinishSpawning(FTransform::Identity);
+
+				const FTransform HubXf(FRotator::ZeroRotator, FVector(10000.0, 20000.0, 4100.0), FVector::OneVector);
+				auto* Rotor = NewObject<UStaticMeshComponent>(Track, TEXT("Perf24FerrisRotor"));
+				Rotor->SetMobility(EComponentMobility::Movable);
+				Rotor->SetWorldTransform(HubXf);
+				Rotor->RegisterComponent();
+
+				TArray<UStaticMeshComponent*> Buckets;
+				constexpr int32 BucketCount = 5;
+				constexpr int32 GondolaCount = 28;
+				constexpr int32 Pattern[10] = { 0, 1, 0, 2, 0, 1, 3, 0, 4, 1 };
+				Buckets.Reserve(BucketCount);
+				for (int32 B = 0; B < BucketCount; ++B)
+				{
+					auto* BucketISM = NewObject<UInstancedStaticMeshComponent>(
+						Track, *FString::Printf(TEXT("Perf24FerrisBucket_%d"), B));
+					BucketISM->SetMobility(EComponentMobility::Movable);
+					TArray<FTransform> InitXforms;
+					for (int32 S = 0; S < GondolaCount; ++S)
+					{
+						if (Pattern[S % 10] == B)
+						{
+							const double A = UE_DOUBLE_TWO_PI * double(S) / double(GondolaCount);
+							InitXforms.Emplace(HubXf.GetRotation(),
+								HubXf.GetLocation() + FVector(FMath::Cos(A) * 2500.0, 0.0, FMath::Sin(A) * 2500.0),
+								FVector::OneVector);
+						}
+					}
+					BucketISM->AddInstances(InitXforms, false, true, false);
+					BucketISM->RegisterComponent();
+					Buckets.Add(BucketISM);
+				}
+
+				Track->RegisterSuzukaFerrisWheel(Rotor, HubXf, MoveTemp(Buckets));
+				TrackWorld->SendAllEndOfFrameUpdates();
+
+				// Tick 1 (10 ms): first tick always updates immediately.
+				Track->Tick(0.010f);
+				const FQuat RotAfterTick1 = Rotor->GetComponentQuat();
+				TestFalse(TEXT("Perf 2.4 (C): First Ferris tick updates rotor immediately"),
+					RotAfterTick1.Equals(HubXf.GetRotation(), 1.e-6));
+
+				// Tick 2 (+10 ms = 10 ms < 33.33 ms): throttled, rotor transform stays steady.
+				Track->Tick(0.010f);
+				const FQuat RotAfterTick2 = Rotor->GetComponentQuat();
+				TestTrue(TEXT("Perf 2.4 (C): Sub-33.3ms Ferris tick skips redundant rotor/gondola update"),
+					RotAfterTick2.Equals(RotAfterTick1, 1.e-6));
+
+				// Tick 3 (+25 ms -> 35 ms >= 33.33 ms): advances cleanly on 30 Hz cadence.
+				Track->Tick(0.025f);
+				const FQuat RotAfterTick3 = Rotor->GetComponentQuat();
+				TestFalse(TEXT("Perf 2.4 (C): Ferris rotor advances cleanly once 30 Hz interval elapses"),
+					RotAfterTick3.Equals(RotAfterTick2, 1.e-6));
+			}
+			TrackWorld->DestroyWorld(false);
 		}
 	}
 

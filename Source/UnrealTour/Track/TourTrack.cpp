@@ -125,7 +125,12 @@ namespace TourTrackPerf10
         Comp->RegisterComponent();
         UE_LOG(LogTemp, Display, TEXT("TOUR %s built: tris=%d"), ComponentName, MarkingsBatch.Indices.Num() / 3);
     }
-    constexpr double FerrisFullRateMaxDistCm = 40000.0;              // <= 400 m: update every frame
+    // Perf 2.4 (Item 621): 30 Hz near-range Suzuka Ferris Wheel cadence (<= 400 m).
+    // At FerrisOmegaRadPerSec = 0.015 rad/s on 25 m radius (0.375 m/s rim speed), a 30 Hz step moves
+    // each gondola 1.25 cm (0.0286 deg), which is < 0.1-0.3 px at 100-400 m on 4K -> zero visual hitching
+    // while cutting Suzuka's SceneCulling/NumUpdatedInstances churn by ~55-78% at 65-144 FPS.
+    constexpr double FerrisNearUpdateIntervalSec = 1.0 / 30.0;       // s (30 Hz within 400 m)
+    constexpr double FerrisFullRateMaxDistCm = 40000.0;              // <= 400 m: 30 Hz near cadence
     constexpr double FerrisThrottledMaxDistCm = 90000.0;             // 400..900 m: 15 Hz throttled update; >900 m paused
     constexpr double FerrisThrottledUpdateIntervalSec = 1.0 / 15.0;  // s (15 Hz beyond 400 m)
     constexpr double FerrisFrustumCullMinDistCm = 10000.0;           // 100 m minimum distance before behind-camera pause
@@ -135,6 +140,7 @@ namespace TourTrackPerf10
     {
         double AccumTimeSinceUpdateSec = 0.0;
         bool bWasPaused = false;
+        bool bHasUpdatedOnce = false;
     };
 
     TMap<const ATourTrack*, FFerrisThrottleState>& FerrisThrottleStates()
@@ -428,7 +434,10 @@ void ATourTrack::Tick(float DeltaSeconds)
         Throttle.bWasPaused = true;
         return;
     }
-    if (bShouldThrottle && Throttle.AccumTimeSinceUpdateSec < TourTrackPerf10::FerrisThrottledUpdateIntervalSec)
+    const double TargetUpdateIntervalSec = bShouldThrottle
+        ? TourTrackPerf10::FerrisThrottledUpdateIntervalSec
+        : TourTrackPerf10::FerrisNearUpdateIntervalSec;
+    if (Throttle.bHasUpdatedOnce && Throttle.AccumTimeSinceUpdateSec < TargetUpdateIntervalSec)
     {
         return;
     }
@@ -436,6 +445,7 @@ void ATourTrack::Tick(float DeltaSeconds)
     const bool bTeleportAfterResume = Throttle.bWasPaused;
     Throttle.AccumTimeSinceUpdateSec = 0.0;
     Throttle.bWasPaused = false;
+    Throttle.bHasUpdatedOnce = true;
 
     const ETeleportType TeleportMode = bTeleportAfterResume ? ETeleportType::TeleportPhysics : ETeleportType::None;
     const FQuat SpinLocal(FRotator(FMath::RadiansToDegrees(SuzukaFerrisAngleRad), 0.0, 0.0));

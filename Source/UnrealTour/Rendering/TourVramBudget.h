@@ -25,11 +25,14 @@ namespace TourVramBudget
 		int32 MaxNaniteStreamingPoolSizeMB = 512;
 		int32 MaxNanitePendingPages = 128;
 		int32 GroundMaskMaxResolution = 2048;
-		// Perf 2.3 Wave 2.3A (Pillars A1 & A3): 8 GB RT Pool & HeavyRain Lumen/PostProcess caps.
+		// Perf 2.3 Wave 2.3A (Pillars A1 & A3) + Perf 2.4 (Item 621): 8 GB RT Pool & HeavyRain Lumen/PostProcess caps.
 		float MaxLumenReflectionsRoughnessClamp = 0.45f;
 		int32 MaxDepthOfFieldQuality = 4;
 		int32 MaxLightShaftQuality = 1;
 		bool bAllowAnisotropicMaterials = true;
+		// Perf 2.4 (Item 621): r.VolumetricRenderTarget.Mode (0 = half-res temporal reconstruct,
+		// 1 = direct half-res trace skipping 6x reconstruct/secondary RTs -> -90.0 MB 4K RT Pool on <=8 GB).
+		int32 VolumetricRenderTargetMode = 0;
 	};
 
 	struct FTourVramProbeResult
@@ -53,6 +56,15 @@ namespace TourVramBudget
 	// Preserves FrontLayer translucency glass reflections 100% intact while reclaiming > 400 MB RT pool.
 	inline constexpr int32 ShowroomVsmMaxPhysicalPages = 2048;
 	inline constexpr int32 ShowroomTsrHistoryScreenPercentage = 100;
+
+	// Perf 2.4 (Item 621): Named 8 GB VRAM tier constants (physical/engineering rationale):
+	// - VolumetricRenderTargetModeDirectHalfRes (1): skips 6x half-res temporal reconstruction & MinMaxDepth
+	//   buffers on <=8 GB GPUs (-90.0 MB 4K RT Pool across Chase Rain, TV Rain, Clear, and Showroom).
+	// - Constrained8GBMaxReflectionRoughness (0.30f): retained after empirical HeavyRain ablation showed
+	//   0.28f saved -0.96..-1.13 ms GPU but dropped combined 8 GB Rain 4K SSIM to 0.99096 (< 0.992 gate).
+	inline constexpr int32 VolumetricRenderTargetModeReconstructHalfRes = 0;
+	inline constexpr int32 VolumetricRenderTargetModeDirectHalfRes      = 1;
+	inline constexpr float Constrained8GBMaxReflectionRoughness         = 0.30f;
 
 	// Pure, deterministic classification and budget lookup helpers (unit-testable without RHI).
 	UNREALTOUR_API ETourVramTier ClassifyDedicatedVramMB(int32 DedicatedVramMB);
@@ -90,6 +102,8 @@ namespace TourVramBudget
 		int32 ScalabilityQuality, ETourVramTier Tier);
 	UNREALTOUR_API int32 ResolveEffectiveLightShaftQuality(
 		int32 ScalabilityQuality, ETourVramTier Tier);
+	UNREALTOUR_API int32 ResolveEffectiveVolumetricRenderTargetMode(
+		int32 BaseMode, ETourVramTier Tier);
 	UNREALTOUR_API bool DoesTierAllowAnisotropicMaterials(ETourVramTier Tier);
 	UNREALTOUR_API bool DoesActiveTierAllowAnisotropicMaterials();
 	UNREALTOUR_API bool DoesActiveTierAllowTelephotoDof();

@@ -39,7 +39,7 @@ static TourSound::FFrame MakeGt3Frame(float SpeedKph, TourSound::EVehicleProfile
     F.SignedDrivelineTorqueNorm = 0.85f;
     F.ClutchEngagement = 1.f;
     F.bPhysicsGearbox = TourSound::IsGt3IceProfile(Prof);
-    F.bPhysicsLimiter = TourSound::IsGt3IceProfile(Prof);
+    F.bPhysicsLimiter = false;
     F.Wheel.bValid = true;
     F.Wheel.CompoundKind = TourSound::IsGt3IceProfile(Prof) ? 0u : 1u;
     F.Wheel.BrakeDiscMaterial = TourSound::IsGt3IceProfile(Prof) ? 0u : 1u;
@@ -452,6 +452,7 @@ bool FTourAudio30WaveBTest::RunTest(const FString&)
     {
         TourSound::FVoice VNoBoost(Rate), VBoost(Rate);
         TourSound::FFrame FNoB = MakeGt3Frame(220.f, TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S);
+        FNoB.Rpm = 5400.f;
         FNoB.Tires = 0.f; FNoB.Wind = 0.f; FNoB.Brakes = 0.f; FNoB.Ambience = 0.f;
         FNoB.TurboBoost = 0.f;
         TourSound::FFrame FWithB = FNoB;

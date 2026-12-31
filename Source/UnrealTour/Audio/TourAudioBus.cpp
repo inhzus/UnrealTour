@@ -400,11 +400,13 @@ void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState
             DynamicRangeCeil = 1.f;
         }
     }
-    // Wet-track elliptical sub-mono tightening (225 Hz dry -> 305 Hz wet): preserves dry parity while
-    // keeping wet-track rain/spray/puddle 40-250 Hz stereo phase coherence >= +0.88 in Hood view.
+    // Wet-track & enclosed-cabin elliptical sub-mono tightening (225 Hz dry Chase -> 305 Hz wet -> 390 Hz enclosed cabin):
+    // preserves Chase stereo width while keeping wet-track & Hood/Onboard 40-250 Hz L/R phase coherence >= +0.88.
     const float WetMonoBlend = Unit(FMath::Max(FdnParams.TrackWetness,
         FMath::IsFinite(SmoothedState.RainIntensity) ? SmoothedState.RainIntensity : 0.f));
-    SubMonoHpCoef = FMath::Lerp(SubMonoHpCoefDry, SubMonoHpCoefWet, WetMonoBlend);
+    const float WetCoef = FMath::Lerp(SubMonoHpCoefDry, SubMonoHpCoefWet, WetMonoBlend);
+    const float CabinSubMonoCoef = ComputeOnePoleLpCoef(Rate, 390.f);
+    SubMonoHpCoef = FMath::Max(WetCoef, FMath::Lerp(SubMonoHpCoefDry, CabinSubMonoCoef, FdnParams.HoodAmt));
 
     // Detect active Pillar IV priority transient contexts (close < 10 m Hero rival, kerb strike, shift/backfire).
     bHdrHasCloseHeroRival = false;

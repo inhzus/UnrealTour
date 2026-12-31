@@ -141,7 +141,7 @@ inline constexpr float ExhaustGasBaseMps          = 475.0f;   // [Real/Acoustic]
 inline constexpr float ExhaustGasHeatLoadSpanMps  = 85.0f;    // [Real/Acoustic] m/s, thermal sound-speed rise under WOT heat/load
 inline constexpr float PrimaryScavHpHz            = 280.0f;   // Hz, AC acoustic scavenging high-pass (blocks DC/sub-bass runaway feedback)
 inline constexpr float PrimaryLoadFloor           = 0.0f;     // Strictly load-gated primary scavenging (0 off-load/cut -> 1.0 under WOT blowdown)
-inline constexpr float PrimaryScavInjectMix       = 0.18f;    // Parallel AC primary-junction scavenging injection into collector
+inline constexpr float PrimaryScavInjectMix       = 0.12f;    // Parallel AC primary-junction scavenging injection into collector (clean harmonic body without pre-sat comb buzz)
 inline constexpr float PrimaryStateClamp          = 3.5f;     // BIBO safety clamp on primary runner traveling wave
 inline constexpr float TailOpenTapScale           = 0.26f;    // Tailpipe standing-wave tap scale
 inline constexpr float TailPushFeedScale          = 0.62f;    // Forward collector-to-tailpipe feed scale
@@ -322,9 +322,9 @@ inline const FCombustionWaveguideSpec& GetCombustionWaveguideSpec(TourSound::EVe
         for (int32 C = 0; C < 10; ++C) { S.CrankAngleDeg[C] = Ang[C]; S.Bank[C] = Bnk[C]; S.RunnerGroup[C] = Grp[C]; S.CylStaticGain[C] = Stg[C]; }
         S.HeaderTopology = EHeaderTopology::V10_5Into1DualBank;
         S.PrimaryLenA_M = 0.68f; S.PrimaryLenB_M = 0.73f;
-        S.CollectorAdmittance = 0.56f; S.PortReflect = 0.34f; S.PrimaryDampHz = 3600.f;
+        S.CollectorAdmittance = 0.56f; S.PortReflect = 0.34f; S.PrimaryDampHz = 2400.f;
         S.TailpipeRadiusM = 0.036f; S.TailOpenReflectMag = 0.28f;
-        S.RadHpCornerIdleHz = 1150.f; S.RadHpCornerWotHz = 840.f; S.RadUpperBandHz = 5000.f; S.RadLiftIdle = 0.0f; S.RadLiftWot = 0.22f;
+        S.RadHpCornerIdleHz = 1140.f; S.RadHpCornerWotHz = 820.f; S.RadUpperBandHz = 3400.f; S.RadLiftIdle = 0.0f; S.RadLiftWot = 0.215f;
         S.PulseRiseDeg = 8.2f; S.PulseDecayDeg = 22.8f; S.PulseSharpness = 1.48f;
         S.ChestPulseGain = 2.75f; S.SubCollectorGain = 1.32f;
         S.ImepJitter = 0.17f; S.TimingJitterDeg = 1.8f;
@@ -359,9 +359,9 @@ inline const FCombustionWaveguideSpec& GetCombustionWaveguideSpec(TourSound::EVe
         for (int32 C = 0; C < 6; ++C) { S.CrankAngleDeg[C] = Ang[C]; S.Bank[C] = Bnk[C]; S.RunnerGroup[C] = Grp[C]; S.CylStaticGain[C] = Stg[C]; }
         S.HeaderTopology = EHeaderTopology::Flat6_3Into1EqualLength;
         S.PrimaryLenA_M = 0.52f; S.PrimaryLenB_M = 0.53f;
-        S.CollectorAdmittance = 0.54f; S.PortReflect = 0.40f; S.PrimaryDampHz = 4000.f;
+        S.CollectorAdmittance = 0.54f; S.PortReflect = 0.40f; S.PrimaryDampHz = 3300.f;
         S.TailpipeRadiusM = 0.034f; S.TailOpenReflectMag = 0.30f;
-        S.RadHpCornerIdleHz = 960.f; S.RadHpCornerWotHz = 620.f; S.RadUpperBandHz = 4800.f; S.RadLiftIdle = 0.0f; S.RadLiftWot = 0.25f;
+        S.RadHpCornerIdleHz = 960.f; S.RadHpCornerWotHz = 620.f; S.RadUpperBandHz = 3900.f; S.RadLiftIdle = 0.0f; S.RadLiftWot = 0.25f;
         S.PulseRiseDeg = 8.4f; S.PulseDecayDeg = 22.0f; S.PulseSharpness = 1.48f;
         S.ChestPulseGain = 1.62f; S.SubCollectorGain = 0.42f;
         S.ImepJitter = 0.17f; S.TimingJitterDeg = 1.9f;
@@ -394,9 +394,9 @@ inline const FCombustionWaveguideSpec& GetCombustionWaveguideSpec(TourSound::EVe
         for (int32 C = 0; C < 8; ++C) { S.CrankAngleDeg[C] = Ang[C]; S.Bank[C] = Bnk[C]; S.RunnerGroup[C] = Grp[C]; S.CylStaticGain[C] = Stg[C]; }
         S.HeaderTopology = EHeaderTopology::CrossPlaneV8_4Into2Into1;
         S.PrimaryLenA_M = 0.78f; S.PrimaryLenB_M = 0.96f;
-        S.CollectorAdmittance = 0.52f; S.PortReflect = 0.32f; S.PrimaryDampHz = 2600.f;
+        S.CollectorAdmittance = 0.52f; S.PortReflect = 0.32f; S.PrimaryDampHz = 2100.f;
         S.TailpipeRadiusM = 0.046f; S.TailOpenReflectMag = 0.28f;
-        S.RadHpCornerIdleHz = 560.f; S.RadHpCornerWotHz = 340.f; S.RadUpperBandHz = 3400.f; S.RadLiftIdle = 0.0f; S.RadLiftWot = 0.24f;
+        S.RadHpCornerIdleHz = 560.f; S.RadHpCornerWotHz = 340.f; S.RadUpperBandHz = 2700.f; S.RadLiftIdle = 0.0f; S.RadLiftWot = 0.22f;
         S.PulseRiseDeg = 12.2f; S.PulseDecayDeg = 36.5f; S.PulseSharpness = 1.20f;
         S.ChestPulseGain = 2.15f; S.SubCollectorGain = 0.82f;
         S.ImepJitter = 0.28f; S.TimingJitterDeg = 2.9f;
@@ -431,9 +431,9 @@ inline const FCombustionWaveguideSpec& GetCombustionWaveguideSpec(TourSound::EVe
         for (int32 C = 0; C < 6; ++C) { S.CrankAngleDeg[C] = Ang[C]; S.Bank[C] = Bnk[C]; S.RunnerGroup[C] = Grp[C]; S.CylStaticGain[C] = Stg[C]; }
         S.HeaderTopology = EHeaderTopology::TurboI6_3Into1TurboCollector;
         S.PrimaryLenA_M = 0.46f; S.PrimaryLenB_M = 0.49f;
-        S.CollectorAdmittance = 0.60f; S.PortReflect = 0.16f; S.PrimaryDampHz = 2150.f;
+        S.CollectorAdmittance = 0.60f; S.PortReflect = 0.16f; S.PrimaryDampHz = 1950.f;
         S.TailpipeRadiusM = 0.044f; S.TailOpenReflectMag = 0.22f;
-        S.RadHpCornerIdleHz = 560.f; S.RadHpCornerWotHz = 340.f; S.RadUpperBandHz = 2400.f; S.RadLiftIdle = 0.0f; S.RadLiftWot = 0.24f;
+        S.RadHpCornerIdleHz = 560.f; S.RadHpCornerWotHz = 340.f; S.RadUpperBandHz = 2150.f; S.RadLiftIdle = 0.0f; S.RadLiftWot = 0.22f;
         S.PulseRiseDeg = 13.0f; S.PulseDecayDeg = 35.0f; S.PulseSharpness = 1.06f;
         S.ChestPulseGain = 1.85f; S.SubCollectorGain = 0.44f;
         S.ImepJitter = 0.14f; S.TimingJitterDeg = 1.8f;
@@ -1243,8 +1243,10 @@ struct FCombustionWaveguideVoice
         const float CExh = CHA::ExhaustGasBaseMps + CHA::ExhaustGasHeatLoadSpanMps * Unit(0.45f * Heat + 0.55f * Load);
         const float PrimDelayA = FMath::Clamp((S.PrimaryLenA_M / CExh) * Rate, 4.f, float(FWaveguidePrimary4Simd::Size - 3));
         const float PrimDelayB = FMath::Clamp((S.PrimaryLenB_M / CExh) * Rate, 4.f, float(FWaveguidePrimary4Simd::Size - 3));
-        const int32 PrimDA = FMath::RoundToInt(PrimDelayA);
-        const int32 PrimDB = FMath::RoundToInt(PrimDelayB);
+        int32 PrimDA = 4, PrimDB = 4;
+        float PrimFA = 0.f, PrimFB = 0.f;
+        FWaveguidePrimary4Simd::PrecomputeDelay(PrimDelayA, PrimDA, PrimFA);
+        FWaveguidePrimary4Simd::PrecomputeDelay(PrimDelayB, PrimDB, PrimFB);
         LastPrimaryDelaySamplesA = PrimDelayA;
         LastPrimaryDelaySamplesB = PrimDelayB;
 
@@ -1398,6 +1400,7 @@ struct FCombustionWaveguideVoice
         const VectorRegister4Float VPrimHpCoef   = VectorSetFloat1(PrimHpCoef);
         const VectorRegister4Float VPrimDampCoef = VectorSetFloat1(PrimDampCoef);
         const VectorRegister4Float VPortFb       = VectorSetFloat1(PortFb);
+        const VectorRegister4Float VPrimFrac     = MakeVectorRegisterFloat(PrimFA, PrimFA, PrimFB, PrimFB);
         const VectorRegister4Float VNegClamp     = VectorSetFloat1(-CHA::PrimaryStateClamp);
         const VectorRegister4Float VPosClamp     = VectorSetFloat1(CHA::PrimaryStateClamp);
         VectorRegister4Float VPrimDcLp           = bRunPrimarySimd ? VectorLoadAligned(PrimSimd->DcLp) : VectorZeroFloat();
@@ -1636,9 +1639,13 @@ struct FCombustionWaveguideVoice
                 const VectorRegister4Float VPrimIn = MakeVectorRegisterFloat(
                     BankInAL * PulseDriveScale, BankInAR * PulseDriveScale,
                     BankInBL * PulseDriveScale, BankInBR * PulseDriveScale);
-                const int32 PosA = (PrimWP - 1 - PrimDA) & FWaveguidePrimary4Simd::Mask;
-                const int32 PosB = (PrimWP - 1 - PrimDB) & FWaveguidePrimary4Simd::Mask;
-                const VectorRegister4Float VArr = VectorShuffle(VectorLoadAligned(PrimSimd->Buf[PosA]), VectorLoadAligned(PrimSimd->Buf[PosB]), 0, 1, 2, 3);
+                const int32 PosA0 = (PrimWP - 1 - PrimDA) & FWaveguidePrimary4Simd::Mask;
+                const int32 PosA1 = (PosA0 - 1) & FWaveguidePrimary4Simd::Mask;
+                const int32 PosB0 = (PrimWP - 1 - PrimDB) & FWaveguidePrimary4Simd::Mask;
+                const int32 PosB1 = (PosB0 - 1) & FWaveguidePrimary4Simd::Mask;
+                const VectorRegister4Float VArr0 = VectorShuffle(VectorLoadAligned(PrimSimd->Buf[PosA0]), VectorLoadAligned(PrimSimd->Buf[PosB0]), 0, 1, 2, 3);
+                const VectorRegister4Float VArr1 = VectorShuffle(VectorLoadAligned(PrimSimd->Buf[PosA1]), VectorLoadAligned(PrimSimd->Buf[PosB1]), 0, 1, 2, 3);
+                const VectorRegister4Float VArr  = VectorMultiplyAdd(VPrimFrac, VectorSubtract(VArr1, VArr0), VArr0);
                 const VectorRegister4Float VSum = VectorAdd(VArr, VectorSwizzle(VArr, 2, 3, 0, 1));
                 const VectorRegister4Float VScav = VectorSubtract(VectorMultiply(VTwoYp, VSum), VArr);
                 VPrimDcLp = VectorMultiplyAdd(VPrimHpCoef, VectorSubtract(VScav, VPrimDcLp), VPrimDcLp);
@@ -1936,8 +1943,10 @@ struct FCombustionWaveguideVoice
         const float DegPerSample = SafeRpm * (6.f * Dt) * SafePitch;
         const float CExh = 490.f + 65.f * SafeLoad;
         // Physical Doppler scales acoustic delay inversely and natural rolloff proportionally!
-        const int32 PrimDA = FMath::Clamp(FMath::RoundToInt(((S.PrimaryLenA_M / CExh) * Rate) / SafePitch), 4, FWaveguideDelay512::Size - 4);
-        const int32 PrimDB = FMath::Clamp(FMath::RoundToInt(((S.PrimaryLenB_M / CExh) * Rate) / SafePitch), 4, FWaveguideDelay512::Size - 4);
+        int32 PrimDA = 4, PrimDB = 4;
+        float PrimFA = 0.f, PrimFB = 0.f;
+        FWaveguideDelay512::PrecomputeDelay(FMath::Clamp(((S.PrimaryLenA_M / CExh) * Rate) / SafePitch, 4.f, float(FWaveguideDelay512::Size - 4)), PrimDA, PrimFA);
+        FWaveguideDelay512::PrecomputeDelay(FMath::Clamp(((S.PrimaryLenB_M / CExh) * Rate) / SafePitch, 4.f, float(FWaveguideDelay512::Size - 4)), PrimDB, PrimFB);
         const float CollDelay = FMath::Clamp(((S.CollectorLenL_M / CExh) * Rate) / SafePitch, 6.f, 440.f);
         int32 CollD = 1; float CollF = 0.f;
         FWaveguideDelay512::PrecomputeDelay(CollDelay, CollD, CollF);
@@ -2077,8 +2086,8 @@ struct FCombustionWaveguideVoice
             const float ExhDrive = (MonoPulse * CombGain + Flame * 0.55f) * CutMul + RivPipeDet;
             const float Ret = BankLineL.ReadPrecomputed(CollD, CollF);
             DampLpL += DampCoef * (Ret - DampLpL);
-            const float PrimTapA = BankLineL.Buf[(BankLineL.WritePos - 1 - PrimDA) & FWaveguideDelay512::Mask];
-            const float PrimTapB = BankLineL.Buf[(BankLineL.WritePos - 1 - PrimDB) & FWaveguideDelay512::Mask];
+            const float PrimTapA = BankLineL.ReadPrecomputed(PrimDA, PrimFA);
+            const float PrimTapB = BankLineL.ReadPrecomputed(PrimDB, PrimFB);
             const float PrimScavAc = 0.5f * (PrimTapA + PrimTapB) - DampLpL;
             const float Wave = FMath::Clamp(ExhDrive + S.PipeReflect * CutFbScale * DampLpL + RivPrimGain * PrimScavAc, -4.f, 4.f);
             BankLineL.Push(Wave);

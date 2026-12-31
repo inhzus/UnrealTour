@@ -321,7 +321,13 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             PowertrainDsp.ClutchChatterEnv = 0.f;
     }
 
-    const bool bLimWant = State.bPhysicsGearbox ? State.bPhysicsLimiter :
+    // Physical sanity guard: even when bPhysicsGearbox is active, hard ECU rev-limiter cutting
+    // can only engage near redline (never at low/mid RPM if a caller leaves bPhysicsLimiter stale).
+    const float LimiterRefRedline = FMath::Min(
+        (State.RedlineRpm > 1000.f) ? State.RedlineRpm : (EngProf.RevBaseRpm + EngProf.RevSpanRpm),
+        EngProf.RevBaseRpm + EngProf.RevSpanRpm + 250.f);
+    const bool bPhysicsLimNearRedline = State.bPhysicsLimiter && (Rpm >= LimiterRefRedline - 500.f);
+    const bool bLimWant = State.bPhysicsGearbox ? bPhysicsLimNearRedline :
         (RawTach >= State.RedlineRpm - PS::LimiterRedlineMarginRpm && RawThrottle > PS::LimiterThrGate);
     if (bLimWant)
     {

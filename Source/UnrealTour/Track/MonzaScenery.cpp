@@ -129,9 +129,9 @@ void BuildMonzaScenery(
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens;
     TArray<FTransform> OvalBridges, OvalBankings, PitBuildings, ControlTowers, MainStands, BankStands, StartGantries;
     TArray<FTransform> CanopyProxies;
-    TArray<FTransform> CloseOak, CloseOldOak, CloseBeech;
-    TArray<FTransform> MidOak, MidOldOak, MidBeech;
-    TArray<FTransform> FarBeech, FarOldOak, FarBirch, Shrubs;
+    TArray<FTransform> CloseOakSpread, CloseOakTall, CloseOakVeteran, CloseBeechBroad, CloseBeechTall;
+    TArray<FTransform> MidOakSpread, MidOakTall, MidOakVeteran, MidBeechBroad, MidBeechTall;
+    TArray<FTransform> FarGroveOak, FarGroveBeech, HybridSkylineWalls, Shrubs;
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorMonza;
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans;
     TArray<FTransform> HospitalityTents, RaceTransporters, TyreRacks;
@@ -984,6 +984,18 @@ void BuildMonzaScenery(
             return true;
         };
 
+        auto ExactTrackDistM = [&](double X, double Y) -> double
+        {
+            double MinD2 = 1e18;
+            for (int32 K = 0; K < N; K += 8)
+            {
+                const FVector& C = Survey.Line[K];
+                const double D2 = FMath::Square(X - C.X) + FMath::Square(Y - C.Y);
+                if (D2 < MinD2) MinD2 = D2;
+            }
+            return FMath::Sqrt(MinD2) * 0.01;
+        };
+
         auto TryPlantBroadleaf = [&](double X, double Y, double HeightCm, double DistFromTrackM,
                                      bool bForceOpaqueFar, bool bTryShrub)
         {
@@ -992,75 +1004,84 @@ void BuildMonzaScenery(
             const double FallM = Survey.FallbackHeightM(X, Y, bCov);
             if (!bCov) return;
 
+            const double TrueTrackDistM = FMath::Min(DistFromTrackM, ExactTrackDistM(X, Y));
             const double GroundCm = EvalMonzaTerrainZCm(Survey, TerrainEval, X, Y, FallM * 100.0);
-            const FVector Loc(X, Y, GroundCm - 55.0);
+            const FVector Loc(X, Y, GroundCm - 45.0);
             const FRotator Rot(Rng.FRandRange(-2.0, 2.0), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-2.0, 2.0));
             const double ScaleZ = HeightCm / 1000.0;
-            const double ScaleXY = ScaleZ * Rng.FRandRange(0.88, 1.20);
+            const double ScaleXY = ScaleZ * Rng.FRandRange(0.90, 1.18);
             const FTransform Xf(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
             const float Species = Rng.FRand();
 
-            // Track 1.0 Wave 2 strict contract: Close <= 75 m / Mid 75..135 m high-detail broadleaf,
-            // FarOpaque low-poly crowns STRICTLY > 135 m (zero 62 m foreground low-poly tree pop-in!)
-            const bool bUseOpaqueFar = bForceOpaqueFar || (DistFromTrackM > 135.0);
+            // Contender C strict distance-tier contract:
+            //   - Close (<= 75 m): Dual-Layer Hybrid Nanite Hero Trees (Opaque Early-Z Core + Tight-Cutout Outer Sprigs, shadow-casting)
+            //   - Mid (75..135 m): Dual-Layer Hybrid Nanite Hero Trees (shadowless; offline-baked 3D Cavity AO prevents shadow-pop)
+            //   - Far (STRICTLY > 135 m): 4-Tree Fused Leaf-Textured Opaque Nanite Groves (100% fixed-function, zero foreground blobs!)
+            const bool bUseOpaqueFar = (TrueTrackDistM > 135.0) || (bForceOpaqueFar && TrueTrackDistM > 125.0);
             if (bUseOpaqueFar)
             {
-                // 100% BLEND_OPAQUE single-sided Nanite far crowns strictly > 135 m!
-                if (Species < 0.48f) FarBeech.Add(Xf);
-                else if (Species < 0.86f) FarOldOak.Add(Xf);
-                else FarBirch.Add(Xf);
+                const double GroveScaleZ = HeightCm / 1150.0;
+                const double GroveScaleXY = GroveScaleZ * Rng.FRandRange(0.92, 1.16);
+                const FTransform GroveXf(
+                    FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0),
+                    FVector(X, Y, GroundCm - 55.0),
+                    FVector(GroveScaleXY, GroveScaleXY, GroveScaleZ));
+                if (Species < 0.56f) FarGroveOak.Add(GroveXf);
+                else FarGroveBeech.Add(GroveXf);
                 ++OutStats.FarOpaqueTrees;
                 ++TotalTreeCount;
                 return;
             }
 
-            if (DistFromTrackM <= 75.0 && CloseShadowCount < MonzaMaxCloseShadowTrees)
+            if (TrueTrackDistM <= 75.0 && CloseShadowCount < MonzaMaxCloseShadowTrees)
             {
-                // Close (<= 75 m) shadow-casting high-detail Italian Oak / OldOak / Beech (MI_MonzaLeaf_*)
-                if (Species < 0.42f) CloseOak.Add(Xf);
-                else if (Species < 0.72f) CloseOldOak.Add(Xf);
-                else CloseBeech.Add(Xf);
+                if (Species < 0.26f) CloseOakSpread.Add(Xf);
+                else if (Species < 0.46f) CloseOakTall.Add(Xf);
+                else if (Species < 0.60f) CloseOakVeteran.Add(Xf);
+                else if (Species < 0.82f) CloseBeechBroad.Add(Xf);
+                else CloseBeechTall.Add(Xf);
                 ++CloseShadowCount;
                 ++OutStats.CloseShadowTrees;
                 ++TotalTreeCount;
             }
             else
             {
-                // Mid (75..135 m) non-shadow high-detail Italian Oak / OldOak / Beech
-                if (Species < 0.42f) MidOak.Add(Xf);
-                else if (Species < 0.72f) MidOldOak.Add(Xf);
-                else MidBeech.Add(Xf);
+                if (Species < 0.26f) MidOakSpread.Add(Xf);
+                else if (Species < 0.46f) MidOakTall.Add(Xf);
+                else if (Species < 0.60f) MidOakVeteran.Add(Xf);
+                else if (Species < 0.82f) MidBeechBroad.Add(Xf);
+                else MidBeechTall.Add(Xf);
                 ++OutStats.MidTrees;
                 ++TotalTreeCount;
             }
 
-            if (bTryShrub && Shrubs.Num() < 1100 && Rng.FRand() < 0.65f)
+            if (bTryShrub && Shrubs.Num() < 1500 && Rng.FRand() < 0.78f)
             {
                 const double Ang = Rng.FRandRange(0.0, UE_DOUBLE_TWO_PI);
-                const double Dist = Rng.FRandRange(130.0, 320.0);
+                const double Dist = Rng.FRandRange(140.0, 360.0);
                 const double SX = X + FMath::Cos(Ang) * Dist;
                 const double SY = Y + FMath::Sin(Ang) * Dist;
                 if (IsClearForTree(SX, SY, 9.0, 7.0))
                 {
                     const double SGround = EvalMonzaTerrainZCm(Survey, TerrainEval, SX, SY, GroundCm);
-                    const double SS = Rng.FRandRange(0.85, 1.32);
+                    const double SS = Rng.FRandRange(0.95, 1.48);
                     Shrubs.Emplace(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0),
                                    FVector(SX, SY, SGround - 16.0), FVector(SS, SS, SS));
                 }
             }
             // Track 1.1 Wave 1: Offline-merged 4-5 m composite woodland-edge clusters (~64% fewer instances!)
-            // Concentrated strictly at exposed Parco di Monza tree roots (DistFromTrackM <= 68 m) -> recovers NaniteVB!
-            if (DistFromTrackM <= 68.0)
+            // Concentrated strictly at exposed Parco di Monza tree roots (TrueTrackDistM <= 68 m) -> recovers NaniteVB!
+            if (TrueTrackDistM <= 68.0)
             {
                 const int32 TotalClusters = Wave3.UnderstoryClusterA.Num()
                     + Wave3.UnderstoryClusterB.Num() + Wave3.UnderstoryClusterC.Num();
-                if (TotalClusters < 2400 && Rng.FRand() < 0.78f)
+                if (TotalClusters < 2400 && Rng.FRand() < 0.82f)
                 {
-                    const double CS = Rng.FRandRange(0.92, 1.32);
+                    const double CS = Rng.FRandRange(0.96, 1.38);
                     const FTransform CXf(
                         FRotator(Rng.FRandRange(-3.0, 3.0), Rng.FRandRange(0.0, 360.0), Rng.FRandRange(-3.0, 3.0)),
                         FVector(X, Y, GroundCm - 5.0),
-                        FVector(CS, CS, Rng.FRandRange(0.86, 1.18)));
+                        FVector(CS, CS, Rng.FRandRange(0.88, 1.22)));
                     const float PickC = Rng.FRand();
                     if (PickC < 0.36f) Wave3.UnderstoryClusterA.Add(CXf);
                     else if (PickC < 0.68f) Wave3.UnderstoryClusterB.Add(CXf);
@@ -1127,44 +1148,48 @@ void BuildMonzaScenery(
                                               C.bBackdropOpaqueOnly, !C.bBackdropOpaqueOnly && Tier == 0);
                         }
                     }
-                    // Far opaque parkland canopy belts (strictly > 135 m!)
-                    for (int32 Tier = 0; Tier < 2; ++Tier)
+                    // Far opaque 4-tree parkland canopy groves (strictly > 135 m, ~19 m footprint -> stride 2!)
+                    if (((Row / FMath::Max(1, C.StepRows)) % 2) == 0)
                     {
-                        const double T = (Tier + Rng.FRand()) * 0.5;
-                        const double OffM = WallM + FMath::Lerp(FMath::Max(C.NearMaxM + 12.0, 138.0), C.FarMaxM, T);
-                        const double AlongJitCm = Rng.FRandRange(-640.0, 640.0);
+                        const double T = Rng.FRand();
+                        const double OffM = WallM + FMath::Lerp(FMath::Max(C.NearMaxM + 20.0, 145.0), C.FarMaxM, T);
+                        const double AlongJitCm = Rng.FRandRange(-720.0, 720.0);
                         const FVector Pt = Center + Right * (double(SideSign) * OffM * 100.0) + Fwd * AlongJitCm;
-                        if (IsClearForTree(Pt.X, Pt.Y, 18.0, 15.0))
+                        if (IsClearForTree(Pt.X, Pt.Y, 18.0, 15.0) && ExactTrackDistM(Pt.X, Pt.Y) > 135.0)
                         {
-                            TryPlantBroadleaf(Pt.X, Pt.Y, Rng.FRandRange(1400.0, 2200.0), OffM, true, false);
+                            TryPlantBroadleaf(Pt.X, Pt.Y, Rng.FRandRange(1400.0, 2150.0), OffM, true, false);
                         }
                     }
                 }
             }
         }
 
-        // Pass B: Broad Parco di Monza Lombardy Parkland Woodland Groves (100% opaque FarCrown Nanite!)
+        // Pass B: Broad Parco di Monza Lombardy Parkland Woodland Groves
+        // FIX: Measure true ExactTrackDistM so foreground trees (<= 135 m) ALWAYS get Hero Dual-Layer Trees
+        // (eliminating the legacy Pass B bug that planted faceted FarCrown blobs at 26..45 m!),
+        // while distant woodland (> 135 m) uses 4-tree fused opaque leaf-textured groves on a lean 66 m grid!
         const FBox Bounds = Survey.BoundsCm;
-        constexpr double GridStepCm = 4600.0;
+        constexpr double GridStepCm = 6600.0;
         for (double Y = Bounds.Min.Y - 45000.0; Y <= Bounds.Max.Y + 45000.0 && TotalTreeCount < MonzaMaxTrees; Y += GridStepCm)
         {
             for (double X = Bounds.Min.X - 45000.0; X <= Bounds.Max.X + 45000.0 && TotalTreeCount < MonzaMaxTrees; X += GridStepCm)
             {
                 const double NVal = FMath::PerlinNoise2D(FVector2D(X, Y) / 32000.0);
-                if (NVal < -0.15) continue;
-                const double PX = X + Rng.FRandRange(-1400.0, 1400.0);
-                const double PY = Y + Rng.FRandRange(-1400.0, 1400.0);
-                if (!IsClearForTree(PX, PY, 26.0, 22.0)) continue;
-                TryPlantBroadleaf(PX, PY, Rng.FRandRange(1450.0, 2300.0), 150.0, true, false);
+                if (NVal < -0.18) continue;
+                const double PX = X + Rng.FRandRange(-1600.0, 1600.0);
+                const double PY = Y + Rng.FRandRange(-1600.0, 1600.0);
+                if (!IsClearForTree(PX, PY, 28.0, 22.0)) continue;
+                const double RealTrackM = ExactTrackDistM(PX, PY);
+                const bool bIsFar = (RealTrackM > 135.0);
+                TryPlantBroadleaf(PX, PY, Rng.FRandRange(1350.0, 2150.0), RealTrackM, bIsFar, !bIsFar);
             }
         }
 
-        // Track 1.1 Wave 1: Parco di Monza Outer FarOpaque Canopy Wall (185-235 m staggered perimeter ring)
-        // Seals every flat "grass-cuts-sky" horizon gap at Main Straight, Parabolica & Rettifilo with ~160 ragged woodland walls!
-        // Strictly bCastShadow=false, bVisibleInRayTracing=false, bAffectDistanceFieldLighting=false, NoCollision!
+        // Contender C: Parco di Monza Outer Layered Broadleaf Skyline Ribbons (185-235 m staggered perimeter ring)
+        // Replaces 7-sided faceted cones with leaf-textured opaque multi-tier broadleaf forest walls!
         {
             int32 WallIdx = 0;
-            for (double StM = 0.0; StM < LenM; StM += 56.0, ++WallIdx)
+            for (double StM = 0.0; StM < LenM; StM += 58.0, ++WallIdx)
             {
                 const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
                 const FVector Fwd = Survey.Along2D(Row);
@@ -1175,14 +1200,13 @@ void BuildMonzaScenery(
                     const double ExtraM = ((WallIdx + SideIdx) % 2 == 0) ? 185.0 : 230.0;
                     const double OffCm = Survey.Wall(Row, SideIdx) + ExtraM * 100.0;
                     const FVector Pt = Survey.Line[Row] + Right * (double(SideSign) * OffCm);
-                    if (!IsClearForTree(Pt.X, Pt.Y, 32.0, 26.0)) continue;
+                    if (!IsClearForTree(Pt.X, Pt.Y, 32.0, 26.0) || ExactTrackDistM(Pt.X, Pt.Y) < 140.0) continue;
                     const double GZ = EvalMonzaTerrainZCm(Survey, TerrainEval, Pt.X, Pt.Y, Pt.Z);
-                    const double ScXY = Rng.FRandRange(1.05, 1.32);
-                    const double ScZ  = Rng.FRandRange(1.00, 1.32);
-                    // Track 3.0 Wave 3: Route Monza perimeter walls to 100% BROADLEAF wall (fixes conifer contamination!)
-                    Wave3.SkylineBroadleafTreeWalls.Emplace(
-                        FRotator(0.0, Fwd.Rotation().Yaw + Rng.FRandRange(-14.0, 14.0), 0.0),
-                        FVector(Pt.X, Pt.Y, GZ - 90.0),
+                    const double ScXY = Rng.FRandRange(1.02, 1.24);
+                    const double ScZ  = Rng.FRandRange(1.00, 1.28);
+                    HybridSkylineWalls.Emplace(
+                        FRotator(0.0, Fwd.Rotation().Yaw + Rng.FRandRange(-12.0, 12.0), 0.0),
+                        FVector(Pt.X, Pt.Y, GZ - 70.0),
                         FVector(ScXY, 1.05, ScZ));
                 }
             }
@@ -1298,26 +1322,27 @@ void BuildMonzaScenery(
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_TyreRack.SM_TyreRack"),                       TyreRacks,            false, 45000, 70000, false, false);
 
     // -----------------------------------------------------------------------
-    // 9. Publish Anti-Shimmer Lombardy Broadleaf Trees (Oak / OldOak / Beech — ZERO cedar/spruce!)
-    //    Close/Mid leaf material overridden to MI_MonzaLeaf_* (Roughness>=0.80, Spec<=0.16, AlphaBoost>=1.50)
-    //    Far (> 115 m & stand/pit backdrop) uses 100% BLEND_OPAQUE single-sided Nanite crowns!
+    // 9. Contender C: Dual-Layer Hybrid Nanite Broadleaf Parkland (Opaque Early-Z Core +
+    //    Tight-Cutout Outer Sprigs + Offline-Baked 3D Volumetric Canopy Lightfield) +
+    //    Leaf-Textured Opaque 4-Tree Far Groves (> 135 m) & Layered Broadleaf Skyline Ribbons!
     // -----------------------------------------------------------------------
-    UMaterialInterface* LeafOak   = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/MI_MonzaLeaf_EnglishOak.MI_MonzaLeaf_EnglishOak"));
-    UMaterialInterface* LeafOld   = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/MI_MonzaLeaf_OldOak.MI_MonzaLeaf_OldOak"));
-    UMaterialInterface* LeafBeech = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/MI_MonzaLeaf_EnglishBeech.MI_MonzaLeaf_EnglishBeech"));
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Spread.SM_HybridOak_Spread"),   CloseOakSpread,  true,  0, 0, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Tall.SM_HybridOak_Tall"),       CloseOakTall,    true,  0, 0, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Veteran.SM_HybridOak_Veteran"), CloseOakVeteran, true,  0, 0, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Broad.SM_HybridBeech_Broad"), CloseBeechBroad, true,  0, 0, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Tall.SM_HybridBeech_Tall"),   CloseBeechTall,  true,  0, 0, false, false);
 
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"),         CloseOak,    true,  0, 0, false, false, LeafOak);
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_OldOak.SM_OldOak"),                 CloseOldOak, true,  0, 0, false, false, LeafOld);
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"),     CloseBeech,  true,  0, 0, false, false, LeafBeech);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Spread.SM_HybridOak_Spread"),   MidOakSpread,    false, 0, 0, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Tall.SM_HybridOak_Tall"),       MidOakTall,      false, 0, 0, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Veteran.SM_HybridOak_Veteran"), MidOakVeteran,   false, 0, 0, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Broad.SM_HybridBeech_Broad"), MidBeechBroad,   false, 0, 0, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Tall.SM_HybridBeech_Tall"),   MidBeechTall,    false, 0, 0, false, false);
 
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"),         MidOak,      false, 0, 0, false, false, LeafOak);
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_OldOak.SM_OldOak"),                 MidOldOak,   false, 0, 0, false, false, LeafOld);
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"),     MidBeech,    false, 0, 0, false, false, LeafBeech);
-
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_FarCrown_EnglishBeech.SM_FarCrown_EnglishBeech"), FarBeech,  false, 0, 0, false, false);
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_FarCrown_OldOak.SM_FarCrown_OldOak"),             FarOldOak, false, 0, 0, false, false);
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_FarCrown_SilverBirch.SM_FarCrown_SilverBirch"),   FarBirch,  false, 0, 0, false, false);
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),               Shrubs,    false, 55000, 82000, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Oak.SM_HybridGrove_Oak"),     FarGroveOak,     false, 0, 0, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Beech.SM_HybridGrove_Beech"), FarGroveBeech,   false, 0, 0, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridSkyline_BroadleafWall.SM_HybridSkyline_BroadleafWall"),
+                    HybridSkylineWalls, false, 135000, 175000, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),                     Shrubs,          false, 55000, 82000, false, false);
 
     // -----------------------------------------------------------------------
     // 10. <= 50,000 Zero-WPO Static Nanite Grass Tufts (NoCollision, Static VSM Cache)

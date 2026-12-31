@@ -111,6 +111,24 @@ meshes. `Tools/Track/ImportParklandTrees.py` applies darkened root-grounded
 bark, desaturated biome palettes, mip-alpha coverage preservation (`0.58`), and
 Nanite `PreserveArea`. No endorsement by the authors is implied.
 
+## Dual-Layer Hybrid Nanite broadleaf trees (Monza GP prototype — Contender C)
+
+Two CC-BY 4.0 botanical tree packs downloaded via `Tools/Sketchfab/sketchfab.ps1`
+supply the multi-variation branching trunks and 2K/1K PBR leaf-cluster atlases
+processed by `Tools/Track/BuildHybridFoliageTrees.py` and
+`Tools/Track/ImportHybridFoliageTrees.py` into Dual-Layer Hybrid Nanite hero
+trees (`SM_HybridOak_*`, `SM_HybridBeech_*`), leaf-textured opaque 4-tree far
+groves (`SM_HybridGrove_*`), and layered broadleaf skyline ribbons:
+
+- [Oak trees pack (17var, LODs, seasons, gameready)](https://sketchfab.com/3d-models/oak-trees-pack-17var-lods-seasons-gameready-a5e4e64f9f1d4089bdcc6170a9333393)
+  by [LOLIPOP (@lolipop_1707)](https://sketchfab.com/lolipop_1707) — CC Attribution 4.0
+  (UID `a5e4e64f9f1d4089bdcc6170a9333393`).
+- [Maple trees pack (lowpoly, game ready, LODs)](https://sketchfab.com/3d-models/maple-trees-pack-lowpoly-game-ready-lods-b5d2833c258f4054a01ee2b4ef85adf0)
+  by [LOLIPOP (@lolipop_1707)](https://sketchfab.com/lolipop_1707) — CC Attribution 4.0
+  (UID `b5d2833c258f4054a01ee2b4ef85adf0`).
+
+No endorsement by the authors is implied.
+
 ## Trackside props
 
 Four further Sketchfab models (all

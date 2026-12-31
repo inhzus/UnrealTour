@@ -413,13 +413,24 @@ bool FTourMonzaCircuitTest::RunTest(const FString&)
                 ReflProxies += Count;
                 TestTrue(TEXT("SM_MonzaCanopyReflProxy bVisibleInRayTracing"), ISM->bVisibleInRayTracing);
             }
-            else if (MeshName.Contains(TEXT("Oak")) || MeshName.Contains(TEXT("Beech")) || MeshName.Contains(TEXT("Birch")))
+            else if (MeshName.Contains(TEXT("Oak")) || MeshName.Contains(TEXT("Beech")) || MeshName.Contains(TEXT("Birch")) || MeshName.Contains(TEXT("Poplar")))
             {
                 TotalTrees += Count;
                 if (ISM->CastShadow) CloseShadowTrees += Count;
                 TestEqual(FString::Printf(TEXT("%s NoCollision"), *MeshName), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
                 TestFalse(FString::Printf(TEXT("%s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
                 TestFalse(FString::Printf(TEXT("%s zero WPO velocity"), *MeshName), ISM->bWorldPositionOffsetWritesVelocity);
+            }
+            else if (MeshName.Contains(TEXT("Sapling")))
+            {
+                TestEqual(FString::Printf(TEXT("%s NoCollision"), *MeshName), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+                TestFalse(FString::Printf(TEXT("%s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
+                TestFalse(FString::Printf(TEXT("%s zero WPO velocity"), *MeshName), ISM->bWorldPositionOffsetWritesVelocity);
+                TestFalse(FString::Printf(TEXT("%s zero shadow"), *MeshName), ISM->CastShadow);
+            }
+            else if (MeshName == TEXT("SM_ArchKit_Skyline_BroadleafTreeWall"))
+            {
+                TestEqual(TEXT("Monza retired legacy origami SM_ArchKit_Skyline_BroadleafTreeWall"), Count, 0);
             }
             else if (MeshName.Contains(TEXT("Grass")) || MeshName.Contains(TEXT("Tussock")) || MeshName.Contains(TEXT("Clover")))
             {

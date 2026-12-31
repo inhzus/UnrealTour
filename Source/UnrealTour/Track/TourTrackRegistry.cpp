@@ -773,6 +773,9 @@ namespace
             TEXT("/Game/Track/Monza/Landmarks/SM_MonzaOvalBridge.SM_MonzaOvalBridge"),
             TEXT("/Game/Track/Monza/Landmarks/SM_MonzaPitBuilding.SM_MonzaPitBuilding"),
             TEXT("/Game/Track/Monza/Landmarks/SM_MonzaMainGrandstand.SM_MonzaMainGrandstand"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageBark.M_HybridFoliageBark"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageCore.M_HybridFoliageCore"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageLeaf.M_HybridFoliageLeaf"),
         };
         D.NaniteManifestRelPath = TEXT("Monza/VenueNanite.manifest");
         D.NaniteAssetRoot = TEXT("/Game/Track/Monza/Nanite");

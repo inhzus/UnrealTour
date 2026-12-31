@@ -568,6 +568,66 @@ def build_skyline_broadleaf_tree_wall() -> ArchMeshBuilder:
     return b
 
 
+def _ridge_hash2(ix: int, iy: int, seed: int) -> float:
+    h = (ix * 374761393 + iy * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    h = (h ^ (h >> 16)) & 0xFFFFFFFF
+    return (h & 0x00FFFFFF) / float(0x01000000)
+
+
+def _ridge_vnoise(x: float, y: float, seed: int) -> float:
+    ix = math.floor(x)
+    iy = math.floor(y)
+    fx = x - ix
+    fy = y - iy
+    fx = fx * fx * (3.0 - 2.0 * fx)
+    fy = fy * fy * (3.0 - 2.0 * fy)
+    n00 = _ridge_hash2(ix, iy, seed)
+    n10 = _ridge_hash2(ix + 1, iy, seed)
+    n01 = _ridge_hash2(ix, iy + 1, seed)
+    n11 = _ridge_hash2(ix + 1, iy + 1, seed)
+    a = n00 + (n10 - n00) * fx
+    b = n01 + (n11 - n01) * fx
+    return a + (b - a) * fy
+
+
+def _ridged_multifractal(x: float, y: float, seed: int, octaves: int = 5, gain: float = 1.95) -> float:
+    """Deterministic Musgrave ridged multifractal terrain relief in [0..1]."""
+    val = 0.0
+    amp = 0.55
+    freq = 1.0
+    weight = 1.0
+    norm = 0.0
+    for oi in range(octaves):
+        # Rotate each octave to eliminate axis-aligned grid artifacts
+        rx = x * freq * 0.80 - y * freq * 0.60
+        ry = x * freq * 0.60 + y * freq * 0.80
+        n = _ridge_vnoise(rx + oi * 17.3, ry + oi * 31.7, seed + oi * 193)
+        sig = 1.0 - abs(n * 2.0 - 1.0)
+        sig = sig * sig * weight
+        weight = max(0.20, min(1.0, sig * gain))
+        val += sig * amp
+        norm += amp
+        freq *= 2.07
+        amp *= 0.48
+    return val / max(norm, 1e-6)
+
+
+def _fbm_terrain(x: float, y: float, seed: int, octaves: int = 4) -> float:
+    val = 0.0
+    amp = 0.5
+    freq = 1.0
+    norm = 0.0
+    for oi in range(octaves):
+        rx = x * freq * 0.866 - y * freq * 0.50
+        ry = x * freq * 0.50 + y * freq * 0.866
+        val += _ridge_vnoise(rx + oi * 11.1, ry - oi * 23.4, seed + oi * 97) * amp
+        norm += amp
+        freq *= 2.03
+        amp *= 0.50
+    return val / max(norm, 1e-6)
+
+
 def _build_mountain_ridge(
     name: str,
     mat: str,
@@ -577,12 +637,24 @@ def _build_mountain_ridge(
     skirt_z_cm: float,
     seed: int,
     sharpness: float = 1.0,
+    crag_strength: float = 0.55,
+    gully_strength: float = 0.30,
 ) -> ArchMeshBuilder:
-    """Generic low-poly smooth-normal distant mountain/forest ridge massif (< 340 tris)."""
+    """P0-2A: Nanite-enabled eroded multi-octave ridged-multifractal alpine/foothill massif
+    (~9,000 tris, asymmetric multi-peak skyline, branching geological spurs, eroded runoff gullies,
+    and deep sunk valley skirt eliminating flat horizon seams)."""
     b = ArchMeshBuilder(name)
     rng = random.Random(seed)
-    nx, ny = 22, 7
-    p1, p2, p3 = rng.uniform(0, 6.28), rng.uniform(0, 6.28), rng.uniform(0, 6.28)
+    nx, ny = 96, 48
+    p1 = rng.uniform(0.0, 6.28)
+    p2 = rng.uniform(0.0, 6.28)
+    # 4 asymmetric natural peaks/saddles along the massif spine (zero symmetric cones)
+    peaks = [
+        (-0.62 + rng.uniform(-0.08, 0.08), rng.uniform(0.58, 0.82), rng.uniform(0.24, 0.34)),
+        (-0.18 + rng.uniform(-0.10, 0.10), rng.uniform(0.84, 1.04), rng.uniform(0.26, 0.38)),
+        (+0.28 + rng.uniform(-0.10, 0.10), rng.uniform(0.74, 0.96), rng.uniform(0.25, 0.36)),
+        (+0.66 + rng.uniform(-0.08, 0.08), rng.uniform(0.52, 0.76), rng.uniform(0.22, 0.32)),
+    ]
     grid: list[list[tuple[float, float, float]]] = []
     for iy in range(ny):
         vy = (iy / float(ny - 1)) * 2.0 - 1.0
@@ -591,15 +663,47 @@ def _build_mountain_ridge(
             ux = (ix / float(nx - 1)) * 2.0 - 1.0
             px = ux * (width_cm * 0.5)
             py = vy * (depth_cm * 0.5)
-            env_x = max(0.0, 1.0 - ux * ux) ** 0.85
-            env_y = max(0.0, 1.0 - vy * vy) ** 1.10
-            undul = (
-                0.68
-                + 0.20 * math.sin(ux * 3.8 + p1)
-                + 0.12 * math.cos(ux * 7.4 - vy * 1.4 + p2)
-                + 0.08 * math.sin(ux * 12.6 + p3)
+
+            # Winding geological crestline spine in Y
+            spine_y = 0.18 * math.sin(ux * 2.9 + p1) + 0.09 * math.cos(ux * 5.7 + p2)
+            # Smooth overlapping X envelope so neighboring massifs interlock seamlessly
+            env_x = max(0.0, 1.0 - (ux * ux) ** 1.35) ** 0.72
+            dy_spine = (vy - spine_y) / max(0.45, 1.0 - abs(spine_y) * 0.45)
+            env_y = max(0.0, 1.0 - min(1.0, dy_spine * dy_spine)) ** (0.95 * sharpness)
+
+            # Multi-peak ridge skyline profile (natural saddles/cols between asymmetric summits)
+            skyline = 0.24
+            for pcx, ph, pw in peaks:
+                d = (ux - pcx) / pw
+                skyline = max(skyline, ph * math.exp(-d * d * 1.15))
+
+            # Domain-warped world-scale coordinates for geological strata & branching spurs
+            wx = ux * 3.2 + 0.35 * (_fbm_terrain(ux * 2.4, vy * 2.4, seed + 19, 3) - 0.5)
+            wy = vy * 2.6 + 0.35 * (_fbm_terrain(ux * 2.4 + 5.1, vy * 2.4 - 3.7, seed + 41, 3) - 0.5)
+
+            ridge_hi = _ridged_multifractal(wx, wy, seed + 101, octaves=5, gain=2.0)
+            broad_fbm = _fbm_terrain(wx * 0.75, wy * 0.75, seed + 211, octaves=4)
+
+            # Transverse descending spurs & eroded dendritic drainage gullies along flanks
+            flank_dist = abs(vy - spine_y)
+            spur_coord_x = ux * 7.8 + 0.55 * (broad_fbm - 0.5)
+            spur_coord_y = flank_dist * 2.2
+            gully_noise = _ridged_multifractal(spur_coord_x, spur_coord_y, seed + 307, octaves=4, gain=1.85)
+            # Carve gullies deepest along mid-flanks, tapering near summits and outer skirts
+            flank_mask = max(0.0, min(1.0, flank_dist * 2.4)) * env_x * env_y
+            gully_carve = (1.0 - gully_noise) * gully_strength * flank_mask
+
+            # Combine base multi-peak silhouette + ridged alpine crags + eroded flanks
+            relief = (
+                skyline * (0.64 + 0.36 * broad_fbm)
+                + (ridge_hi - 0.38) * crag_strength * (0.35 + 0.65 * skyline)
+                - gully_carve
             )
-            pz = skirt_z_cm + (height_cm - skirt_z_cm) * (env_x * env_y) ** sharpness * undul
+            relief = max(0.0, relief)
+            pz = skirt_z_cm + (height_cm - skirt_z_cm) * (env_x * env_y) * relief
+            # Push outermost boundary ring cleanly below outer terrain skirt (zero floating seam)
+            if ix == 0 or ix == nx - 1 or iy == 0 or iy == ny - 1:
+                pz = skirt_z_cm
             row.append((px, py, pz))
         grid.append(row)
 
@@ -719,19 +823,19 @@ def main() -> None:
         ("SM_ArchKit_Skyline_BroadleafTreeWall", build_skyline_broadleaf_tree_wall()),
         (
             "SM_ArchKit_Skyline_ArdennesRidge",
-            _build_mountain_ridge("SM_ArchKit_Skyline_ArdennesRidge", "SkylineArdennes", 56000.0, 22000.0, 12800.0, -3200.0, 70091, sharpness=0.88),
+            _build_mountain_ridge("SM_ArchKit_Skyline_ArdennesRidge", "SkylineArdennes", 76000.0, 34000.0, 14800.0, -5600.0, 70091, sharpness=0.82, crag_strength=0.42, gully_strength=0.34),
         ),
         ("SM_ArchKit_Skyline_BelgianChalet", build_skyline_belgian_chalet_cluster()),
         (
             "SM_ArchKit_Skyline_SuzukaMountain",
-            _build_mountain_ridge("SM_ArchKit_Skyline_SuzukaMountain", "SkylineSuzukaMtn", 64000.0, 24000.0, 14200.0, -2800.0, 58092, sharpness=0.95),
+            _build_mountain_ridge("SM_ArchKit_Skyline_SuzukaMountain", "SkylineSuzukaMtn", 88000.0, 38000.0, 19500.0, -5800.0, 58092, sharpness=0.92, crag_strength=0.68, gully_strength=0.38),
         ),
         ("SM_ArchKit_Skyline_IseBayWater", build_skyline_ise_bay_water()),
         ("SM_ArchKit_Skyline_SuzukaCity", build_skyline_suzuka_city()),
         ("SM_ArchKit_Skyline_TechPark", build_skyline_tech_park()),
         (
             "SM_ArchKit_Skyline_BrianzaRidge",
-            _build_mountain_ridge("SM_ArchKit_Skyline_BrianzaRidge", "SkylineBrianza", 60000.0, 20000.0, 9600.0, -1800.0, 57931, sharpness=0.92),
+            _build_mountain_ridge("SM_ArchKit_Skyline_BrianzaRidge", "SkylineBrianza", 84000.0, 34000.0, 14200.0, -5200.0, 57931, sharpness=0.96, crag_strength=0.72, gully_strength=0.36),
         ),
     ]
     total_tris = 0

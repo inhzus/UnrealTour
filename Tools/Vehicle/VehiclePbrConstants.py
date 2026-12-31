@@ -10,12 +10,12 @@ Consumed by:
 # Reference Epic [ReflectionQuality@3] r.Lumen.Reflections.MaxRoughnessToTraceClamp
 EPIC_LUMEN_MAX_ROUGHNESS_REF = 0.36
 
-# 3 physical automotive finish classes
-GLOSS_COAT_WEIGHT = 0.85
-GLOSS_COAT_ROUGHNESS = 0.065
+# 3 physical automotive finish classes (P0-3 crisp wet-lacquer clearcoat)
+GLOSS_COAT_WEIGHT = 0.88
+GLOSS_COAT_ROUGHNESS = 0.025
 
-RACE_VINYL_COAT_WEIGHT = 0.78
-RACE_VINYL_COAT_ROUGHNESS = 0.080
+RACE_VINYL_COAT_WEIGHT = 0.80
+RACE_VINYL_COAT_ROUGHNESS = 0.042
 
 SATIN_MAGNO_COAT_WEIGHT = 0.25
 SATIN_MAGNO_COAT_ROUGHNESS = 0.38
@@ -35,6 +35,8 @@ WATER_FILM_TARGET_ROUGHNESS = 0.04
 # Shared Tokuyoshi & Kaplanyan (2019) screen-space normal-variance Specular AA
 SPECULAR_AA_KAPPA = 0.50
 SPECULAR_AA_TAU_MAX = 0.18
+CLEARCOAT_AA_SCALE = 0.26
+CLEARCOAT_AA_TAU_MAX = 0.014
 
 # Physical automotive aluminized convex side-mirror reflectance (~78-84% after soda-lime glass)
 MIRROR_REFLECTANCE_RGB = (0.78, 0.82, 0.84)

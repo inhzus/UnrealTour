@@ -298,6 +298,36 @@ ATourTrack::ATourTrack()
         TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
     if (CloudMaterial.Succeeded()) Clouds->SetMaterial(CloudMaterial.Object);
 
+    // P0-2B Tier 2: Lightweight IsSky upper-hemisphere Cirrus dome (0 MB RT pool, ~0.04 ms 4K GPU)
+    // so VolumetricCloud stays in a compact 2.6 km cumulus slab instead of stretching across 7.6 km.
+    SkyCirrusDome = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("SkyCirrusDome"));
+    SkyCirrusDome->SetupAttachment(RootComponent);
+    SkyCirrusDome->SetMobility(EComponentMobility::Static);
+    SkyCirrusDome->SetRelativeScale3D(FVector(5000.0));
+    SkyCirrusDome->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    SkyCirrusDome->SetGenerateOverlapEvents(false);
+    SkyCirrusDome->SetCanEverAffectNavigation(false);
+    SkyCirrusDome->SetCastShadow(false);
+    SkyCirrusDome->bCastDynamicShadow = false;
+    SkyCirrusDome->bCastStaticShadow = false;
+    SkyCirrusDome->bVisibleInRayTracing = false;
+    SkyCirrusDome->bAffectDistanceFieldLighting = false;
+    SkyCirrusDome->bAffectDynamicIndirectLighting = false;
+    SkyCirrusDome->SetReceivesDecals(false);
+    SkyCirrusDome->ComponentTags.Add(FName(TEXT("TourSkyCirrusDome")));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> SkySphereMesh(
+        TEXT("/Engine/EngineSky/SM_SkySphere.SM_SkySphere"));
+    if (SkySphereMesh.Succeeded())
+    {
+        SkyCirrusDome->SetStaticMesh(SkySphereMesh.Object);
+    }
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> CirrusSkyMat(
+        TEXT("/Game/Rendering/Clouds/M_TourSkyCirrus.M_TourSkyCirrus"));
+    if (CirrusSkyMat.Succeeded())
+    {
+        SkyCirrusDome->SetMaterial(0, CirrusSkyMat.Object);
+    }
+
     FTourLookDev::ConfigureWorldAtmosphere(GetWorld(), {SunLight, Air, Sky, Fog, Clouds});
 }
 

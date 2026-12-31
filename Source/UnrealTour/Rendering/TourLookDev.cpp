@@ -20,6 +20,7 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/Scene.h"
 #include "Engine/Texture2D.h"
@@ -34,7 +35,10 @@ namespace
 {
 	TWeakObjectPtr<UVolumetricCloudComponent> ConfiguredClouds;
 	TWeakObjectPtr<UMaterialInstanceDynamic> ConfiguredCloudMID;
+	TWeakObjectPtr<UStaticMeshComponent> ConfiguredCirrusDome;
+	TWeakObjectPtr<UMaterialInstanceDynamic> ConfiguredCirrusMID;
 	TourAtmosphere::FTourResolvedAtmosphere GActiveAtmosphere;
+	float GActiveSolarElevationDeg = 48.0f;
 	bool GActiveCloudsVisible = true;
 	bool GShowroomHeroRenderingActive = false;
 	TourTrackRegistry::ETourCircuitId GActiveCircuitId = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
@@ -130,13 +134,62 @@ namespace
 			}
 		}
 
-		// Visuals 3.1A: Compact storm-deck cloud slab when high cirrus is absent (CirrusCoverage <= 0.15)
-		// so all 48 raymarch steps concentrate inside the 3.8-4.0 km rain deck instead of wasting ~50%
-		// of samples across empty high-altitude air (cures Dusk HeavyRain grazing horizon banding at +0.00 ms).
-		const bool bCompactStormDeck = !bUsingCustom2Layer || (Recipe.CloudCirrusCoverage <= 0.15f);
-		Clouds->SetLayerBottomAltitude(bCompactStormDeck ? Recipe.CloudLayerBottomKm : 1.4f);
-		Clouds->SetLayerHeight(bCompactStormDeck ? Recipe.CloudLayerHeightKm : 7.6f);
+		// P0-2B: Always run VolumetricCloud in its compact Cumulus slab (2.6 km Clear, 3.4-3.8 km Cloudy,
+		// 3.8 km LightRain, 4.0 km HeavyRain) now that high-altitude Cirrus is decoupled onto M_TourSkyCirrus,
+		// nearly tripling Clear-weather vertical raymarch density without increasing sample budgets.
+		Clouds->SetLayerBottomAltitude(Recipe.CloudLayerBottomKm);
+		Clouds->SetLayerHeight(Recipe.CloudLayerHeightKm);
 		Clouds->SetTracingMaxDistance(Recipe.CloudTracingMaxDistanceKm);
+
+		// Sync decoupled Tier-2 Cirrus Sky-Dome MID (0 coverage when clouds hidden or storm overcast).
+		if (World)
+		{
+			UStaticMeshComponent* CirrusDome = ConfiguredCirrusDome.Get();
+			if (!CirrusDome || CirrusDome->GetWorld() != World || !IsValid(CirrusDome) || CirrusDome->IsBeingDestroyed())
+			{
+				CirrusDome = nullptr;
+				for (TActorIterator<AActor> It(World); It; ++It)
+				{
+					TInlineComponentArray<UStaticMeshComponent*> Meshes;
+					It->GetComponents<UStaticMeshComponent>(Meshes);
+					for (UStaticMeshComponent* SMC : Meshes)
+					{
+						if (SMC && SMC->ComponentHasTag(FName(TEXT("TourSkyCirrusDome"))))
+						{
+							CirrusDome = SMC;
+							break;
+						}
+					}
+					if (CirrusDome) break;
+				}
+				ConfiguredCirrusDome = CirrusDome;
+				ConfiguredCirrusMID = nullptr;
+			}
+			if (CirrusDome)
+			{
+				UMaterialInstanceDynamic* CirrusMID = ConfiguredCirrusMID.Get();
+				if (!IsValid(CirrusMID) || CirrusDome->GetMaterial(0) != CirrusMID)
+				{
+					UMaterialInterface* BaseCirrus = LoadObject<UMaterialInterface>(
+						nullptr, TEXT("/Game/Rendering/Clouds/M_TourSkyCirrus.M_TourSkyCirrus"));
+					if (!BaseCirrus) BaseCirrus = CirrusDome->GetMaterial(0);
+					if (BaseCirrus)
+					{
+						CirrusMID = Cast<UMaterialInstanceDynamic>(BaseCirrus);
+						if (!CirrusMID) CirrusMID = UMaterialInstanceDynamic::Create(BaseCirrus, CirrusDome);
+						if (CirrusMID) CirrusDome->SetMaterial(0, CirrusMID);
+					}
+					ConfiguredCirrusMID = CirrusMID;
+				}
+				if (CirrusMID)
+				{
+					const float EffCirrus = bCloudsVisible ? Recipe.CloudCirrusCoverage : 0.0f;
+					CirrusMID->SetScalarParameterValue(TEXT("CirrusCoverage"), EffCirrus);
+					CirrusMID->SetScalarParameterValue(TEXT("WindAdvectScale"), bFreezeWind ? 0.0f : 1.0f);
+					CirrusMID->SetVectorParameterValue(TEXT("CirrusTint"), Recipe.CloudAlbedoColor);
+				}
+			}
+		}
 
 		// Visuals 3.0 Wave 1: Enable per-sample atmospheric light transmittance on Epic/Ultra when
 		// cloud coverage < 85% (authentic Dusk/Morning warm-rim & cool-underbelly), cleanly falling
@@ -477,6 +530,8 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::LerpAtmosphereRecipe(
 	R.ShowcaseExposureBiasDelta = FMath::Lerp(A.ShowcaseExposureBiasDelta, B.ShowcaseExposureBiasDelta, T);
 	R.OnTrackAutoExposureMinBrightness = FMath::Lerp(A.OnTrackAutoExposureMinBrightness, B.OnTrackAutoExposureMinBrightness, T);
 	R.OnTrackFilmToe            = FMath::Lerp(A.OnTrackFilmToe, B.OnTrackFilmToe, T);
+	R.OnTrackFilmSlope          = FMath::Lerp(A.OnTrackFilmSlope, B.OnTrackFilmSlope, T);
+	R.OnTrackFilmShoulder       = FMath::Lerp(A.OnTrackFilmShoulder, B.OnTrackFilmShoulder, T);
 	R.OnTrackBloomThreshold     = FMath::Lerp(A.OnTrackBloomThreshold, B.OnTrackBloomThreshold, T);
 	R.OnTrackBloomIntensity     = FMath::Lerp(A.OnTrackBloomIntensity, B.OnTrackBloomIntensity, T);
 	R.OnTrackBloomSizeScale     = FMath::Lerp(A.OnTrackBloomSizeScale, B.OnTrackBloomSizeScale, T);
@@ -611,12 +666,12 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		case ETourResolvedTimeOfDay::Dusk:
 			switch (Wx)
 			{
-			case ETourResolvedWeatherState::Clear:     TableBase = 1.45f; break;
+			case ETourResolvedWeatherState::Clear:     TableBase = 1.62f; break; // P0-1: lift golden-hour diffuser/shadow ambient floor (< Cloudy 1.65, <=1.85)
 			case ETourResolvedWeatherState::Cloudy:    TableBase = 1.65f; break;
 			case ETourResolvedWeatherState::Overcast:  TableBase = 1.95f; break;
 			case ETourResolvedWeatherState::LightRain: TableBase = 2.25f; break;
 			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.35f; break; // 2.35..2.44 across circuits (sky > ground)
-			default:                                   TableBase = 1.45f; break;
+			default:                                   TableBase = 1.62f; break;
 			}
 			break;
 
@@ -624,12 +679,12 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		default:
 			switch (Wx)
 			{
-			case ETourResolvedWeatherState::Clear:     TableBase = 1.50f; break;
+			case ETourResolvedWeatherState::Clear:     TableBase = 1.35f; break; // P0-1: crisper midday Sun-to-Sky ratio (+29% contrast vs 1.50 fill) without shadow crush
 			case ETourResolvedWeatherState::Cloudy:    TableBase = 1.65f; break;
 			case ETourResolvedWeatherState::Overcast:  TableBase = 2.00f; break;
 			case ETourResolvedWeatherState::LightRain: TableBase = 2.45f; break;
 			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.95f; break;
-			default:                                   TableBase = 1.50f; break;
+			default:                                   TableBase = 1.35f; break;
 			}
 			break;
 		}
@@ -681,7 +736,13 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.MultiScatteringFactor = 1.02f;
 		R.SkyLuminanceFactor = P.bOverrideDuskTints ? P.DuskSkyLuminance : FLinearColor(0.84f, 0.88f, 1.04f);
 		R.SkyLightColor = FLinearColor(0.93f, 0.96f, 1.08f);
-		R.LowerHemisphereColor = ScaleLowerHemisphere(FLinearColor(0.115f, 0.112f, 0.125f));
+		{
+			const FLinearColor RawDuskBounce = ScaleLowerHemisphere(FLinearColor(0.130f, 0.126f, 0.136f));
+			R.LowerHemisphereColor = FLinearColor(
+				FMath::Min(RawDuskBounce.R, 0.142f),
+				FMath::Min(RawDuskBounce.G, 0.142f),
+				FMath::Min(RawDuskBounce.B, 0.142f));
+		}
 		R.FogDensity = P.FogDensity * 1.10f;
 		R.FogHeightFalloff = P.FogHeightFalloff * 0.94f;
 		R.FogStartDistanceCm = P.BaseFogStartDistanceCm * 0.94f;
@@ -1037,14 +1098,14 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 
 	case ETourResolvedWeatherState::Clear:
 	default:
-		R.TargetSkyCoverageFrac = 0.15f;
-		R.CloudGlobalCoverageBias = -0.14f;
-		R.CloudGlobalDensity = 0.012f;
-		R.CloudGlobalScale = 210.0f;
-		R.CloudCirrusCoverage = 0.34f;
-		R.CloudLayerBottomKm = 2.2f;
-		R.CloudLayerHeightKm = 3.0f;
-		R.CloudTracingMaxDistanceKm = ClearCloudTracingMaxDistanceKm;
+		R.TargetSkyCoverageFrac = 0.18f;
+		R.CloudGlobalCoverageBias = 0.02f;
+		R.CloudGlobalDensity = 0.020f;
+		R.CloudGlobalScale = 172.0f;
+		R.CloudCirrusCoverage = 0.46f;
+		R.CloudLayerBottomKm = 1.8f;
+		R.CloudLayerHeightKm = 2.6f;
+		R.CloudTracingMaxDistanceKm = 40.0f;
 		R.SunIntensityLux = BaseSunLux * TourRadiometry::ClearCloudTransmittance;
 		R.SunSourceAngleDeg = (TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? ClearDuskSunSourceAngleDeg : ClearSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.18f;
@@ -1063,10 +1124,32 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		}
 		else if (TimeOfDay == ETourResolvedTimeOfDay::Dusk)
 		{
+			// P0-1 Clear Dusk: lift underbody/diffuser shadow floor (p5 >= 7-12, crush < 5%) with
+			// cool sky-bounce ShadowGammaTint and softer FilmToe while keeping golden-hour highlights rich.
 			R.CloudAlbedoColor = FLinearColor(1.06f, 0.82f, 0.66f, 0.84f);
+			R.OnTrackFilmToe = 0.40f;
+			R.OnTrackExposureBiasDelta = FMath::Min(R.OnTrackExposureBiasDelta + 0.06f, MaxDuskDryOnTrackExposureBiasDelta);
+			R.ShadowGammaTint = FLinearColor(1.055f, 1.068f, 1.105f, 1.0f);
+			R.ContrastScale = 1.010f;
 		}
 		else
 		{
+			// P0-1 Clear Noon: restore photographic midday dynamic range (p95 ~ 205-230, std >= 52, clip < 0.2%)
+			// via stronger sun-to-sky contrast, relaxed LocalExposure compression, and balanced ACES filmic curve
+			// that opens highlights without crushing shadow detail (p5 >= 6-12, crush < 5%).
+			R.SunIntensityLux = BaseSunLux * 1.16f;
+			R.LowerHemisphereColor = FLinearColor(
+				R.LowerHemisphereColor.R * 0.86f,
+				R.LowerHemisphereColor.G * 0.86f,
+				R.LowerHemisphereColor.B * 0.89f);
+			R.LocalExposureHighlightContrast = TourRadiometry::ClearNoonLocalExposureHighlightContrast;
+			R.LocalExposureShadowContrast = TourRadiometry::ClearNoonLocalExposureShadowContrast;
+			R.OnTrackFilmToe = 0.475f;
+			R.OnTrackFilmSlope = 0.905f;
+			R.OnTrackFilmShoulder = 0.25f;
+			R.OnTrackExposureBiasDelta = 0.06f;
+			R.ContrastScale = 1.042f;
+			R.SaturationScale = 1.04f;
 			R.CloudAlbedoColor = FLinearColor(0.99f, 0.992f, 1.00f, 0.84f);
 		}
 		break;
@@ -1354,6 +1437,7 @@ void FTourLookDev::ApplyAtmosphereRecipeLive(
 	}
 
 	const bool bAllowCloudShadows = bCloudsVisible && !bInShowroom;
+	GActiveSolarElevationDeg = FMath::Abs(Recipe.SunPitchDeg);
 
 	if (Sun)
 	{
@@ -1532,6 +1616,11 @@ void FTourLookDev::ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourC
 TourAtmosphere::FTourResolvedAtmosphere FTourLookDev::GetActiveAtmosphere()
 {
 	return GActiveAtmosphere;
+}
+
+float FTourLookDev::GetActiveSolarElevationDeg()
+{
+	return GActiveSolarElevationDeg;
 }
 
 const TCHAR* FTourLookDev::ResolveFilmicLutPath(
@@ -1725,6 +1814,8 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 	PP.ColorGammaShadows = FVector4(
 		Recipe.ShadowGammaTint.R, Recipe.ShadowGammaTint.G, Recipe.ShadowGammaTint.B, 1.0f);
 	PP.FilmToe = Recipe.OnTrackFilmToe;
+	PP.FilmSlope = Recipe.OnTrackFilmSlope;
+	PP.FilmShoulder = Recipe.OnTrackFilmShoulder;
 	PP.BloomThreshold = Recipe.OnTrackBloomThreshold;
 	PP.BloomIntensity = Recipe.OnTrackBloomIntensity;
 	PP.BloomSizeScale = Recipe.OnTrackBloomSizeScale;

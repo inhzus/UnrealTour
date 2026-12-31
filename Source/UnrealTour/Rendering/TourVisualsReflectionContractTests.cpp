@@ -120,8 +120,8 @@ bool FTourVisualsReflectionContractTest::RunTest(const FString&)
 		SatinMagnoCoatRoughness > EpicLumenMaxRoughnessRef);
 	TestTrue(TEXT("Item630: AutoclaveCarbon is dielectric (Metallic == 0) & single-lobe (ClearCoat == 0)"),
 		FMath::IsNearlyZero(AutoclaveCarbonMetallic) && FMath::IsNearlyZero(AutoclaveCarbonClearCoat));
-	TestTrue(TEXT("Item630: GlossClearCoat roughness stays below Showroom 0.28 threshold"),
-		GlossCoatRoughness > 0.04f && GlossCoatRoughness < 0.10f);
+	TestTrue(TEXT("Item630 / P0-3: GlossClearCoat roughness stays crisp wet lacquer (< 0.10, > 0.015)"),
+		GlossCoatRoughness > 0.015f && GlossCoatRoughness < 0.10f);
 
 	int32 TotalPaintsChecked = 0;
 	for (const TourVehicleRegistry::FVehicleEntry& Entry : TourVehicleRegistry::All())

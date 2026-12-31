@@ -113,6 +113,8 @@ namespace TourLookDev
 		float ShowcaseExposureBiasDelta = 0.0f;
 		float OnTrackAutoExposureMinBrightness = -0.50f;
 		float OnTrackFilmToe = 0.46f;
+		float OnTrackFilmSlope = 0.89f;
+		float OnTrackFilmShoulder = 0.30f;
 		float OnTrackBloomThreshold = 1.90f;
 		float OnTrackBloomIntensity = 0.22f;
 		float OnTrackBloomSizeScale = 2.0f;
@@ -346,6 +348,7 @@ public:
 	 * Returns the currently active resolved atmosphere cached by FTourLookDev.
 	 */
 	static TourAtmosphere::FTourResolvedAtmosphere GetActiveAtmosphere();
+	static float GetActiveSolarElevationDeg();
 
 	/**
 	 * Configures post-processing for the specified camera context modulated by

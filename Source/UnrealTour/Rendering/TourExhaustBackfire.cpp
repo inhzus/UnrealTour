@@ -1049,14 +1049,22 @@ void UTourExhaustBackfireComponent::BuildPooledHeatHazeMesh(const TourExhaustBac
 	for (int32 T = 0; T < TipCount; ++T)
 	{
 		const TourExhaustBackfire::FTourExhaustPipeTip& Tip = Spec.Tips[T];
-		const FVector Axis = Tip.ExitDirection.GetSafeNormal(1e-4, FVector(-1., 0., 0.));
+		FVector Axis = Tip.ExitDirection.GetSafeNormal(1e-4, FVector(-1., 0., 0.));
+		// P0-3: Sweep side-exit exhaust heat-haze plumes (BMW M4 GT3 behind FR wheel arch, AMG sill)
+		// tightly rearward along the rocker sill airflow so refraction quads never project across the
+		// front-right tire silhouette from rear chase cameras.
+		const bool bSideExit = (FMath::Abs(Axis.Y) > 0.55);
+		if (bSideExit)
+		{
+			Axis = FVector(-0.90, FMath::Sign(Axis.Y) * 0.42, 0.06).GetSafeNormal();
+		}
 		const FVector RefUp = (FMath::Abs(Axis.Z) < 0.90) ? FVector::UpVector : FVector::RightVector;
 		const FVector BasisU = FVector::CrossProduct(RefUp, Axis).GetSafeNormal();
 		const FVector BasisV = FVector::CrossProduct(Axis, BasisU).GetSafeNormal();
 
 		const FVector Root = Tip.LocalOffsetCm + Axis * 2.5 + FVector(0.0, 0.0, 2.0);
-		const double HazeLen = 46.0;
-		const double HazeHalfW = FMath::Max(12.0, double(Tip.BoreRadiusCm) * 3.1);
+		const double HazeLen = bSideExit ? 26.0 : 46.0;
+		const double HazeHalfW = bSideExit ? 7.0 : FMath::Max(12.0, double(Tip.BoreRadiusCm) * 3.1);
 		const FLinearColor HazeColor(0.0f, Tip.PhaseSeed, 0.0f, 1.0f);
 
 		for (int32 Q = 0; Q < 2; ++Q)

@@ -3,6 +3,7 @@
 #include "TourVehicleRegistry.h"
 #include "../Rendering/TourCameraOptics.h"
 #include "../Rendering/TourExhaustBackfire.h"
+#include "../Rendering/TourLookDev.h"
 #include "../Rendering/TourVfxQuadMeshComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -2064,7 +2065,11 @@ void ATourCarBody::UpdateContactAOStrength(double CameraDistanceCm, float DeltaS
 		return;
 	}
 
-	const float TargetStrength = ComputeContactAOStrength(CameraDistanceCm, SpeedMps, bShowroomHeroLOD);
+	float TargetStrength = ComputeContactAOStrength(CameraDistanceCm, SpeedMps, bShowroomHeroLOD);
+	if (!bShowroomHeroLOD && AppliedGlobalWetness < 0.15f)
+	{
+		TargetStrength *= TourRadiometry::ComputeDryContactAOSolarScale(FTourLookDev::GetActiveSolarElevationDeg());
+	}
 	const bool bHitEndpoint = (TargetStrength <= 0.f && LastContactAOStrength > 0.f)
 		|| (TargetStrength >= 1.f && LastContactAOStrength < 1.f);
 	if (LastContactAOStrength < 0.f || bHitEndpoint || !FMath::IsNearlyEqual(LastContactAOStrength, TargetStrength, 0.02f))
@@ -2594,13 +2599,18 @@ void ATourCarBody::SetWeatherLightingState(
 			? FMath::Lerp(FocusHeadlightLeadMinAtten, 1.0f,
 				FMath::Clamp((InLeadCarDistCm - FocusHeadlightLeadCloseDistCm) / LeadSpanCm, 0.0f, 1.0f))
 			: 1.0f;
+		const float DryGroundGate = bWetRoad
+			? 1.0f
+			: TourRadiometry::ComputeDryHeadlightGroundGate(FTourLookDev::GetActiveSolarElevationDeg());
 		const float TargetRadiusCm = bWetRoad ? FocusHeadlightWetRadiusCm : FocusHeadlightDryRadiusCm;
-		const float TargetSpecScale = bWetRoad ? FocusHeadlightWetSpecularScale : FocusHeadlightDrySpecularScale;
+		const float TargetSpecScale = bWetRoad
+			? FocusHeadlightWetSpecularScale
+			: (FocusHeadlightDrySpecularScale * DryGroundGate);
 		const float BaseCandelas = bWetRoad
 			? FMath::Lerp(FocusHeadlightWetMinCandelas, FocusHeadlightWetMaxCandelas,
 				FMath::Clamp((EffBoost - 1.50f) / 1.10f, 0.0f, 1.0f))
-			: FMath::Lerp(FocusHeadlightDryMinCandelas, FocusHeadlightDryMaxCandelas,
-				FMath::Clamp((EffBoost - 1.35f) / 0.35f, 0.0f, 1.0f));
+			: (FMath::Lerp(FocusHeadlightDryMinCandelas, FocusHeadlightDryMaxCandelas,
+				FMath::Clamp((EffBoost - 1.35f) / 0.35f, 0.0f, 1.0f)) * DryGroundGate);
 		const float TargetIntensity = BaseCandelas * LeadAtten;
 		const float RainBoost01 = FMath::Clamp((EffBoost - 1.0f) / 1.6f, 0.0f, 1.0f);
 		const float TargetVolScatter = bInEnableVolumetricHeadlights ? FMath::Lerp(6.5f, 11.5f, RainBoost01) : 0.0f;
@@ -2654,8 +2664,15 @@ void ATourCarBody::SetWeatherLightingState(
 		EnsureRivalHeadlightSpot();
 		if (USpotLightComponent* RSpot = RivalHeadlightSpot.Get())
 		{
-			const float TargetRivalCd = bWetRoad ? RivalHeadlightWetCandelas : RivalHeadlightDryDuskCandelas;
-			const float TargetRivalSpec = bWetRoad ? FocusHeadlightWetSpecularScale * 0.85f : FocusHeadlightDrySpecularScale * 0.80f;
+			const float RivalDryGate = bWetRoad
+				? 1.0f
+				: TourRadiometry::ComputeDryHeadlightGroundGate(FTourLookDev::GetActiveSolarElevationDeg());
+			const float TargetRivalCd = bWetRoad
+				? RivalHeadlightWetCandelas
+				: (RivalHeadlightDryDuskCandelas * RivalDryGate);
+			const float TargetRivalSpec = bWetRoad
+				? (FocusHeadlightWetSpecularScale * 0.85f)
+				: (FocusHeadlightDrySpecularScale * 0.80f * RivalDryGate);
 			const float TargetRivalVol = bInEnableVolumetricHeadlights ? 4.5f : 0.0f;
 			if (!RSpot->IsVisible()) RSpot->SetVisibility(true, false);
 			if (bool(RSpot->bAffectReflection) != bWetRoad) RSpot->SetAffectReflection(bWetRoad);

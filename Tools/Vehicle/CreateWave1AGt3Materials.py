@@ -20,6 +20,7 @@ import sys
 import unreal as u
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import VehicleGlassReflectionHelper as vglass
 import VehicleWetnessHelper as vwet
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -760,8 +761,11 @@ return normalize(float3(BaseN.x + Wet.x * 1.15, BaseN.y + Wet.y * 1.15, max(Base
 """,
         3, BaseN=(nrm, "RGB"), Wet=veh_wet, M=metallic_scaled,
     )
+    emissive_with_refl = vglass.build_outdoor_glass_reflection_nodes(
+        mat, weather_mpc, norm_ws, cam_vec, metallic_scaled, use_dual, emis, veh_wet, emissive, x=60, y=480,
+    )
     output(wet_glass_nrm, "NORMAL")
-    output(emissive, "EMISSIVE_COLOR")
+    output(emissive_with_refl, "EMISSIVE_COLOR")
     output(opacity, "OPACITY")
     assert mat.get_editor_property("output_translucent_velocity") is True, f"{name}: output_translucent_velocity must be True!"
     finish_material(mat, dest, name)

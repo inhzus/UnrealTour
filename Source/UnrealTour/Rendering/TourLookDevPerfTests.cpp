@@ -279,11 +279,11 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 
 		TestTrue(TEXT("Cloud ViewRaySampleMaxCount configured"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.ViewRaySampleMaxCount"), CloudViewSamples));
-		TestEqual(TEXT("Wave C: Cloud ViewRaySampleMaxCount == 48"), CloudViewSamples, 48);
+		TestEqual(TEXT("P0-2B: Cloud ViewRaySampleMaxCount == 52"), CloudViewSamples, 52);
 
 		TestTrue(TEXT("Cloud Shadow.ViewRaySampleMaxCount configured"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.Shadow.ViewRaySampleMaxCount"), CloudShadowViewSamples));
-		TestEqual(TEXT("Wave C: Cloud Shadow.ViewRaySampleMaxCount == 2"), CloudShadowViewSamples, 2);
+		TestEqual(TEXT("P0-2B: Cloud Shadow.ViewRaySampleMaxCount == 4"), CloudShadowViewSamples, 4);
 
 		TestTrue(TEXT("Item 295 (T1.7): r.Streaming.PoolSize configured"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Streaming.PoolSize"), StreamPoolSize));

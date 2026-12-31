@@ -389,8 +389,9 @@ if (Wet.w > 1e-4 && Rubber < 0.5 && Glow < 0.5)
     float substrateFloor = lerp(targetWaterR, {vpbr.AUTOCLAVE_CARBON_WET_MIN_ROUGHNESS:.2f}, cMask);
     cr = lerp(cr, max(substrateFloor, min(cr, targetWaterR)), wetCoverage);
 }}
-cr = clamp(cr, {vpbr.WATER_FILM_TARGET_ROUGHNESS:.2f}, {vpbr.AUTOCLAVE_CARBON_MAX_ROUGHNESS:.2f});
-return sqrt(saturate(cr * cr + SpecAA));
+cr = clamp(cr, 0.020, {vpbr.AUTOCLAVE_CARBON_MAX_ROUGHNESS:.2f});
+float coatAA = (cr < 0.25) ? min(SpecAA * {vpbr.CLEARCOAT_AA_SCALE:.2f}, {vpbr.CLEARCOAT_AA_TAU_MAX:.3f}) : SpecAA;
+return sqrt(saturate(cr * cr + coatAA));
 """,
     1, CoatRough=coat_rough_param, Coat=coat, Carbon=carbon_weave, SpecAA=spec_aa_var,
     Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,

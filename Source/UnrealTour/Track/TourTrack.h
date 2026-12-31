@@ -159,6 +159,9 @@ private:
     TObjectPtr<UStaticMeshComponent> VenueGlass;
 
     UPROPERTY()
+    TObjectPtr<UStaticMeshComponent> SkyCirrusDome;
+
+    UPROPERTY()
     TObjectPtr<UProceduralMeshComponent> Guardrails;
 
     UPROPERTY()

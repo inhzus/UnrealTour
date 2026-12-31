@@ -107,49 +107,70 @@ def build_skyline_horizon_master() -> u.Material:
     #  - Clean ocean swell Fresnel & roughness path when IsWater > 0.5 (Ise Bay)
     # Returns float4(BaseColor.rgb, Roughness)
     sky_eval = make_custom(
-        mat, -420, -120, "Visuals 3.1A Skyline Horizon Aerial Perspective Evaluator",
+        mat, -420, -120, "P0-2A Skyline Horizon Biome Strata & Aerial Perspective Evaluator",
         """
 float3 pM = Pos * 0.01;
 float distKm = length(Pos - CamPos) * 1.0e-5;
 float3 nW = normalize(N);
 float slopeUp = saturate(nW.z);
 
-// Smooth non-periodic 2-octave value noise (65 m + 220 m macro foliage/ridge relief; zero tile seams)
-float2 uvA = pM.xy / 68.0;
-float2 iA = floor(uvA);
-float2 fA = frac(uvA);
-fA = fA * fA * (3.0 - 2.0 * fA);
-float n00 = frac(sin(dot(iA + float2(0.0, 0.0), float2(127.1, 311.7))) * 43758.5453);
-float n10 = frac(sin(dot(iA + float2(1.0, 0.0), float2(127.1, 311.7))) * 43758.5453);
-float n01 = frac(sin(dot(iA + float2(0.0, 1.0), float2(127.1, 311.7))) * 43758.5453);
-float n11 = frac(sin(dot(iA + float2(1.0, 1.0), float2(127.1, 311.7))) * 43758.5453);
-float macroA = lerp(lerp(n00, n10, fA.x), lerp(n01, n11, fA.x), fA.y);
+// Non-periodic 3-octave value + ridged noise (34 m / 92 m / 240 m geological & canopy strata)
+float2 uvA = pM.xy / 34.0 + float2(7.3, 19.1);
+float2 iA = floor(uvA); float2 fA = frac(uvA); fA = fA * fA * (3.0 - 2.0 * fA);
+float a00 = frac(sin(dot(iA + float2(0.0, 0.0), float2(127.1, 311.7))) * 43758.5453);
+float a10 = frac(sin(dot(iA + float2(1.0, 0.0), float2(127.1, 311.7))) * 43758.5453);
+float a01 = frac(sin(dot(iA + float2(0.0, 1.0), float2(127.1, 311.7))) * 43758.5453);
+float a11 = frac(sin(dot(iA + float2(1.0, 1.0), float2(127.1, 311.7))) * 43758.5453);
+float nFine = lerp(lerp(a00, a10, fA.x), lerp(a01, a11, fA.x), fA.y);
 
-float2 uvB = pM.xy / 230.0 + float2(13.7, 29.3);
-float2 iB = floor(uvB);
-float2 fB = frac(uvB);
-fB = fB * fB * (3.0 - 2.0 * fB);
-float m00 = frac(sin(dot(iB + float2(0.0, 0.0), float2(269.5, 183.3))) * 43758.5453);
-float m10 = frac(sin(dot(iB + float2(1.0, 0.0), float2(269.5, 183.3))) * 43758.5453);
-float m01 = frac(sin(dot(iB + float2(0.0, 1.0), float2(269.5, 183.3))) * 43758.5453);
-float m11 = frac(sin(dot(iB + float2(1.0, 1.0), float2(269.5, 183.3))) * 43758.5453);
-float macroB = lerp(lerp(m00, m10, fB.x), lerp(m01, m11, fB.x), fB.y);
+float2 uvB = pM.xy / 92.0 + float2(31.4, 11.9);
+float2 iB = floor(uvB); float2 fB = frac(uvB); fB = fB * fB * (3.0 - 2.0 * fB);
+float b00 = frac(sin(dot(iB + float2(0.0, 0.0), float2(269.5, 183.3))) * 43758.5453);
+float b10 = frac(sin(dot(iB + float2(1.0, 0.0), float2(269.5, 183.3))) * 43758.5453);
+float b01 = frac(sin(dot(iB + float2(0.0, 1.0), float2(269.5, 183.3))) * 43758.5453);
+float b11 = frac(sin(dot(iB + float2(1.0, 1.0), float2(269.5, 183.3))) * 43758.5453);
+float nMid = lerp(lerp(b00, b10, fB.x), lerp(b01, b11, fB.x), fB.y);
 
-// Band-limit fine foliage octave with distance so 4K TSR remains shimmer-free
-float fineKeep = 1.0 - smoothstep(0.65, 1.85, distKm);
-float macroMix = saturate(lerp(macroB, 0.55 * macroB + 0.45 * macroA, fineKeep));
+float2 uvC = pM.xy / 240.0 + float2(13.7, 29.3);
+float2 iC = floor(uvC); float2 fC = frac(uvC); fC = fC * fC * (3.0 - 2.0 * fC);
+float c00 = frac(sin(dot(iC + float2(0.0, 0.0), float2(419.2, 371.9))) * 43758.5453);
+float c10 = frac(sin(dot(iC + float2(1.0, 0.0), float2(419.2, 371.9))) * 43758.5453);
+float c01 = frac(sin(dot(iC + float2(0.0, 1.0), float2(419.2, 371.9))) * 43758.5453);
+float c11 = frac(sin(dot(iC + float2(1.0, 1.0), float2(419.2, 371.9))) * 43758.5453);
+float nMacro = lerp(lerp(c00, c10, fC.x), lerp(c01, c11, fC.x), fC.y);
+
+// Band-limit fine geological/canopy octave with distance for 4K TSR stability
+float fineKeep = 1.0 - smoothstep(0.75, 2.20, distKm);
+float macroMix = saturate(lerp(0.58 * nMacro + 0.42 * nMid, 0.42 * nMacro + 0.36 * nMid + 0.22 * nFine, fineKeep));
+float ridgeFolds = 1.0 - abs(nMid * 2.0 - 1.0);
 
 float wet = saturate(Wet);
 float isW = step(0.5, WaterFlag);
 
-// Forested ridge color: cooler valley base -> slightly sunlit ridge crests, subtle rain darkening
-float elevMask = saturate((pM.z + 20.0) / 140.0);
-float3 ridgeCol = lerp(BaseCol, PeakCol, saturate(macroMix * 0.65 + elevMask * 0.35));
-ridgeCol *= lerp(0.84, 1.12, slopeUp);
+// Multi-biome geological stratification:
+//  1) Valley/mid-slope deep woodland canopy (BaseCol)
+//  2) Steep rock cliffs & eroded gullies (slopeUp < 0.78 -> weathered limestone/granite rock)
+//  3) Sunlit alpine upper ridges / scree (elevMask > 0.58 -> PeakCol)
+float elevMask = saturate((pM.z + 18.0) / 145.0);
+float strataBand = sin(pM.z * 0.14 + nMid * 3.2) * 0.5 + 0.5;
+float3 forestCol = lerp(BaseCol * 0.76, BaseCol * 1.18, saturate(macroMix * 0.75 + 0.15));
+// Derive desaturated weathered stone/limestone color from PeakCol + BaseCol
+float rockLuma = dot(PeakCol, float3(0.299, 0.587, 0.114));
+float3 rockCol = lerp(float3(rockLuma, rockLuma * 0.98, rockLuma * 0.95) * 1.38, PeakCol * 1.25, 0.38);
+rockCol *= lerp(0.78, 1.16, strataBand * 0.65 + ridgeFolds * 0.35);
+
+float rockSlopeMask = smoothstep(0.84, 0.56, slopeUp + (macroMix - 0.5) * 0.16);
+float rockElevMask = smoothstep(0.42, 0.82, elevMask + (ridgeFolds - 0.5) * 0.22);
+float rockMask = saturate(max(rockSlopeMask * 0.92, rockElevMask * 0.78));
+
+float3 ridgeCol = lerp(forestCol, rockCol, rockMask);
+// Crevice/gully ambient darkening vs sunlit ridge crests
+float ridgeShade = lerp(0.68, 1.16, saturate(slopeUp * 0.65 + elevMask * 0.35));
+ridgeCol *= ridgeShade;
 ridgeCol *= lerp(1.0, 0.80, wet * 0.65);
 
 // Open water color (Ise Bay): calm deep-to-horizon coastal gradient
-float3 waterCol = lerp(BaseCol, PeakCol, saturate(macroB * 0.55 + 0.25));
+float3 waterCol = lerp(BaseCol, PeakCol, saturate(nMacro * 0.55 + 0.25));
 waterCol *= lerp(1.0, 0.78, wet * 0.50);
 
 float3 surfCol = lerp(ridgeCol, waterCol, isW);
@@ -157,14 +178,12 @@ float3 surfCol = lerp(ridgeCol, waterCol, isW);
 // Physical Beer-Lambert exponential aerial perspective distance fade coupled to live sky tint
 float safeSpan = max(FadeFull - FadeStart, 0.25);
 float dNorm = saturate((distKm - FadeStart) / safeSpan);
-// Smoothly increase haze opacity slightly in rain/mist without washing out to white
-float effMaxFade = clamp(FadeMax + wet * 0.14, 0.0, 0.78);
-float aerialAlpha = (1.0 - exp(-2.2 * dNorm)) / (1.0 - exp(-2.2)) * effMaxFade;
-// Keep lower valleys slightly hazier than upper mountain silhouettes (realistic inversion layer)
-float heightHaze = lerp(1.10, 0.86, saturate(elevMask));
+float effMaxFade = clamp(FadeMax + wet * 0.14, 0.0, 0.76);
+float aerialAlpha = (1.0 - exp(-2.1 * dNorm)) / (1.0 - exp(-2.1)) * effMaxFade;
+// Keep lower valleys hazier than upper alpine silhouettes (natural atmospheric depth layering)
+float heightHaze = lerp(1.16, 0.74, saturate(elevMask));
 aerialAlpha = saturate(aerialAlpha * heightHaze);
 
-// Modulate regional aerial tint by live MPC SunAndSkyTint (normalized around neutral daytime ~0.50)
 float3 liveSkyRef = max(SkyTint.rgb, float3(0.08, 0.10, 0.13));
 float skyLuma = dot(liveSkyRef, float3(0.2126, 0.7152, 0.0722));
 float3 skyChroma = liveSkyRef / max(skyLuma, 0.08);
@@ -172,7 +191,7 @@ float3 dynamicHaze = HazeCol * lerp(float3(1.0, 1.0, 1.0), skyChroma, 0.68) * cl
 
 float3 finalCol = lerp(surfCol, dynamicHaze, aerialAlpha);
 float finalRough = lerp(
-    clamp(BaseRough - wet * 0.04, 0.86, 0.99),
+    clamp(BaseRough - rockMask * 0.06 - wet * 0.04, 0.82, 0.99),
     clamp(BaseRough + wet * 0.08 + aerialAlpha * 0.14, 0.16, 0.58),
     isW);
 return float4(max(finalCol, 0.0), finalRough);
@@ -185,22 +204,37 @@ return float4(max(finalCol, 0.0), finalRough);
         SkyTint=mpc_sky, Wet=mpc_wet,
     )
 
-    # Smooth ocean swell tangent-space normal strictly for IsWater=1 (flat (0,0,1) on mountain ridges)
+    # Analytical band-limited rock/crag/canopy tangent-space normal for mountain massifs + ocean swell for IsWater=1
     water_norm = make_custom(
-        mat, -420, 260, "Horizon Smooth Water Swell Normal (Zero Concrete Formwork)",
+        mat, -420, 260, "P0-2A Analytical Mountain Crag/Strata Normal & Ocean Swell Normal",
         """
-if (WaterFlag < 0.5)
-{
-    return float3(0.0, 0.0, 1.0);
-}
 float3 pM = Pos * 0.01;
 float distKm = length(Pos - CamPos) * 1.0e-5;
-float t = clamp(WxTime, 0.0, 100000.0);
-// Band-limited distant ocean swell (18 m + 42 m wavelengths -> zero sub-pixel shimmer at 4K)
-float fade = (1.0 - smoothstep(0.6, 2.2, distKm)) * 0.065;
-float w1 = cos(pM.x * 0.34 + pM.y * 0.16 + t * 0.45);
-float w2 = cos(pM.x * 0.14 - pM.y * 0.28 + t * 0.32);
-return normalize(float3((w1 * 0.6 + w2 * 0.4) * fade, (w1 * 0.3 - w2 * 0.7) * fade, 1.0));
+if (WaterFlag >= 0.5)
+{
+    float t = clamp(WxTime, 0.0, 100000.0);
+    float fade = (1.0 - smoothstep(0.6, 2.2, distKm)) * 0.065;
+    float w1 = cos(pM.x * 0.34 + pM.y * 0.16 + t * 0.45);
+    float w2 = cos(pM.x * 0.14 - pM.y * 0.28 + t * 0.32);
+    return normalize(float3((w1 * 0.6 + w2 * 0.4) * fade, (w1 * 0.3 - w2 * 0.7) * fade, 1.0));
+}
+// Band-limited 2-octave analytical terrain crag/ridge derivative normal (zero 4K TSR shimmer!)
+float nFade = (1.0 - smoothstep(0.95, 2.85, distKm)) * 0.42;
+float fineFade = (1.0 - smoothstep(0.55, 1.65, distKm)) * 0.22;
+// Broad rock ribs & forest ridge undulations (~64 m + 28 m wavelengths)
+float kx1 = 0.098; float ky1 = 0.074;
+float ph1 = pM.x * kx1 + pM.y * ky1 + sin(pM.z * 0.11) * 1.4;
+float ph2 = pM.x * (-0.062) + pM.y * 0.118 + cos(pM.z * 0.17) * 1.1;
+float gx = cos(ph1) * kx1 * 6.5 - cos(ph2) * 0.062 * 5.2;
+float gy = cos(ph1) * ky1 * 6.5 + cos(ph2) * 0.118 * 5.2;
+// Finer crag & canopy crown relief (~22 m wavelength)
+float ph3 = pM.x * 0.27 - pM.y * 0.19 + pM.z * 0.31;
+float ph4 = pM.x * 0.16 + pM.y * 0.29 - pM.z * 0.24;
+float fx = cos(ph3) * 0.65 + cos(ph4) * 0.45;
+float fy = -cos(ph3) * 0.45 + cos(ph4) * 0.65;
+float nx = clamp(gx * nFade + fx * fineFade, -0.58, 0.58);
+float ny = clamp(gy * nFade + fy * fineFade, -0.58, 0.58);
+return normalize(float3(nx, ny, 1.0));
 """,
         3, Pos=wpos, CamPos=cpos, WaterFlag=p_water, WxTime=mpc_time,
     )
@@ -227,14 +261,14 @@ def reparent_skyline_instances(master: u.Material) -> None:
     specs = {
         "MI_Arch_SkylineArdennes": {
             "vectors": {
-                "BaseColor": (0.026, 0.052, 0.032, 1.0),
-                "RidgePeakTint": (0.044, 0.070, 0.042, 1.0),
-                "AerialTint": (0.24, 0.31, 0.42, 1.0),
+                "BaseColor": (0.032, 0.062, 0.038, 1.0),
+                "RidgePeakTint": (0.056, 0.084, 0.052, 1.0),
+                "AerialTint": (0.26, 0.33, 0.44, 1.0),
             },
             "scalars": {
-                "AerialFadeStartKm": 0.30,
-                "AerialFadeFullKm": 1.85,
-                "AerialFadeMax": 0.64,
+                "AerialFadeStartKm": 0.34,
+                "AerialFadeFullKm": 2.10,
+                "AerialFadeMax": 0.56,
                 "Roughness": 0.96,
                 "Specular": 0.05,
                 "IsWater": 0.0,
@@ -242,14 +276,14 @@ def reparent_skyline_instances(master: u.Material) -> None:
         },
         "MI_Arch_SkylineSuzukaMtn": {
             "vectors": {
-                "BaseColor": (0.040, 0.066, 0.056, 1.0),
-                "RidgePeakTint": (0.064, 0.088, 0.070, 1.0),
-                "AerialTint": (0.28, 0.35, 0.44, 1.0),
+                "BaseColor": (0.036, 0.064, 0.048, 1.0),
+                "RidgePeakTint": (0.086, 0.102, 0.086, 1.0),
+                "AerialTint": (0.30, 0.38, 0.48, 1.0),
             },
             "scalars": {
-                "AerialFadeStartKm": 0.32,
-                "AerialFadeFullKm": 1.95,
-                "AerialFadeMax": 0.66,
+                "AerialFadeStartKm": 0.35,
+                "AerialFadeFullKm": 2.15,
+                "AerialFadeMax": 0.60,
                 "Roughness": 0.96,
                 "Specular": 0.05,
                 "IsWater": 0.0,
@@ -272,14 +306,29 @@ def reparent_skyline_instances(master: u.Material) -> None:
         },
         "MI_Arch_SkylineBrianza": {
             "vectors": {
-                "BaseColor": (0.046, 0.068, 0.054, 1.0),
-                "RidgePeakTint": (0.072, 0.086, 0.064, 1.0),
-                "AerialTint": (0.34, 0.34, 0.38, 1.0),
+                "BaseColor": (0.040, 0.064, 0.048, 1.0),
+                "RidgePeakTint": (0.098, 0.106, 0.098, 1.0),
+                "AerialTint": (0.34, 0.38, 0.46, 1.0),
             },
             "scalars": {
-                "AerialFadeStartKm": 0.36,
-                "AerialFadeFullKm": 2.10,
-                "AerialFadeMax": 0.58,
+                "AerialFadeStartKm": 0.38,
+                "AerialFadeFullKm": 2.25,
+                "AerialFadeMax": 0.54,
+                "Roughness": 0.96,
+                "Specular": 0.05,
+                "IsWater": 0.0,
+            },
+        },
+        "MI_Arch_SkylineMieHill": {
+            "vectors": {
+                "BaseColor": (0.032, 0.060, 0.036, 1.0),
+                "RidgePeakTint": (0.060, 0.086, 0.056, 1.0),
+                "AerialTint": (0.28, 0.36, 0.46, 1.0),
+            },
+            "scalars": {
+                "AerialFadeStartKm": 0.32,
+                "AerialFadeFullKm": 1.85,
+                "AerialFadeMax": 0.52,
                 "Roughness": 0.96,
                 "Specular": 0.05,
                 "IsWater": 0.0,

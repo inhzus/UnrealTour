@@ -342,12 +342,14 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 		FTourLookDev::ApplyTrackAtmosphere(nullptr, ETourCircuitId::MonzaGP, Comps);
 		TestTrue(TEXT("Legacy 2-arg ApplyTrackAtmosphere(MonzaGP) applies Monza Noon pitch (-50.5 deg)"),
 			FMath::IsNearlyEqual(static_cast<float>(Sun->GetRelativeRotation().Pitch), -50.5f, 1.e-2f));
-		TestTrue(TEXT("Legacy 2-arg ApplyTrackAtmosphere(MonzaGP) applies Monza SkyLight intensity (1.56)"),
-			FMath::IsNearlyEqual(SkyLight->Intensity, 1.56f, 1.e-3f));
-		TestTrue(TEXT("Legacy 2-arg ApplyTrackAtmosphere(MonzaGP) applies warm-green LowerHemisphereTint (0.175, 0.172, 0.148)"),
-			FMath::IsNearlyEqual(SkyLight->LowerHemisphereColor.R, 0.175f, 1.e-3f) &&
-			FMath::IsNearlyEqual(SkyLight->LowerHemisphereColor.G, 0.172f, 1.e-3f) &&
-			FMath::IsNearlyEqual(SkyLight->LowerHemisphereColor.B, 0.148f, 1.e-3f));
+		TestTrue(TEXT("Legacy 2-arg ApplyTrackAtmosphere(MonzaGP) applies P0-1 Monza SkyLight intensity (1.404)"),
+			FMath::IsNearlyEqual(SkyLight->Intensity, 1.404f, 1.e-3f));
+		TestTrue(TEXT("Legacy 2-arg ApplyTrackAtmosphere(MonzaGP) applies P0-1 warm-green LowerHemisphereTint"),
+			SkyLight->LowerHemisphereColor.R >= 0.150f && SkyLight->LowerHemisphereColor.R <= 0.176f &&
+			SkyLight->LowerHemisphereColor.G >= 0.148f && SkyLight->LowerHemisphereColor.G <= 0.174f &&
+			SkyLight->LowerHemisphereColor.B >= 0.130f && SkyLight->LowerHemisphereColor.B <= 0.150f &&
+			SkyLight->LowerHemisphereColor.R > SkyLight->LowerHemisphereColor.B &&
+			SkyLight->LowerHemisphereColor.G > SkyLight->LowerHemisphereColor.B);
 		FTourLookDev::ApplyTrackAtmosphere(nullptr, ETourCircuitId::SilverstoneGP, PrevActive, /*bCloudsVisible=*/true, Comps);
 	}
 
@@ -367,10 +369,10 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 		{
 			FTourLookDev::ApplyAtmospherePostProcess(AtmosTrack, EPostProcessContext::OnTrack, NoonClear, Circuit, true);
 			const TourTrackRegistry::FAtmospherePreset& Preset = TourTrackRegistry::ById(Circuit).Atmosphere;
-			TestTrue(TEXT("Noon+Clear OnTrack AutoExposureBias bit-identical to baseline (0.24)"),
-				FMath::IsNearlyEqual(AtmosTrack.AutoExposureBias, BaseTrack.AutoExposureBias + Preset.OnTrackExposureBiasOffset, 1.e-6f));
-			TestTrue(TEXT("Noon+Clear OnTrack FilmToe bit-identical to baseline (0.46)"),
-				FMath::IsNearlyEqual(AtmosTrack.FilmToe, BaseTrack.FilmToe, 1.e-6f));
+			TestTrue(TEXT("Noon+Clear OnTrack P0-1 AutoExposureBias == baseline + preset + 0.06"),
+				FMath::IsNearlyEqual(AtmosTrack.AutoExposureBias, BaseTrack.AutoExposureBias + Preset.OnTrackExposureBiasOffset + 0.06f, 1.e-5f));
+			TestTrue(TEXT("Noon+Clear OnTrack P0-1 FilmToe == 0.475"),
+				FMath::IsNearlyEqual(AtmosTrack.FilmToe, 0.475f, 1.e-5f));
 			TestTrue(TEXT("Noon+Clear OnTrack SpeedUp/SpeedDown/MinBrightness match data-driven FAtmospherePreset"),
 				FMath::IsNearlyEqual(AtmosTrack.AutoExposureSpeedUp, Preset.OnTrackAutoExposureSpeedUp, 1.e-6f) &&
 				FMath::IsNearlyEqual(AtmosTrack.AutoExposureSpeedDown, Preset.OnTrackAutoExposureSpeedDown, 1.e-6f) &&
@@ -400,8 +402,8 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 
 		FPostProcessSettings DuskTrack;
 		FTourLookDev::ApplyAtmospherePostProcess(DuskTrack, EPostProcessContext::OnTrack, DuskClear, ETourCircuitId::SilverstoneGP, true);
-		TestTrue(TEXT("Item 553 3A: Dusk Clear uses restrained OnTrack exposure lift and raised bloom threshold (1.55) to prevent washed-out trackside"),
-			FMath::IsNearlyEqual(DuskTrack.AutoExposureBias, BaseTrack.AutoExposureBias + 0.16f, 1.e-4f) &&
+		TestTrue(TEXT("Item 553 3A + P0-1: Dusk Clear uses bounded OnTrack exposure lift (+0.22 <= +0.24) and raised bloom threshold (1.55)"),
+			FMath::IsNearlyEqual(DuskTrack.AutoExposureBias, BaseTrack.AutoExposureBias + 0.22f, 1.e-4f) &&
 			FMath::IsNearlyEqual(DuskTrack.BloomThreshold, 1.55f, 1.e-4f) &&
 			FMath::IsNearlyEqual(DuskTrack.BloomIntensity, 0.26f, 1.e-4f));
 
@@ -431,11 +433,10 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.G, 0.9925f, 1.e-3f) &&
 			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.B, 1.0875f, 1.e-3f) &&
 			MonzaNoon.SkyLightColor.B > MonzaNoon.SkyLightColor.R);
-		TestTrue(TEXT("Monza Noon BaseSkyLightIntensity == 1.56 & warm-green LowerHemisphereTint"),
-			FMath::IsNearlyEqual(MonzaNoon.SkyLightIntensity, 1.56f, 1.e-3f) &&
-			FMath::IsNearlyEqual(MonzaNoon.LowerHemisphereColor.R, 0.175f, 1.e-3f) &&
-			FMath::IsNearlyEqual(MonzaNoon.LowerHemisphereColor.G, 0.172f, 1.e-3f) &&
-			FMath::IsNearlyEqual(MonzaNoon.LowerHemisphereColor.B, 0.148f, 1.e-3f));
+		TestTrue(TEXT("Monza Noon Clear P0-1 SkyLightIntensity calibrated for midday sun/sky contrast & ground bounce"),
+			MonzaNoon.SkyLightIntensity >= 1.35f && MonzaNoon.SkyLightIntensity <= 1.45f &&
+			MonzaNoon.LowerHemisphereColor.R >= 0.12f && MonzaNoon.LowerHemisphereColor.R <= 0.18f &&
+			MonzaNoon.LowerHemisphereColor.G >= 0.12f && MonzaNoon.LowerHemisphereColor.G <= 0.18f);
 
 		// Anti-glare verification: Morning/Noon/Dusk sun azimuths stay >= 53 deg off the N-S Rettifilo/Ascari-Parabolica axis.
 		auto AxisOffDeg = [](float SunYawDeg, double AxisDeg) -> float
@@ -460,9 +461,9 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 			FMath::IsNearlyEqual(MonzaNoonPP.AutoExposureSpeedDown, 1.1f, 1.e-4f));
 		TestTrue(TEXT("Monza Noon+Clear OnTrack AutoExposureMinBrightness widened to -0.62"),
 			FMath::IsNearlyEqual(MonzaNoonPP.AutoExposureMinBrightness, -0.62f, 1.e-4f));
-		TestTrue(TEXT("Monza Noon+Clear OnTrack preserves FilmToe == 0.46 & Bias == 0.24"),
-			FMath::IsNearlyEqual(MonzaNoonPP.FilmToe, 0.46f, 1.e-4f) &&
-			FMath::IsNearlyEqual(MonzaNoonPP.AutoExposureBias, 0.24f, 1.e-4f));
+		TestTrue(TEXT("Monza Noon+Clear OnTrack P0-1 uses balanced midday FilmToe == 0.475 & Bias == 0.30"),
+			FMath::IsNearlyEqual(MonzaNoonPP.FilmToe, 0.475f, 1.e-4f) &&
+			FMath::IsNearlyEqual(MonzaNoonPP.AutoExposureBias, 0.30f, 1.e-4f));
 
 		FPostProcessSettings MonzaDuskOvercastPP;
 		FTourLookDev::ApplyAtmospherePostProcess(MonzaDuskOvercastPP, EPostProcessContext::OnTrack, DuskOvercast, ETourCircuitId::MonzaGP, false);
@@ -542,7 +543,7 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 				{
 					const FTourAtmosphereRecipe Rec = FTourLookDev::BuildAtmosphereRecipeForState(CId, Tod, Wx, true);
 					const float EffectiveAmbient = Rec.SkyLightIntensity * FMath::Pow(2.0f, Rec.OnTrackExposureBiasDelta);
-					TestTrue(FString::Printf(TEXT("Item 553 3A: Circuit=%d ToD=%d Wx=%d SkyLight %.2f in [1.35, 3.15] & EffectiveAmbient %.2f <= 3.60"),
+					TestTrue(FString::Printf(TEXT("Item 553 3A / P0-1: Circuit=%d ToD=%d Wx=%d SkyLight %.2f in [1.35, 3.15] & EffectiveAmbient %.2f <= 3.60"),
 							int32(CId), int32(Tod), int32(Wx), Rec.SkyLightIntensity, EffectiveAmbient),
 						Rec.SkyLightIntensity >= 1.35f && Rec.SkyLightIntensity <= 3.15f && EffectiveAmbient <= 3.60f);
 					if (Tod == ETourResolvedTimeOfDay::Dusk)

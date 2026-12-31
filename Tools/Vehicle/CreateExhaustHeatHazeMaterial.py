@@ -111,8 +111,11 @@ float w1 = sin(u * 19.0 - t * 14.5 + v * 5.2 + seed) * cos(v * 9.5 + u * 8.0 - t
 float w2 = sin(u * 37.0 - t * 23.0 - v * 13.0 + seed * 1.7);
 float wave = 0.62 * w1 + 0.38 * w2;
 
-float ior = 1.0 + wave * strength * mask * 0.022;
-float op = clamp(0.0020 * mask * strength, 0.0, 0.01);
+// P0-3 fix: keep IOR strictly >= 1.0 with subtle physical micro-shimmer (+0.0032 vs +/-0.022)
+// so side-exit exhaust refraction (BMW M4 GT3 FR wheel arch) never tears black underbody pixels
+// across adjacent tires or triggers grazing-angle total-internal-reflection speckles.
+float ior = 1.0 + saturate(wave * 0.5 + 0.5) * strength * mask * 0.0032;
+float op = clamp(0.0012 * mask * strength, 0.0, 0.006);
 return float2(op, ior);
 """
 

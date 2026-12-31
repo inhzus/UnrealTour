@@ -197,12 +197,35 @@ namespace TourRadiometry
 	// =========================================================================
 	// 4. UE 5.9 Local Exposure Spatial Tone Mapping Constants
 	// =========================================================================
-	inline constexpr float OnTrackLocalExposureHighlightContrast  = 0.84f; // preserves sunset sky & bright concrete rolloff
-	inline constexpr float OnTrackLocalExposureShadowContrast     = 0.84f; // lifts rear diffusers, wheel arches & tree tunnels
-	inline constexpr float DuskLocalExposureShadowContrast        = 0.78f; // deeper shadow recovery at Dusk (prevents p5<5 crush)
+	inline constexpr float OnTrackLocalExposureHighlightContrast  = 0.84f; // preserves sunset sky & bright concrete rolloff (Cloudy/Overcast/Rain)
+	inline constexpr float OnTrackLocalExposureShadowContrast     = 0.84f; // lifts rear diffusers, wheel arches & tree tunnels (Cloudy/Overcast/Rain)
+	inline constexpr float ClearNoonLocalExposureHighlightContrast = 0.95f; // P0-1: unlocks photographic midday highlight punch (p95 ~ 205-230, <0.2% clip)
+	inline constexpr float ClearNoonLocalExposureShadowContrast    = 0.86f; // P0-1: preserves grounded midday shadows without crushing tree/underbody detail
+	inline constexpr float DuskLocalExposureShadowContrast        = 0.66f; // P0-1: stronger local shadow recovery at Dusk (prevents p5<5 diffuser crush)
 	inline constexpr float RainLocalExposureShadowContrast        = 0.82f; // preserves wet tarmac detail without gray mud
 	inline constexpr float OnTrackLocalExposureBlurredLumaBlend   = 0.60f;
 	inline constexpr float OnTrackLocalExposureDetailStrength     = 1.00f;
+
+	// P0-1: Continuous solar-elevation visibility gate for dry-tarmac ground-projecting headlamp beams.
+	// Above +8 deg (golden hour / sunlit Dusk), dry tarmac luminance (~2,000-4,000 nits) overpowers real
+	// automotive low-beam pools; headlamp lens DRLs stay lit while ground SpotLights attenuate smoothly,
+	// ramping to 100% below +2 deg civil twilight. Wet/rain surfaces bypass this gate completely.
+	inline float ComputeDryHeadlightGroundGate(float SolarElevationDeg)
+	{
+		const float Elev = FMath::IsFinite(SolarElevationDeg) ? SolarElevationDeg : 9.5f;
+		const float T = FMath::Clamp((12.0f - Elev) / 10.0f, 0.0f, 1.0f);
+		const float Smooth = T * T * (3.0f - 2.0f * T);
+		return FMath::Lerp(0.05f, 1.0f, Smooth * T);
+	}
+
+	// P0-1: Smooth low-sun attenuation for dry-track M_ContactAO decal so long Dusk VSM shadows
+	// and ContactAO never double-darken rear diffusers/underbodies into pure black (p5 < 5).
+	inline float ComputeDryContactAOSolarScale(float SolarElevationDeg)
+	{
+		const float Elev = FMath::IsFinite(SolarElevationDeg) ? SolarElevationDeg : 48.0f;
+		const float T = FMath::Clamp((Elev - 4.0f) / 14.0f, 0.0f, 1.0f);
+		return FMath::Lerp(0.55f, 1.0f, T);
+	}
 
 	inline constexpr float ShowroomLocalExposureHighlightContrast = 0.94f; // subtle highlight guard (preserves 0% clip)
 	inline constexpr float ShowroomLocalExposureShadowContrast    = 0.94f; // retains deep wheel-arch & basalt studio contrast

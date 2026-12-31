@@ -731,25 +731,69 @@ def build_skyline_far_tree_wall() -> ArchMeshBuilder:
     return b
 
 
+def _mie_hash2(ix: int, iy: int, seed: int) -> float:
+    h = (ix * 374761393 + iy * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    h = (h ^ (h >> 16)) & 0xFFFFFFFF
+    return (h & 0x00FFFFFF) / float(0x01000000)
+
+
+def _mie_vnoise(x: float, y: float, seed: int) -> float:
+    ix, iy = math.floor(x), math.floor(y)
+    fx, fy = x - ix, y - iy
+    fx = fx * fx * (3.0 - 2.0 * fx)
+    fy = fy * fy * (3.0 - 2.0 * fy)
+    a = _mie_hash2(ix, iy, seed) + (_mie_hash2(ix + 1, iy, seed) - _mie_hash2(ix, iy, seed)) * fx
+    b = _mie_hash2(ix, iy + 1, seed) + (_mie_hash2(ix + 1, iy + 1, seed) - _mie_hash2(ix, iy + 1, seed)) * fx
+    return a + (b - a) * fy
+
+
+def _mie_ridged(x: float, y: float, seed: int, octaves: int = 4) -> float:
+    val, amp, freq, weight, norm = 0.0, 0.55, 1.0, 1.0, 0.0
+    for oi in range(octaves):
+        rx = x * freq * 0.80 - y * freq * 0.60
+        ry = x * freq * 0.60 + y * freq * 0.80
+        n = _mie_vnoise(rx + oi * 15.7, ry + oi * 27.3, seed + oi * 179)
+        sig = (1.0 - abs(n * 2.0 - 1.0)) ** 2 * weight
+        weight = max(0.22, min(1.0, sig * 1.9))
+        val += sig * amp
+        norm += amp
+        freq *= 2.05
+        amp *= 0.48
+    return val / max(norm, 1e-6)
+
+
 def build_skyline_mie_hill() -> ArchMeshBuilder:
-    """380 m wide x 42 m tall broad gentle rolling Mie Prefecture distant mountain ridge
-    for Suzuka outer skyline sealing (gentle slopes, zero cones, < 300 tris!)."""
+    """P0-2A: Nanite-enabled eroded multi-octave forested Mie Prefecture foothill range
+    (~6,000 tris, asymmetric wooded spurs & gullies, sunk skirt eliminating horizon seams)."""
     b = ArchMeshBuilder("SM_ArchKit_Skyline_MieHill")
-    nx, ny = 20, 7
-    w, d, h = 38000.0, 12000.0, 4200.0
+    nx, ny = 76, 40
+    w, d, h = 54000.0, 22000.0, 5800.0
+    skirt_z = -2400.0
+    peaks = [(-0.58, 0.72, 0.30), (-0.10, 0.96, 0.34), (+0.42, 0.84, 0.32)]
     grid: list[list[tuple[float, float, float]]] = []
     for iy in range(ny):
-        vy = (iy / float(ny - 1)) * 2.0 - 1.0  # -1..+1
+        vy = (iy / float(ny - 1)) * 2.0 - 1.0
         row = []
         for ix in range(nx):
-            ux = (ix / float(nx - 1)) * 2.0 - 1.0  # -1..+1
+            ux = (ix / float(nx - 1)) * 2.0 - 1.0
             px = ux * (w * 0.5)
             py = vy * (d * 0.5)
-            env_x = max(0.0, 1.0 - ux * ux) ** 1.05
-            env_y = max(0.0, 1.0 - vy * vy) ** 1.15
-            # Broad multi-peak undulating mountain ridge silhouette (NO sharp cones!)
-            ridge = 0.66 + 0.20 * math.sin(ux * 4.2 + 0.7) + 0.14 * math.cos(ux * 8.3 - vy * 1.1) + 0.08 * math.sin(ux * 13.5)
-            pz = -600.0 + (h + 600.0) * env_x * env_y * ridge
+            spine_y = 0.16 * math.sin(ux * 3.1 + 0.9) + 0.08 * math.cos(ux * 6.2 - 0.5)
+            env_x = max(0.0, 1.0 - (ux * ux) ** 1.35) ** 0.75
+            dy = (vy - spine_y) / max(0.45, 1.0 - abs(spine_y) * 0.45)
+            env_y = max(0.0, 1.0 - min(1.0, dy * dy)) ** 0.92
+            sky = 0.28
+            for pcx, ph, pw in peaks:
+                dd = (ux - pcx) / pw
+                sky = max(sky, ph * math.exp(-dd * dd * 1.10))
+            ridge_n = _mie_ridged(ux * 3.0, vy * 2.4, 41201, octaves=4)
+            gully_n = _mie_ridged(ux * 6.8, abs(vy - spine_y) * 2.0, 41999, octaves=3)
+            flank = max(0.0, min(1.0, abs(vy - spine_y) * 2.2)) * env_x * env_y
+            relief = max(0.0, sky * (0.70 + 0.30 * ridge_n) + (ridge_n - 0.38) * 0.44 - (1.0 - gully_n) * 0.26 * flank)
+            pz = skirt_z + (h - skirt_z) * env_x * env_y * relief
+            if ix == 0 or ix == nx - 1 or iy == 0 or iy == ny - 1:
+                pz = skirt_z
             row.append((px, py, pz))
         grid.append(row)
     acc = [[[0.0, 0.0, 0.0] for _ in range(nx)] for _ in range(ny)]

@@ -30,10 +30,13 @@ namespace TourVehiclePbr
     inline constexpr float EpicLumenMaxRoughnessRef = 0.36f;
 
     // 3 physical automotive finish classes (replaces 12 arbitrary per-paint literals).
-    inline constexpr float GlossCoatWeight = 0.85f;
-    inline constexpr float GlossCoatRoughness = 0.065f;       // Measured urethane clearcoat micro-orange-peel
-    inline constexpr float RaceVinylCoatWeight = 0.78f;
-    inline constexpr float RaceVinylCoatRoughness = 0.080f;   // Motorsport race livery vinyl/clearcoat
+    // P0-3: Crisp wet-lacquer automotive urethane clearcoat (0.025) & race vinyl gloss (0.042)
+    // paired with decoupled clearcoat Specular AA so curved panels stay strictly below Epic
+    // RadianceCache.MinRoughness (0.18) while SatinMagno & AutoclaveCarbon remain > 0.36.
+    inline constexpr float GlossCoatWeight = 0.88f;
+    inline constexpr float GlossCoatRoughness = 0.025f;       // Wet-lacquer automotive urethane clearcoat
+    inline constexpr float RaceVinylCoatWeight = 0.80f;
+    inline constexpr float RaceVinylCoatRoughness = 0.042f;   // Motorsport race livery gloss wrap/clearcoat
     inline constexpr float SatinMagnoCoatWeight = 0.25f;
     inline constexpr float SatinMagnoCoatRoughness = 0.38f;   // True satin/matte clearcoat (> Epic 0.36 clamp)
 
@@ -50,8 +53,10 @@ namespace TourVehiclePbr
     inline constexpr float WaterFilmTargetRoughness = 0.04f;  // Continuous dielectric water film roughness
 
     // Shared Tokuyoshi & Kaplanyan (2019) screen-space geometric Specular AA parameters.
-    inline constexpr float SpecularAAKappa = 0.50f;           // Half-pixel filter variance
-    inline constexpr float SpecularAATauMax = 0.18f;          // Variance clamp
+    inline constexpr float SpecularAAKappa = 0.50f;           // Half-pixel filter variance (basecoat & satin)
+    inline constexpr float SpecularAATauMax = 0.18f;          // Variance clamp (basecoat & satin)
+    inline constexpr float ClearCoatAAScale = 0.26f;          // P0-3: decoupled smooth lacquer coat AA scale
+    inline constexpr float ClearCoatAATauMax = 0.014f;        // P0-3: keeps curved clearcoat <= 0.125 (< 0.18 RadianceCache)
 
     // Physical automotive aluminized convex side-mirror reflectance (~78-84% after soda-lime glass attenuation).
     inline constexpr FLinearColor MirrorReflectanceTint = FLinearColor(0.78f, 0.82f, 0.84f, 1.0f);

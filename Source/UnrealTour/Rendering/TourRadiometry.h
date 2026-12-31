@@ -195,36 +195,43 @@ namespace TourRadiometry
 	}
 
 	// =========================================================================
-	// 4. UE 5.9 Local Exposure Spatial Tone Mapping Constants
+	// 4. UE 5.9 Local Exposure Spatial Tone Mapping Constants (Hybrid P0-1)
 	// =========================================================================
-	inline constexpr float OnTrackLocalExposureHighlightContrast  = 0.84f; // preserves sunset sky & bright concrete rolloff (Cloudy/Overcast/Rain)
-	inline constexpr float OnTrackLocalExposureShadowContrast     = 0.84f; // lifts rear diffusers, wheel arches & tree tunnels (Cloudy/Overcast/Rain)
-	inline constexpr float ClearNoonLocalExposureHighlightContrast = 0.95f; // P0-1: unlocks photographic midday highlight punch (p95 ~ 205-230, <0.2% clip)
-	inline constexpr float ClearNoonLocalExposureShadowContrast    = 0.86f; // P0-1: preserves grounded midday shadows without crushing tree/underbody detail
-	inline constexpr float DuskLocalExposureShadowContrast        = 0.66f; // P0-1: stronger local shadow recovery at Dusk (prevents p5<5 diffuser crush)
+	// Asymmetric Local Exposure: Noon relaxes highlight/shadow compression (0.94/0.92) so clear midday
+	// sunlit tarmac lines, kerbs, and car specular peaks reach p95 ~205-230 with deep cool shadows;
+	// Dusk applies deeper localized shadow recovery (0.72) with wider luma blend (0.70) to rescue crushed
+	// rear diffusers without flattening golden-hour sky highlights.
+	inline constexpr float OnTrackLocalExposureHighlightContrast  = 0.94f;
+	inline constexpr float OnTrackLocalExposureShadowContrast     = 0.92f;
+	inline constexpr float DuskLocalExposureHighlightContrast     = 0.90f;
+	inline constexpr float DuskLocalExposureShadowContrast        = 0.72f;
+	inline constexpr float DuskLocalExposureBlurredLumaBlend      = 0.70f;
 	inline constexpr float RainLocalExposureShadowContrast        = 0.82f; // preserves wet tarmac detail without gray mud
 	inline constexpr float OnTrackLocalExposureBlurredLumaBlend   = 0.60f;
 	inline constexpr float OnTrackLocalExposureDetailStrength     = 1.00f;
 
-	// P0-1: Continuous solar-elevation visibility gate for dry-tarmac ground-projecting headlamp beams.
-	// Above +8 deg (golden hour / sunlit Dusk), dry tarmac luminance (~2,000-4,000 nits) overpowers real
-	// automotive low-beam pools; headlamp lens DRLs stay lit while ground SpotLights attenuate smoothly,
-	// ramping to 100% below +2 deg civil twilight. Wet/rain surfaces bypass this gate completely.
-	inline float ComputeDryHeadlightGroundGate(float SolarElevationDeg)
+	// Hybrid P0-1: Physically gate dry-weather headlamp tarmac SpotLight throw by solar elevation.
+	// When the sun is still +9..+10.5 deg above the horizon in sunlit golden-hour Dusk, LED headlamp lenses
+	// glow cleanly while ground-cone throw attenuates ~88% (zero artificial white ovals on sunlit asphalt).
+	// Below +4 deg twilight or on wet/rainy surfaces, full endurance low-beam candelas remain active.
+	inline float ComputeDryHeadlightSolarAtten(float SolarElevationDeg)
 	{
 		const float Elev = FMath::IsFinite(SolarElevationDeg) ? SolarElevationDeg : 9.5f;
-		const float T = FMath::Clamp((12.0f - Elev) / 10.0f, 0.0f, 1.0f);
-		const float Smooth = T * T * (3.0f - 2.0f * T);
-		return FMath::Lerp(0.05f, 1.0f, Smooth * T);
+		return FMath::Lerp(1.0f, 0.12f, FMath::SmoothStep(3.5f, 8.5f, Elev));
 	}
 
-	// P0-1: Smooth low-sun attenuation for dry-track M_ContactAO decal so long Dusk VSM shadows
-	// and ContactAO never double-darken rear diffusers/underbodies into pure black (p5 < 5).
-	inline float ComputeDryContactAOSolarScale(float SolarElevationDeg)
+	// Hybrid P0-1: Soften dry-Dusk M_ContactAO peak opacity at low solar elevation (+6..+15 deg)
+	// so BaseColor darkening never stacks with dark VSM shadows to crush rear diffusers to p5 <= 3.
+	// Preserves exact 1.0 in Noon, Morning, Showroom, and all Wet/Rain conditions.
+	inline float ComputeDryDuskContactAOScale(float SolarElevationDeg, float GlobalWetness)
 	{
+		if (GlobalWetness > 0.08f)
+		{
+			return 1.0f;
+		}
 		const float Elev = FMath::IsFinite(SolarElevationDeg) ? SolarElevationDeg : 48.0f;
-		const float T = FMath::Clamp((Elev - 4.0f) / 14.0f, 0.0f, 1.0f);
-		return FMath::Lerp(0.55f, 1.0f, T);
+		const float DuskZone = 1.0f - FMath::SmoothStep(8.0f, 16.0f, Elev);
+		return FMath::Lerp(1.0f, 0.58f, DuskZone);
 	}
 
 	inline constexpr float ShowroomLocalExposureHighlightContrast = 0.94f; // subtle highlight guard (preserves 0% clip)

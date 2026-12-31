@@ -480,11 +480,11 @@ if (Grime > 1e-4 && isMirrorChrome < 0.5)
     outCoatR = clamp(outCoatR + grimeMask * 0.10, {vpbr.WATER_FILM_TARGET_ROUGHNESS:.2f}, {vpbr.AUTOCLAVE_CARBON_MAX_ROUGHNESS:.2f});
 }}
 
-// P0-3: Decoupled Tokuyoshi-Kaplanyan Specular AA — full variance on metallic basecoat & satin
-// finishes (>= 0.25), tightly capped variance on smooth gloss clearcoat (< 0.25) so curved fenders
-// stay strictly <= 0.125 (< Epic RadianceCache.MinRoughness 0.18) on crisp HWRT HitLighting.
+// Hybrid P0-3 (Contender B): Decoupled Tokuyoshi-Kaplanyan Specular AA — full aaVar on metallic
+// basecoat & satin finishes (>= 0.25), tightly capped aaVarCoat (min(nVar * 0.12, 0.0080)) on
+// smooth gloss clearcoat (< 0.25) so curved GT3 bodywork stays <= ~0.096 (< Epic RadianceCache 0.18).
 outRough = sqrt(saturate(outRough * outRough + aaVar));
-float coatAA = (outCoatR < 0.25) ? min(aaVar * {vpbr.CLEARCOAT_AA_SCALE:.2f}, {vpbr.CLEARCOAT_AA_TAU_MAX:.3f}) : aaVar;
+float coatAA = (outCoatR < 0.25) ? aaVarCoat : aaVar;
 outCoatR = sqrt(saturate(outCoatR * outCoatR + coatAA));
 
 return float4(outMetal, outRough, outCoat, outCoatR);
@@ -537,19 +537,20 @@ return float4(outMetal, outRough, outCoat, outCoatR);
 
 
 def build_grille_masked_material(spec):
-    """Visuals 3.0 Wave 2 + P0-3: Dedicated lean BLEND_MASKED + two_sided=True material for split GT3
-    grille/vent cutouts. Reads de-decaled T_<Prefix>_BODY_CleanBase for BaseColor (eliminating Rexy
-    emerald-green bleed on repainted Porsche 992 GT3 R rear deck vents!) while preserving full 2K
-    BaseColorTex.A alpha cutout and satin roughness >= 0.42 (> Epic 0.36 clamp)."""
+    """Visuals 3.0 Wave 2 + Hybrid P0-3 (Contender B): Dedicated lean BLEND_MASKED + two_sided=True
+    material for split GT3 grille cutouts WITH PaintMask/CleanBase Repaint support (eliminates
+    Porsche 992 GT3 R Rexy emerald-green paint bleed on both rear deck vent and front bumper grille
+    when repainted to FactoryPaint / MinimalistStripe!) while preserving matte roughness >= 0.42."""
     dest = spec["dest"]
     prefix = spec["prefix"]
     mat_name = f"M_{prefix}_GrilleMasked"
     mat_path = f"{dest}/{mat_name}"
 
     base_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_BaseColor")
-    clean_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_CleanBase")
     mr_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_MetallicRoughness")
     nrm_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_Normal")
+    pmask_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_PaintMask")
+    cbase_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_CleanBase")
     assert base_tex and mr_tex and nrm_tex, f"Missing existing BODY textures for {prefix}"
 
     mat = assets.load_asset(mat_path) if assets.does_asset_exist(mat_path) else asset_tools.create_asset(
@@ -562,38 +563,57 @@ def build_grille_masked_material(spec):
     mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
 
     multi_uv = spec["multi_uv"]
-    base = tex_param(mat, "BaseColorTex", base_tex, 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -600, -340)
-    clean_base = tex_param(
-        mat, "CleanBaseTex", clean_tex if clean_tex is not None else base_tex,
-        0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -600, -140,
-    )
-    mr = tex_param(mat, "MRTex", mr_tex, 1 if multi_uv else 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -600, 120)
-    nrm = tex_param(mat, "NormalTex", nrm_tex, 2 if multi_uv else 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -600, 380)
-    ao_node = tex_param(mat, "AOTex", mr_tex, 3, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -600, 620) if multi_uv else mr
+    base = tex_param(mat, "BaseColorTex", base_tex, 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -900, -400)
+    mr = tex_param(mat, "MRTex", mr_tex, 1 if multi_uv else 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -900, -100)
+    nrm = tex_param(mat, "NormalTex", nrm_tex, 2 if multi_uv else 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -900, 200)
+    ao_node = tex_param(mat, "AOTex", mr_tex, 3, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -900, 460) if multi_uv else mr
 
-    # Neutral dark motorsport vent/mesh color (zero livery paint bleed!) + satin roughness floor >= 0.42
-    grille_col = custom(
-        mat, -240, -180, "P0-3 Neutral de-decaled grille/vent color (zero Rexy green bleed)",
-        """
-float luma = dot(CleanRGB, float3(0.299, 0.587, 0.114));
-float3 neutral = float3(luma, luma, luma);
-return saturate(lerp(neutral, CleanRGB, 0.25) * 0.72);
+    if pmask_tex and cbase_tex:
+        pmask = tex_param(mat, "PaintMaskTex", pmask_tex, 0, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, -900, 740)
+        cbase = tex_param(mat, "CleanBaseTex", cbase_tex, 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -900, 1020)
+        repaint = scalar(mat, "Repaint", 0.0, -900, -760)
+        color = expression(mat, "VectorParameter", -900, -680, parameter_name="Color", default_value=u.LinearColor(1, 1, 1, 1))
+        accent_color = expression(mat, "VectorParameter", -900, -560, parameter_name="AccentColor", default_value=u.LinearColor(0.02, 0.02, 0.02, 1))
+        accent_strength = scalar(mat, "AccentStrength", 0.0, -640, -760)
+        grille_col = custom(
+            mat, -320, -420, "Hybrid P0-3 Repaint-Aware GrilleMasked BaseColor (Zero Livery Bleed)",
+            """
+float rp = saturate(Repaint);
+if (rp < 0.01) return HeroBase;
+float rPaint = saturate(PMask.r);
+float gCarbon = saturate(PMask.g);
+float bAccent = saturate(PMask.b * saturate(AccentStr));
+// Dark neutral charcoal/anodized mesh for grille openings; painted surround matches active FactoryPaint cleanly!
+float3 pigment = lerp(PaintCol, AccentCol, bAccent) * lerp(0.68, 1.0, saturate(AO));
+float3 meshCol = float3(0.022, 0.024, 0.028) * lerp(0.55, 1.0, saturate(AO));
+float3 cleanCol = lerp(meshCol, pigment, rPaint * (1.0 - gCarbon));
+return lerp(HeroBase, cleanCol, rp);
 """,
-        3, CleanRGB=(clean_base, "RGB"),
-    )
+            3,
+            HeroBase=(base, "RGB"),
+            PMask=(pmask, "RGB"),
+            Repaint=repaint,
+            PaintCol=(color, ""),
+            AccentCol=(accent_color, ""),
+            AccentStr=accent_strength,
+            AO=(ao_node, "R"),
+        )
+        output(grille_col, "BASE_COLOR")
+    else:
+        output(base, "BASE_COLOR", "RGB")
+
     grille_rough = expression(mat, "Max", -240, 120)
     wire(mr, grille_rough, "A", "G")
     wire(expression(mat, "Constant", -420, 210, r=0.42), grille_rough, "B")
 
-    output(grille_col, "BASE_COLOR")
-    output(expression(mat, "Constant", -240, 20, r=0.08), "METALLIC")
+    output(mr, "METALLIC", "B")
     output(grille_rough, "ROUGHNESS")
     output(ao_node, "AMBIENT_OCCLUSION", "R")
     output(nrm, "NORMAL", "RGB")
     output(base, "OPACITY_MASK", "A")
 
     assert assets.save_loaded_asset(mat, False), f"Failed saving {mat_path}"
-    u.log(f"[WaveBMat] Saved split masked grille material {mat_path}")
+    u.log(f"[WaveBMat] Saved repaint-aware split masked grille material {mat_path}")
 
     # Create sibling UMaterialInstanceConstant (MI_*_GrilleMasked) so every GT3 shell slot binds an MI
     mi_name = f"MI_{prefix}_GrilleMasked"
@@ -602,6 +622,10 @@ return saturate(lerp(neutral, CleanRGB, 0.25) * 0.72);
         mi_name, dest, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew()
     )
     lib.set_material_instance_parent(mi, mat)
+    if pmask_tex and cbase_tex:
+        lib.set_material_instance_texture_parameter_value(mi, "PaintMaskTex", pmask_tex)
+        lib.set_material_instance_texture_parameter_value(mi, "CleanBaseTex", cbase_tex)
+    lib.update_material_instance(mi)
     assert assets.save_loaded_asset(mi, False), f"Failed saving {mi_path}"
     u.log(f"[WaveBMat] Saved split masked grille MI {mi_path}")
     return mat

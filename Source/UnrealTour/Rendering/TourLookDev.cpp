@@ -339,6 +339,7 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 		Sun->OcclusionMaskDarkness = 0.08f;
 		Sun->bCastCloudShadows = true;
 		Sun->CloudShadowStrength = 0.30f;
+		Sun->CloudShadowOnSurfaceStrength = 0.0f;
 	}
 
 	if (Atmosphere)
@@ -530,8 +531,6 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::LerpAtmosphereRecipe(
 	R.ShowcaseExposureBiasDelta = FMath::Lerp(A.ShowcaseExposureBiasDelta, B.ShowcaseExposureBiasDelta, T);
 	R.OnTrackAutoExposureMinBrightness = FMath::Lerp(A.OnTrackAutoExposureMinBrightness, B.OnTrackAutoExposureMinBrightness, T);
 	R.OnTrackFilmToe            = FMath::Lerp(A.OnTrackFilmToe, B.OnTrackFilmToe, T);
-	R.OnTrackFilmSlope          = FMath::Lerp(A.OnTrackFilmSlope, B.OnTrackFilmSlope, T);
-	R.OnTrackFilmShoulder       = FMath::Lerp(A.OnTrackFilmShoulder, B.OnTrackFilmShoulder, T);
 	R.OnTrackBloomThreshold     = FMath::Lerp(A.OnTrackBloomThreshold, B.OnTrackBloomThreshold, T);
 	R.OnTrackBloomIntensity     = FMath::Lerp(A.OnTrackBloomIntensity, B.OnTrackBloomIntensity, T);
 	R.OnTrackBloomSizeScale     = FMath::Lerp(A.OnTrackBloomSizeScale, B.OnTrackBloomSizeScale, T);
@@ -654,24 +653,24 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		case ETourResolvedTimeOfDay::Morning:
 			switch (Wx)
 			{
-			case ETourResolvedWeatherState::Clear:     TableBase = 1.65f; break;
+			case ETourResolvedWeatherState::Clear:     TableBase = 1.45f; break;
 			case ETourResolvedWeatherState::Cloudy:    TableBase = 1.85f; break;
 			case ETourResolvedWeatherState::Overcast:  TableBase = 2.20f; break;
 			case ETourResolvedWeatherState::LightRain: TableBase = 2.50f; break;
 			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.85f; break;
-			default:                                   TableBase = 1.65f; break;
+			default:                                   TableBase = 1.45f; break;
 			}
 			break;
 
 		case ETourResolvedTimeOfDay::Dusk:
 			switch (Wx)
 			{
-			case ETourResolvedWeatherState::Clear:     TableBase = 1.62f; break; // P0-1: lift golden-hour diffuser/shadow ambient floor (< Cloudy 1.65, <=1.85)
+			case ETourResolvedWeatherState::Clear:     TableBase = 1.42f; break;
 			case ETourResolvedWeatherState::Cloudy:    TableBase = 1.65f; break;
 			case ETourResolvedWeatherState::Overcast:  TableBase = 1.95f; break;
 			case ETourResolvedWeatherState::LightRain: TableBase = 2.25f; break;
 			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.35f; break; // 2.35..2.44 across circuits (sky > ground)
-			default:                                   TableBase = 1.62f; break;
+			default:                                   TableBase = 1.42f; break;
 			}
 			break;
 
@@ -679,12 +678,13 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		default:
 			switch (Wx)
 			{
-			case ETourResolvedWeatherState::Clear:     TableBase = 1.35f; break; // P0-1: crisper midday Sun-to-Sky ratio (+29% contrast vs 1.50 fill) without shadow crush
+			// Hybrid P0-1 (Contender B): Lower Clear Noon SkyLight fill (1.50 -> 1.18) for GT7 sun-to-sky shadow contrast.
+			case ETourResolvedWeatherState::Clear:     TableBase = 1.18f; break;
 			case ETourResolvedWeatherState::Cloudy:    TableBase = 1.65f; break;
 			case ETourResolvedWeatherState::Overcast:  TableBase = 2.00f; break;
 			case ETourResolvedWeatherState::LightRain: TableBase = 2.45f; break;
 			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.95f; break;
-			default:                                   TableBase = 1.35f; break;
+			default:                                   TableBase = 1.18f; break;
 			}
 			break;
 		}
@@ -726,9 +726,10 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.SunYawDeg = P.DuskSunYawDeg;
 		BaseSunLux = TourRadiometry::ComputeAtmosphereSunEngineLux(FMath::Abs(R.SunPitchDeg), P.AtmosphericTurbidity, TourRadiometry::ClearCloudTransmittance);
 		R.SunColor = P.bOverrideDuskTints ? P.DuskSunTint : FLinearColor(1.0f, 0.74f, 0.48f);
-		R.LocalExposureHighlightContrast = TourRadiometry::OnTrackLocalExposureHighlightContrast;
+		R.LocalExposureHighlightContrast = TourRadiometry::DuskLocalExposureHighlightContrast;
 		R.LocalExposureShadowContrast = FMath::Clamp(
-			TourRadiometry::DuskLocalExposureShadowContrast * P.DuskLocalExposureShadowScale, 0.65f, 1.0f);
+			TourRadiometry::DuskLocalExposureShadowContrast * P.DuskLocalExposureShadowScale, 0.62f, 1.0f);
+		R.OnTrackFilmToe = 0.43f;
 		R.RayleighScale = 0.0380f;
 		R.MieScatteringScale = 0.0028f * MieCircuitRatio;
 		R.MieAbsorptionScale = 0.00045f;
@@ -737,7 +738,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.SkyLuminanceFactor = P.bOverrideDuskTints ? P.DuskSkyLuminance : FLinearColor(0.84f, 0.88f, 1.04f);
 		R.SkyLightColor = FLinearColor(0.93f, 0.96f, 1.08f);
 		{
-			const FLinearColor RawDuskBounce = ScaleLowerHemisphere(FLinearColor(0.130f, 0.126f, 0.136f));
+			const FLinearColor RawDuskBounce = ScaleLowerHemisphere(FLinearColor(0.130f, 0.125f, 0.134f));
 			R.LowerHemisphereColor = FLinearColor(
 				FMath::Min(RawDuskBounce.R, 0.142f),
 				FMath::Min(RawDuskBounce.G, 0.142f),
@@ -1116,41 +1117,29 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.FogDensity *= 0.90f;
 			R.MieScatteringScale *= 0.90f;
 		}
-		R.SaturationScale = 1.03f;
-		R.ContrastScale = 1.025f;
-		if (TimeOfDay == ETourResolvedTimeOfDay::Morning)
+		if (TimeOfDay == ETourResolvedTimeOfDay::Noon)
 		{
-			R.CloudAlbedoColor = FLinearColor(1.02f, 0.96f, 0.90f, 0.84f);
-		}
-		else if (TimeOfDay == ETourResolvedTimeOfDay::Dusk)
-		{
-			// P0-1 Clear Dusk: lift underbody/diffuser shadow floor (p5 >= 7-12, crush < 5%) with
-			// cool sky-bounce ShadowGammaTint and softer FilmToe while keeping golden-hour highlights rich.
-			R.CloudAlbedoColor = FLinearColor(1.06f, 0.82f, 0.66f, 0.84f);
-			R.OnTrackFilmToe = 0.40f;
-			R.OnTrackExposureBiasDelta = FMath::Min(R.OnTrackExposureBiasDelta + 0.06f, MaxDuskDryOnTrackExposureBiasDelta);
-			R.ShadowGammaTint = FLinearColor(1.055f, 1.068f, 1.105f, 1.0f);
-			R.ContrastScale = 1.010f;
+			// Hybrid P0-1 (Contender B): GT7 Clear Noon dynamic-range calibration — release highlight compression
+			// (p95 ~205-230, rich tarmac & cool deep shadows, zero highlight blowout) paired with 32^3 Uchimura LUTs.
+			R.OnTrackFilmToe = 0.52f;
+			R.OnTrackExposureBiasDelta = -0.12f;
+			R.SaturationScale = 1.055f;
+			R.ContrastScale = 1.065f;
+			R.ShadowGammaTint = FLinearColor(0.975f, 0.990f, 1.022f, 1.0f);
+			R.CloudAlbedoColor = FLinearColor(0.99f, 0.992f, 1.00f, 0.84f);
 		}
 		else
 		{
-			// P0-1 Clear Noon: restore photographic midday dynamic range (p95 ~ 205-230, std >= 52, clip < 0.2%)
-			// via stronger sun-to-sky contrast, relaxed LocalExposure compression, and balanced ACES filmic curve
-			// that opens highlights without crushing shadow detail (p5 >= 6-12, crush < 5%).
-			R.SunIntensityLux = BaseSunLux * 1.16f;
-			R.LowerHemisphereColor = FLinearColor(
-				R.LowerHemisphereColor.R * 0.86f,
-				R.LowerHemisphereColor.G * 0.86f,
-				R.LowerHemisphereColor.B * 0.89f);
-			R.LocalExposureHighlightContrast = TourRadiometry::ClearNoonLocalExposureHighlightContrast;
-			R.LocalExposureShadowContrast = TourRadiometry::ClearNoonLocalExposureShadowContrast;
-			R.OnTrackFilmToe = 0.475f;
-			R.OnTrackFilmSlope = 0.905f;
-			R.OnTrackFilmShoulder = 0.25f;
-			R.OnTrackExposureBiasDelta = 0.06f;
-			R.ContrastScale = 1.042f;
-			R.SaturationScale = 1.04f;
-			R.CloudAlbedoColor = FLinearColor(0.99f, 0.992f, 1.00f, 0.84f);
+			R.SaturationScale = 1.03f;
+			R.ContrastScale = 1.025f;
+			if (TimeOfDay == ETourResolvedTimeOfDay::Morning)
+			{
+				R.CloudAlbedoColor = FLinearColor(1.02f, 0.96f, 0.90f, 0.84f);
+			}
+			else if (TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+			{
+				R.CloudAlbedoColor = FLinearColor(1.06f, 0.82f, 0.66f, 0.84f);
+			}
 		}
 		break;
 	}
@@ -1221,6 +1210,13 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		const FLinearColor PhysGroundBounce = TourRadiometry::ComputeGroundBounceColor(
 			P.PhysicalGroundAlbedo, ElevDeg, R.TargetSkyCoverageFrac);
 		R.LowerHemisphereColor = FMath::Lerp(R.LowerHemisphereColor, PhysGroundBounce, 0.65f);
+		if (WeatherState == ETourResolvedWeatherState::Clear && TimeOfDay == ETourResolvedTimeOfDay::Noon)
+		{
+			R.LowerHemisphereColor = FLinearColor(
+				R.LowerHemisphereColor.R * 0.78f,
+				R.LowerHemisphereColor.G * 0.78f,
+				R.LowerHemisphereColor.B * 0.82f);
+		}
 	}
 
 	return R;
@@ -1473,6 +1469,14 @@ void FTourLookDev::ApplyAtmosphereRecipeLive(
 		Sun->OcclusionDepthRange = ShaftProfile.OcclusionDepthRangeCm;
 		Sun->bCastCloudShadows = bAllowCloudShadows;
 		Sun->CloudShadowStrength = bAllowCloudShadows ? Recipe.CloudShadowStrength : 0.0f;
+		// Hybrid P0-1 + P0-2B: In Clear weather (TargetSkyCoverageFrac <= 0.24), compact 128^3
+		// fair-weather cumulus (0.041/m peak extinction) must not cast opaque cloud-shadow eclipses
+		// onto sunlit circuits (UE CloudShadowStrength scales optical depth before exp(-tau)).
+		// Smoothly ramps 0 -> 1 across Clear -> Cloudy (0.24..0.48) so Dynamic transitions have zero
+		// pop and Cloudy/Overcast/Rain surface cloud shadows remain 100% intact.
+		Sun->CloudShadowOnSurfaceStrength = bAllowCloudShadows
+			? FMath::SmoothStep(0.24f, 0.48f, Recipe.TargetSkyCoverageFrac)
+			: 0.0f;
 		Sun->MarkRenderStateDirty();
 	}
 
@@ -1814,8 +1818,6 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 	PP.ColorGammaShadows = FVector4(
 		Recipe.ShadowGammaTint.R, Recipe.ShadowGammaTint.G, Recipe.ShadowGammaTint.B, 1.0f);
 	PP.FilmToe = Recipe.OnTrackFilmToe;
-	PP.FilmSlope = Recipe.OnTrackFilmSlope;
-	PP.FilmShoulder = Recipe.OnTrackFilmShoulder;
 	PP.BloomThreshold = Recipe.OnTrackBloomThreshold;
 	PP.BloomIntensity = Recipe.OnTrackBloomIntensity;
 	PP.BloomSizeScale = Recipe.OnTrackBloomSizeScale;
@@ -1824,7 +1826,9 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 	PP.bOverride_LocalExposureShadowContrastScale = true;
 	PP.LocalExposureShadowContrastScale = Recipe.LocalExposureShadowContrast;
 	PP.bOverride_LocalExposureBlurredLuminanceBlend = true;
-	PP.LocalExposureBlurredLuminanceBlend = TourRadiometry::OnTrackLocalExposureBlurredLumaBlend;
+	PP.LocalExposureBlurredLuminanceBlend = (TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+		? TourRadiometry::DuskLocalExposureBlurredLumaBlend
+		: TourRadiometry::OnTrackLocalExposureBlurredLumaBlend;
 	PP.bOverride_LocalExposureDetailStrength = true;
 	PP.LocalExposureDetailStrength = TourRadiometry::OnTrackLocalExposureDetailStrength;
 	TourLookDevLutInternal::ApplyFilmicLutToPostProcess(PP, CircuitId, TimeOfDay, Context);

@@ -23,20 +23,17 @@ namespace TourVehiclePbr
     struct FTourPaintFinishSpec
     {
         float Coat = 0.85f;
-        float CoatRoughness = 0.065f;
+        float CoatRoughness = 0.026f;
     };
 
     // Reference Epic [ReflectionQuality@3] r.Lumen.Reflections.MaxRoughnessToTraceClamp (DefaultScalability.ini).
     inline constexpr float EpicLumenMaxRoughnessRef = 0.36f;
 
-    // 3 physical automotive finish classes (replaces 12 arbitrary per-paint literals).
-    // P0-3: Crisp wet-lacquer automotive urethane clearcoat (0.025) & race vinyl gloss (0.042)
-    // paired with decoupled clearcoat Specular AA so curved panels stay strictly below Epic
-    // RadianceCache.MinRoughness (0.18) while SatinMagno & AutoclaveCarbon remain > 0.36.
+    // 3 physical automotive finish classes (Hybrid P0-3 / Contender B wet-lacquer GT7 clearcoat clarity).
     inline constexpr float GlossCoatWeight = 0.88f;
-    inline constexpr float GlossCoatRoughness = 0.025f;       // Wet-lacquer automotive urethane clearcoat
-    inline constexpr float RaceVinylCoatWeight = 0.80f;
-    inline constexpr float RaceVinylCoatRoughness = 0.042f;   // Motorsport race livery gloss wrap/clearcoat
+    inline constexpr float GlossCoatRoughness = 0.026f;       // Wet-lacquer automotive urethane clearcoat
+    inline constexpr float RaceVinylCoatWeight = 0.82f;
+    inline constexpr float RaceVinylCoatRoughness = 0.036f;   // Motorsport race livery gloss clearcoat
     inline constexpr float SatinMagnoCoatWeight = 0.25f;
     inline constexpr float SatinMagnoCoatRoughness = 0.38f;   // True satin/matte clearcoat (> Epic 0.36 clamp)
 
@@ -53,10 +50,12 @@ namespace TourVehiclePbr
     inline constexpr float WaterFilmTargetRoughness = 0.04f;  // Continuous dielectric water film roughness
 
     // Shared Tokuyoshi & Kaplanyan (2019) screen-space geometric Specular AA parameters.
-    inline constexpr float SpecularAAKappa = 0.50f;           // Half-pixel filter variance (basecoat & satin)
-    inline constexpr float SpecularAATauMax = 0.18f;          // Variance clamp (basecoat & satin)
-    inline constexpr float ClearCoatAAScale = 0.26f;          // P0-3: decoupled smooth lacquer coat AA scale
-    inline constexpr float ClearCoatAATauMax = 0.014f;        // P0-3: keeps curved clearcoat <= 0.125 (< 0.18 RadianceCache)
+    // Hybrid P0-3 (Contender B): Decouple clearcoat Specular AA (kappa=0.12, tau_max=0.008 -> max curved coat ~0.093)
+    // so curved GT3 bodywork stays strictly below Epic RadianceCache.MinRoughness=0.18 (100% crisp HWRT).
+    inline constexpr float SpecularAAKappa = 0.50f;           // Basecoat half-pixel filter variance
+    inline constexpr float SpecularAATauMax = 0.18f;          // Basecoat variance clamp
+    inline constexpr float ClearCoatSpecularAAKappa = 0.12f;  // Clearcoat decoupled geometric variance
+    inline constexpr float ClearCoatSpecularAATauMax = 0.008f;// Clearcoat variance clamp (<= ~0.093 effective coatR)
 
     // Physical automotive aluminized convex side-mirror reflectance (~78-84% after soda-lime glass attenuation).
     inline constexpr FLinearColor MirrorReflectanceTint = FLinearColor(0.78f, 0.82f, 0.84f, 1.0f);

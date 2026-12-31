@@ -380,6 +380,7 @@ private:
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelSpinMaterials;
 	TArray<int32> WheelSpinMaterialCorners;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PaintMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> GrilleMaskedMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> StripeMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CaliperMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInterface> CloseGlassMaterial;

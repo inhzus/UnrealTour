@@ -115,25 +115,30 @@ float heat = saturate(Heat);
 float activeLen = clamp(LenNorm, 0.20, 1.0);
 
 // === Branch A: Recessed Pipe-Throat Shock Disc (VC.r >= 0.5) ===
+// Hybrid P0-3 (Contender C): Enforce continuous blackbody progression (never add low-G blue CoreCol
+// directly onto low-G red TailCol, which caused the non-physical pink/magenta wheel-arch patch
+// on the BMW M4 side-exit exhaust pipe under ACES!).
 if (isThroat > 0.5)
 {
     float2 p = (UV0 - 0.5) * 2.0;
     float r = length(p);
-    float edgeMask = 1.0 - smoothstep(0.58, 0.96, r);
+    float edgeMask = 1.0 - smoothstep(0.54, 0.94, r);
     float ang = atan2(p.y, p.x);
     float turb = 0.88 + 0.12 * sin(ang * 5.0 + tipOffset) * cos(r * 6.5 - tipOffset * 0.7);
-    // White-hot inner shock kernel surrounded by unmistakable electric blue plasma sheath & warm rim.
-    float hotCenter = exp(-r * r * 11.5) * edgeMask;
-    float blueSheath = exp(-r * r * 3.8) * edgeMask;
-    float amberRim = exp(-r * r * 2.1) * smoothstep(0.18, 0.72, r) * edgeMask * turb;
 
+    float coreEnv = exp(-r * r * 7.5) * edgeMask;
+    float outerEnv = exp(-r * r * 2.4) * smoothstep(0.24, 0.78, r) * edgeMask * turb;
     float ndv = abs(dot(normalize(Nws), normalize(Vws)));
     float viewWeight = 0.28 + 0.72 * pow(saturate(ndv), 0.60);
 
-    float3 colWhite = float3(0.88, 0.94, 1.15) * (CoreRad * 0.82 * hotCenter * (0.40 + 0.60 * heat));
-    float3 colBlue  = CoreCol * (CoreRad * 0.76 * blueSheath * (0.45 + 0.55 * heat));
-    float3 colTail  = TailCol * (TailRad * 0.78 * amberRim);
-    return (colWhite + colBlue + colTail) * viewWeight;
+    // Hot stoichiometric center transitions smoothly from incandescent blue-white (peak heat)
+    // through warm white-gold into rich amber-orange rim with ZERO red+blue magenta overlap!
+    float blueZone = smoothstep(0.55, 0.95, heat) * (1.0 - smoothstep(0.18, 0.44, r));
+    float3 innerColor = lerp(float3(1.12, 0.88, 0.52), float3(0.76, 0.92, 1.18), blueZone);
+    float3 rimColor = lerp(TailCol, MidCol, 0.55);
+    float3 colCore = innerColor * (CoreRad * 0.88 * coreEnv * (0.42 + 0.58 * heat));
+    float3 colRim  = rimColor   * (TailRad * 0.84 * outerEnv * (1.0 - blueZone * 0.95));
+    return (colCore + colRim) * viewWeight;
 }
 
 // === Branch B: 4-Way Crossed Axial Supersonic Detonation Fins (VC.r < 0.5) ===
@@ -154,9 +159,9 @@ float widthEnv = lerp(0.44, 0.72, smoothstep(0.0, 0.20, u)) * (1.0 - smoothstep(
 widthEnv = max(widthEnv, 0.03);
 float rNorm = vAbs / widthEnv;
 
-// Layered radial profile: razor-hot inner core -> electric blue plasma sheath -> amber shear layer
+// Layered radial profile: razor-hot inner core -> decoupled blue shock -> amber shear layer
 float radialHot   = exp(-rNorm * rNorm * 9.5);
-float radialBlue  = exp(-rNorm * rNorm * 3.6);
+float radialBlue  = exp(-rNorm * rNorm * 4.2);
 float radialTail  = exp(-rNorm * rNorm * 2.35);
 float borderSafe  = (1.0 - smoothstep(0.70, 0.98, vAbs)) * (1.0 - smoothstep(0.84, 1.0, u));
 float mouthFade   = smoothstep(0.0, 0.04, UV0.x);
@@ -166,20 +171,20 @@ float mach1 = exp(-pow((u - 0.13) / 0.09, 2.0));
 float mach2 = 0.55 * exp(-pow((u - 0.34) / 0.12, 2.0));
 float machBoost = 1.0 + (0.65 * mach1 + 0.38 * mach2) * heat;
 
-float axialHot  = (1.0 - smoothstep(0.08, 0.38, u)) * (0.40 + 0.60 * heat);
-float axialBlue = (1.0 - smoothstep(0.14, 0.54, u)) * (0.45 + 0.55 * heat);
-float axialMid  = (1.0 - smoothstep(0.20, 0.74, u)) * (0.35 + 0.65 * heat);
-// Amber-orange tail strengthens past the blue core (u = 0.22..0.95) for authentic 2-zone flame look!
-float axialTail = smoothstep(0.06, 0.28, u) * (1.0 - smoothstep(0.38, 1.00, u)) * (0.74 + 0.26 * shearNoise);
+float axialHot  = (1.0 - smoothstep(0.08, 0.34, u)) * (0.40 + 0.60 * heat);
+// Decouple blue shock zone axially (u < 0.28) from amber tail (u > 0.24) to prevent pink/magenta overlap!
+float axialBlue = (1.0 - smoothstep(0.10, 0.30, u)) * smoothstep(0.45, 0.90, heat);
+float axialMid  = smoothstep(0.08, 0.24, u) * (1.0 - smoothstep(0.32, 0.76, u)) * (0.45 + 0.55 * heat);
+float axialTail = smoothstep(0.22, 0.42, u) * (1.0 - smoothstep(0.45, 1.00, u)) * (0.74 + 0.26 * shearNoise);
 
 // Smooth grazing fade eliminates hard plane creases when viewed edge-on (scaled for 4 fins).
 float ndv = abs(dot(normalize(Nws), normalize(Vws)));
 float finViewFade = smoothstep(0.16, 0.58, ndv) * 0.72;
 
-float3 hotTerm  = float3(0.90, 0.95, 1.15) * (CoreRad * 0.72 * axialHot * radialHot * machBoost);
-float3 blueTerm = CoreCol * (CoreRad * 0.85 * axialBlue * radialBlue * machBoost);
-float3 midTerm  = MidCol  * (CoreRad * 0.34 * axialMid * radialTail * (0.85 + 0.15 * shearNoise));
-float3 tailTerm = TailCol * (TailRad * 1.15 * axialTail * radialTail * (0.78 + 0.34 * shearNoise));
+float3 hotTerm  = float3(1.05, 0.94, 0.78) * (CoreRad * 0.74 * axialHot * radialHot * machBoost);
+float3 blueTerm = lerp(float3(0.45, 0.78, 1.35), CoreCol, 0.55) * (CoreRad * 0.68 * axialBlue * radialBlue * machBoost);
+float3 midTerm  = MidCol  * (CoreRad * 0.52 * axialMid * radialTail * (0.85 + 0.15 * shearNoise));
+float3 tailTerm = TailCol * (TailRad * 1.18 * axialTail * radialTail * (0.78 + 0.34 * shearNoise));
 
 return (hotTerm + blueTerm + midTerm + tailTerm) * borderSafe * mouthFade * finViewFade;
 """

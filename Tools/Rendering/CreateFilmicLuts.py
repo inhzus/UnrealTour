@@ -67,20 +67,36 @@ def write_rgba_png(path: Path, width: int, height: int, rgba_bytes: bytes) -> No
 
 
 def grade_rgb(r: float, g: float, b: float, cfg: dict) -> tuple:
-    """Apply subtle, highlight-safe filmic motorsport grading in sRGB [0..1] space."""
+    """Hybrid P0-1 (Contender B): Uchimura GT7-inspired filmic transfer curve in sRGB [0..1] space.
+
+    - Crisp photographic midtone contrast + open highlight breathing room (releases Clear Noon
+      p95 compression into ~205-232/255 while keeping highlight shoulder strictly clip-safe < 1.0).
+    - Optional subtle Dusk shadow-toe floor recovery (prevents rear-diffuser <= 8/255 crush).
+    """
     luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    sh_w = (1.0 - smoothstep(0.0, 0.42, luma)) * smoothstep(0.02, 0.14, luma)
+    sh_w = (1.0 - smoothstep(0.0, 0.42, luma)) * smoothstep(0.015, 0.14, luma)
     mid_w = smoothstep(0.12, 0.45, luma) * (1.0 - smoothstep(0.55, 0.90, luma))
     hi_w = smoothstep(0.48, 0.90, luma) * (1.0 - smoothstep(0.92, 1.00, luma))
 
-    # 1. Subtle S-curve micro-contrast centered on 0.50 (preserves exact 0 and 1 endpoints)
-    scurve = cfg.get("scurve", 0.03)
-    def apply_s(v: float) -> float:
-        # Hermite blend toward smoothstep(0,1,v)
+    # 1. Uchimura-style toe/midtone/highlight transfer:
+    #    - Gentle shadow toe anchor (or lift for Dusk diffuser recovery)
+    #    - Open upper-midtone/highlight lift (hi_lift) so sunlit white lines & clearcoat glints pop cleanly
+    scurve = cfg.get("scurve", 0.08)
+    hi_lift = cfg.get("hi_lift", 0.05)
+    toe_lift = cfg.get("toe_lift", 0.0)
+    def apply_gt_curve(v: float) -> float:
         ss = v * v * (3.0 - 2.0 * v)
-        return v + (ss - v) * scurve
+        out = v + (ss - v) * scurve
+        # Open highlight shoulder lift centered around [0.45..0.88] -> expands compressed Noon p95 cleanly!
+        hi_bell = smoothstep(0.32, 0.72, out) * (1.0 - smoothstep(0.84, 0.99, out))
+        out += hi_lift * hi_bell
+        # Optional Dusk shadow-toe rescue (lifts [0.008..0.16] dark diffusers without greying blacks)
+        if toe_lift > 0.0:
+            toe_bell = smoothstep(0.004, 0.035, out) * (1.0 - smoothstep(0.08, 0.28, out))
+            out += toe_lift * toe_bell
+        return clamp01(out)
 
-    r, g, b = apply_s(r), apply_s(g), apply_s(b)
+    r, g, b = apply_gt_curve(r), apply_gt_curve(g), apply_gt_curve(b)
 
     # 2. Split-tone shadow / midtone / highlight subtle filmic color balance
     sh = cfg.get("shadow_tint", (0.0, 0.0, 0.0))
@@ -100,14 +116,14 @@ def grade_rgb(r: float, g: float, b: float, cfg: dict) -> tuple:
         g = l2 + (g - l2) * eff_sat
         b = l2 + (b - l2) * eff_sat
 
-    # 4. Smooth highlight safety knee (never exceeds 1.0, gently preserves specular detail)
+    # 4. Smooth highlight safety knee (never exceeds 1.0, preserves specular chroma cleanly)
     shoulder = cfg.get("shoulder", 0.0)
     if shoulder > 0.0:
         def knee(v: float) -> float:
-            if v <= 0.86:
+            if v <= 0.88:
                 return v
-            t = (v - 0.86) / 0.14
-            return 0.86 + 0.14 * (t - shoulder * t * (1.0 - t))
+            t = (v - 0.88) / 0.12
+            return 0.88 + 0.12 * (t - shoulder * t * (1.0 - t))
         r, g, b = knee(clamp01(r)), knee(clamp01(g)), knee(clamp01(b))
 
     return clamp01(r), clamp01(g), clamp01(b)
@@ -115,52 +131,64 @@ def grade_rgb(r: float, g: float, b: float, cfg: dict) -> tuple:
 
 LUT_SPECS = {
     "T_LUT_Silverstone_Day": {
-        "scurve": 0.045,
-        "shadow_tint": (-0.006, -0.002, 0.009),
-        "mid_tint": (0.002, 0.001, -0.002),
-        "high_tint": (0.008, 0.003, -0.006),
-        "sat": 1.045,
-        "shoulder": 0.10,
+        "scurve": 0.12,
+        "hi_lift": 0.075,
+        "toe_lift": 0.0,
+        "shadow_tint": (-0.010, -0.003, 0.014),
+        "mid_tint": (0.003, 0.001, -0.002),
+        "high_tint": (0.010, 0.004, -0.006),
+        "sat": 1.08,
+        "shoulder": 0.08,
     },
     "T_LUT_Spa_Ardennes": {
-        "scurve": 0.055,
-        "shadow_tint": (-0.009, 0.001, 0.012),
-        "mid_tint": (-0.003, 0.005, -0.002),
-        "high_tint": (0.006, 0.004, -0.005),
-        "sat": 1.050,
-        "shoulder": 0.10,
+        "scurve": 0.11,
+        "hi_lift": 0.065,
+        "toe_lift": 0.0,
+        "shadow_tint": (-0.011, 0.001, 0.015),
+        "mid_tint": (-0.002, 0.006, -0.002),
+        "high_tint": (0.008, 0.005, -0.005),
+        "sat": 1.08,
+        "shoulder": 0.08,
     },
     "T_LUT_Suzuka_Autumn": {
-        "scurve": 0.050,
-        "shadow_tint": (-0.007, -0.002, 0.011),
-        "mid_tint": (0.008, 0.002, -0.006),
-        "high_tint": (0.014, 0.005, -0.010),
-        "sat": 1.055,
-        "shoulder": 0.12,
+        "scurve": 0.13,
+        "hi_lift": 0.085,
+        "toe_lift": 0.0,
+        "shadow_tint": (-0.010, -0.003, 0.016),
+        "mid_tint": (0.010, 0.003, -0.006),
+        "high_tint": (0.016, 0.006, -0.010),
+        "sat": 1.10,
+        "shoulder": 0.09,
     },
     "T_LUT_Monza_Parkland": {
-        "scurve": 0.048,
-        "shadow_tint": (-0.005, -0.001, 0.008),
-        "mid_tint": (0.007, 0.003, -0.005),
-        "high_tint": (0.012, 0.005, -0.009),
-        "sat": 1.060,
-        "shoulder": 0.12,
+        "scurve": 0.13,
+        "hi_lift": 0.085,
+        "toe_lift": 0.0,
+        "shadow_tint": (-0.009, -0.002, 0.014),
+        "mid_tint": (0.008, 0.003, -0.005),
+        "high_tint": (0.014, 0.006, -0.009),
+        "sat": 1.09,
+        "shoulder": 0.09,
     },
     "T_LUT_Morning_Crisp": {
-        "scurve": 0.042,
-        "shadow_tint": (-0.010, 0.000, 0.015),
-        "mid_tint": (0.004, 0.002, -0.003),
-        "high_tint": (0.015, 0.006, -0.012),
-        "sat": 1.040,
-        "shoulder": 0.12,
+        "scurve": 0.08,
+        "hi_lift": 0.050,
+        "toe_lift": 0.0,
+        "shadow_tint": (-0.011, 0.000, 0.016),
+        "mid_tint": (0.005, 0.002, -0.003),
+        "high_tint": (0.016, 0.006, -0.012),
+        "sat": 1.06,
+        "shoulder": 0.10,
     },
     "T_LUT_Dusk_Endurance": {
-        "scurve": 0.058,
-        "shadow_tint": (-0.009, -0.004, 0.016),
-        "mid_tint": (0.010, 0.001, -0.007),
-        "high_tint": (0.020, 0.006, -0.016),
-        "sat": 1.055,
-        "shoulder": 0.14,
+        "scurve": 0.05,
+        "hi_lift": 0.035,
+        "toe_lift": 0.036,
+        "shadow_tint": (-0.007, -0.003, 0.014),
+        "mid_tint": (0.009, 0.001, -0.006),
+        "high_tint": (0.018, 0.005, -0.014),
+        "sat": 1.06,
+        "shoulder": 0.12,
     },
 }
 

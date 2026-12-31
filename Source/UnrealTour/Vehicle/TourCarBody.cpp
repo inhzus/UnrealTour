@@ -1559,6 +1559,8 @@ void ATourCarBody::BeginPlay()
 			}
 			const int32 BodySlot = StaticShell->GetMaterialIndex(TEXT("BODY"));
 			PaintMaterial = BodySlot == INDEX_NONE ? nullptr : StaticShell->CreateDynamicMaterialInstance(BodySlot);
+			const int32 GrilleSlot = StaticShell->GetMaterialIndex(TEXT("GRILLE_MASKED"));
+			GrilleMaskedMaterial = GrilleSlot == INDEX_NONE ? nullptr : StaticShell->CreateDynamicMaterialInstance(GrilleSlot);
 			DefaultBodyBaseColorTex = nullptr;
 			if (PaintMaterial)
 			{
@@ -2065,11 +2067,12 @@ void ATourCarBody::UpdateContactAOStrength(double CameraDistanceCm, float DeltaS
 		return;
 	}
 
-	float TargetStrength = ComputeContactAOStrength(CameraDistanceCm, SpeedMps, bShowroomHeroLOD);
-	if (!bShowroomHeroLOD && AppliedGlobalWetness < 0.15f)
-	{
-		TargetStrength *= TourRadiometry::ComputeDryContactAOSolarScale(FTourLookDev::GetActiveSolarElevationDeg());
-	}
+	const float BaseStrength = ComputeContactAOStrength(CameraDistanceCm, SpeedMps, bShowroomHeroLOD);
+	// Hybrid P0-1 (Contender B): Soften dry-Dusk ContactAO peak opacity so underbody/diffuser shadows never crush to p5 <= 3.
+	const float DuskScale = bShowroomHeroLOD
+		? 1.0f
+		: TourRadiometry::ComputeDryDuskContactAOScale(FTourLookDev::GetActiveSolarElevationDeg(), AppliedGlobalWetness);
+	const float TargetStrength = BaseStrength * DuskScale;
 	const bool bHitEndpoint = (TargetStrength <= 0.f && LastContactAOStrength > 0.f)
 		|| (TargetStrength >= 1.f && LastContactAOStrength < 1.f);
 	if (LastContactAOStrength < 0.f || bHitEndpoint || !FMath::IsNearlyEqual(LastContactAOStrength, TargetStrength, 0.02f))
@@ -2590,6 +2593,10 @@ void ATourCarBody::SetWeatherLightingState(
 	// 4. Focus-car-only 2 non-shadow physical inverse-squared IES endurance SpotLights
 	//    (Item 553 Option 2A: dry dusk uses subtle grounded low-beam candelas with SetAffectReflection(false)
 	//    to eliminate cartoon triangles & pit-wall/rear-wing blasts; rain enables wet specular columns).
+	const float DrySolarAtten = bWetRoad
+		? 1.0f
+		: TourRadiometry::ComputeDryHeadlightSolarAtten(FTourLookDev::GetActiveSolarElevationDeg());
+
 	const bool bWantFocusSpots = bInIsFocusCar && !bSuppressed && (EffBoost > 1.05f);
 	if (bWantFocusSpots)
 	{
@@ -2599,18 +2606,17 @@ void ATourCarBody::SetWeatherLightingState(
 			? FMath::Lerp(FocusHeadlightLeadMinAtten, 1.0f,
 				FMath::Clamp((InLeadCarDistCm - FocusHeadlightLeadCloseDistCm) / LeadSpanCm, 0.0f, 1.0f))
 			: 1.0f;
-		const float DryGroundGate = bWetRoad
-			? 1.0f
-			: TourRadiometry::ComputeDryHeadlightGroundGate(FTourLookDev::GetActiveSolarElevationDeg());
-		const float TargetRadiusCm = bWetRoad ? FocusHeadlightWetRadiusCm : FocusHeadlightDryRadiusCm;
+		const float TargetRadiusCm = bWetRoad
+			? FocusHeadlightWetRadiusCm
+			: (FocusHeadlightDryRadiusCm * FMath::Lerp(0.45f, 1.0f, DrySolarAtten));
 		const float TargetSpecScale = bWetRoad
 			? FocusHeadlightWetSpecularScale
-			: (FocusHeadlightDrySpecularScale * DryGroundGate);
+			: (FocusHeadlightDrySpecularScale * DrySolarAtten);
 		const float BaseCandelas = bWetRoad
 			? FMath::Lerp(FocusHeadlightWetMinCandelas, FocusHeadlightWetMaxCandelas,
 				FMath::Clamp((EffBoost - 1.50f) / 1.10f, 0.0f, 1.0f))
 			: (FMath::Lerp(FocusHeadlightDryMinCandelas, FocusHeadlightDryMaxCandelas,
-				FMath::Clamp((EffBoost - 1.35f) / 0.35f, 0.0f, 1.0f)) * DryGroundGate);
+				FMath::Clamp((EffBoost - 1.35f) / 0.35f, 0.0f, 1.0f)) * DrySolarAtten);
 		const float TargetIntensity = BaseCandelas * LeadAtten;
 		const float RainBoost01 = FMath::Clamp((EffBoost - 1.0f) / 1.6f, 0.0f, 1.0f);
 		const float TargetVolScatter = bInEnableVolumetricHeadlights ? FMath::Lerp(6.5f, 11.5f, RainBoost01) : 0.0f;
@@ -2658,21 +2664,18 @@ void ATourCarBody::SetWeatherLightingState(
 
 	// 4a. Visuals 3.0 Wave 2: Single lightweight centered low-beam SpotLight on nearest 2-3 close rivals (<35 m)
 	//     during Dusk/Overcast/Rain so nearby rivals cast realistic headlight pools ahead on asphalt & in mirrors.
-	const bool bWantRivalSpot = !bInIsFocusCar && bInAllowRivalHeadlightSpot && !bSuppressed && (EffBoost > 1.25f);
+	const bool bWantRivalSpot = !bInIsFocusCar && bInAllowRivalHeadlightSpot && !bSuppressed && (EffBoost > 1.25f) && (bWetRoad || DrySolarAtten > 0.20f);
 	if (bWantRivalSpot)
 	{
 		EnsureRivalHeadlightSpot();
 		if (USpotLightComponent* RSpot = RivalHeadlightSpot.Get())
 		{
-			const float RivalDryGate = bWetRoad
-				? 1.0f
-				: TourRadiometry::ComputeDryHeadlightGroundGate(FTourLookDev::GetActiveSolarElevationDeg());
 			const float TargetRivalCd = bWetRoad
 				? RivalHeadlightWetCandelas
-				: (RivalHeadlightDryDuskCandelas * RivalDryGate);
+				: (RivalHeadlightDryDuskCandelas * DrySolarAtten);
 			const float TargetRivalSpec = bWetRoad
 				? (FocusHeadlightWetSpecularScale * 0.85f)
-				: (FocusHeadlightDrySpecularScale * 0.80f * RivalDryGate);
+				: (FocusHeadlightDrySpecularScale * 0.80f * DrySolarAtten);
 			const float TargetRivalVol = bInEnableVolumetricHeadlights ? 4.5f : 0.0f;
 			if (!RSpot->IsVisible()) RSpot->SetVisibility(true, false);
 			if (bool(RSpot->bAffectReflection) != bWetRoad) RSpot->SetAffectReflection(bWetRoad);
@@ -4030,6 +4033,27 @@ void ATourCarBody::SetPaintVariant(const TourVehicleRegistry::FVehiclePaintDescr
 		else if (DefaultBodyBaseColorTex)
 		{
 			PaintMaterial->SetTextureParameterValue(TEXT("BaseColorTex"), DefaultBodyBaseColorTex.Get());
+		}
+
+		// Hybrid P0-3 (Contender B): Mirror active paint parameters onto GRILLE_MASKED slot (cures Porsche 992 GT3 R
+		// Rexy emerald-green bleed on rear deck vent & front bumper grille when repainted to FactoryPaint / MinimalistStripe!).
+		if (GrilleMaskedMaterial)
+		{
+			GrilleMaskedMaterial->SetScalarParameterValue(TEXT("Repaint"), bIsRaceLivery ? 0.f : 1.f);
+			GrilleMaskedMaterial->SetVectorParameterValue(TEXT("Color"), Paint.Color);
+			GrilleMaskedMaterial->SetVectorParameterValue(TEXT("AccentColor"), Paint.AccentColor);
+			GrilleMaskedMaterial->SetScalarParameterValue(TEXT("AccentStrength"), (!bIsRaceLivery && Paint.bShowStripe) ? 1.f : 0.f);
+			if (Paint.BodyBaseColorPath && *Paint.BodyBaseColorPath)
+			{
+				if (UTexture2D* OverrideTex = LoadObject<UTexture2D>(nullptr, Paint.BodyBaseColorPath))
+				{
+					GrilleMaskedMaterial->SetTextureParameterValue(TEXT("BaseColorTex"), OverrideTex);
+				}
+			}
+			else if (DefaultBodyBaseColorTex)
+			{
+				GrilleMaskedMaterial->SetTextureParameterValue(TEXT("BaseColorTex"), DefaultBodyBaseColorTex.Get());
+			}
 		}
 
 		// Optional clean OEM windshield sunstrip swap (e.g. McLaren 720S GT3 replacing team 'inception' banner).

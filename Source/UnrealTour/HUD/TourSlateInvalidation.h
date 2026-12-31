@@ -32,6 +32,7 @@ namespace TourSlateInvalidation
     }
 
     inline constexpr double FastDynamicHudIntervalSec = 1.0 / 60.0;
+    inline constexpr double SlowRailBroadcastIntervalSec = 0.25; // Option-A phase-locked 4.0 Hz broadcast cadence
     inline constexpr double SlowRailSafetyRefreshIntervalSec = 0.50;
     inline constexpr int32 DualHudSlowRailLayerSpan = 24;
 
@@ -50,27 +51,143 @@ namespace TourSlateInvalidation
             || (ElapsedWallClockSec >= TargetIntervalSec);
     }
 
-    // Wave 2.2C (C1): Non-conflicting tiered HUD panel invalidation cadence helpers
-    // (ready for post-HUD-Track-B1 adoption without touching TourDisplayMfd/TourDisplayBroadcast).
+    // Wave 2.2C (C1) + Item 646: Non-conflicting tiered HUD panel invalidation cadence helpers.
     enum class ETourHudCadenceTier : uint8
     {
-        Dynamic60Hz = 0, // RPM, speed, pedals, proximity radar, live delta bar
-        Medium5Hz   = 1, // Standings tower, MFD text values
-        Slow2Hz     = 2, // Weather/Wind footer strip, session timer
-        StaticOnly  = 3, // Minimap circuit polyline (dirty only on track/layout change)
+        Dynamic60Hz  = 0, // RPM, speed, pedals, proximity radar, live delta bar, Battle Bar
+        Medium5Hz    = 1, // Legacy 5 Hz slow-rail ceiling (0.20 s)
+        Slow2Hz      = 2, // Weather/Wind footer strip, session timer (0.50 s)
+        StaticOnly   = 3, // Minimap circuit polyline (dirty only on track/layout change)
+        Broadcast4Hz = 4, // Phase-locked 4.0 Hz (0.25 s) GTWC/ACC broadcast slow-rail cadence
     };
 
     inline constexpr double ResolveCadenceIntervalSec(ETourHudCadenceTier Tier)
     {
         switch (Tier)
         {
-        case ETourHudCadenceTier::Medium5Hz:  return 0.20;
-        case ETourHudCadenceTier::Slow2Hz:    return 0.50;
-        case ETourHudCadenceTier::StaticOnly: return 1.0e9;
+        case ETourHudCadenceTier::Broadcast4Hz: return SlowRailBroadcastIntervalSec;
+        case ETourHudCadenceTier::Medium5Hz:    return 0.20;
+        case ETourHudCadenceTier::Slow2Hz:      return 0.50;
+        case ETourHudCadenceTier::StaticOnly:   return 1.0e9;
         case ETourHudCadenceTier::Dynamic60Hz:
-        default:                              return 1.0 / 60.0;
+        default:                                return 1.0 / 60.0;
         }
     }
+
+    struct FTourPhaseLockedCadenceDecision
+    {
+        bool bShouldRepaint = false;
+        bool bDiscreteTrigger = false;
+        bool bContinuousTrigger = false;
+        bool bSafetyHeartbeatTrigger = false;
+    };
+
+    // Option-A phase-locked slow-rail cadence clock:
+    // - Advances NextContinuousTickSec on an exact remainder-carrying grid (+IntervalSec, with
+    //   a >2-interval hitch snap-forward) to eliminate wait-then-reset phase drift.
+    // - Keeps 0-frame discrete invalidations completely decoupled so rank/focus/MFD/weather
+    //   transitions never reset or shift the continuous 4.0 Hz beat.
+    // - Enforces a bounded SafetyIntervalSec (0.50 s) heartbeat during active multi-car racing
+    //   while remaining at 0 Hz (100% PaintFastPath cache hit) on static/idle/paused screens.
+    struct FTourPhaseLockedCadenceClock
+    {
+        double IntervalSec = SlowRailBroadcastIntervalSec;
+        double SafetyIntervalSec = SlowRailSafetyRefreshIntervalSec;
+        double NextContinuousTickSec = -1.0;
+        double LastPaintTimeSec = -1.0;
+        bool bInitialized = false;
+
+        void Reset()
+        {
+            NextContinuousTickSec = -1.0;
+            LastPaintTimeSec = -1.0;
+            bInitialized = false;
+        }
+
+        FTourPhaseLockedCadenceDecision Evaluate(
+            double NowSec,
+            bool bForceInvalidate,
+            bool bDiscreteDirty,
+            bool bContinuousDirty,
+            bool bLiveRaceHeartbeatActive,
+            bool bDeterministicImmediate)
+        {
+            FTourPhaseLockedCadenceDecision Out;
+            const double SafeInterval = FMath::Max(1.0e-3, IntervalSec);
+            const double SafeSafety = FMath::Max(SafeInterval, SafetyIntervalSec);
+
+            if (!bInitialized || bForceInvalidate)
+            {
+                bInitialized = true;
+                NextContinuousTickSec = NowSec + SafeInterval;
+                LastPaintTimeSec = NowSec;
+                Out.bShouldRepaint = true;
+                Out.bDiscreteTrigger = true;
+                return Out;
+            }
+
+            bool bGridTickReached = false;
+            if (NowSec >= (NextContinuousTickSec - 1.0e-6))
+            {
+                bGridTickReached = true;
+                const double BehindSec = NowSec - NextContinuousTickSec;
+                if (BehindSec > SafeInterval * 2.0)
+                {
+                    NextContinuousTickSec = NowSec + SafeInterval;
+                }
+                else
+                {
+                    NextContinuousTickSec += SafeInterval;
+                    if (NextContinuousTickSec <= NowSec)
+                    {
+                        NextContinuousTickSec += SafeInterval;
+                    }
+                }
+            }
+
+            if (bDiscreteDirty)
+            {
+                // Immediate 0-frame repaint WITHOUT mutating NextContinuousTickSec.
+                LastPaintTimeSec = NowSec;
+                Out.bShouldRepaint = true;
+                Out.bDiscreteTrigger = true;
+                if (bGridTickReached && bContinuousDirty)
+                {
+                    Out.bContinuousTrigger = true;
+                }
+                return Out;
+            }
+
+            if (bDeterministicImmediate && bContinuousDirty)
+            {
+                LastPaintTimeSec = NowSec;
+                Out.bShouldRepaint = true;
+                Out.bContinuousTrigger = true;
+                return Out;
+            }
+
+            if (bGridTickReached)
+            {
+                if (bContinuousDirty)
+                {
+                    LastPaintTimeSec = NowSec;
+                    Out.bShouldRepaint = true;
+                    Out.bContinuousTrigger = true;
+                    return Out;
+                }
+                if (bLiveRaceHeartbeatActive
+                    && (NowSec - LastPaintTimeSec) >= (SafeSafety - 1.0e-6))
+                {
+                    LastPaintTimeSec = NowSec;
+                    Out.bShouldRepaint = true;
+                    Out.bSafetyHeartbeatTrigger = true;
+                    return Out;
+                }
+            }
+
+            return Out;
+        }
+    };
 
     struct FTourHudPanelCadenceGate
     {

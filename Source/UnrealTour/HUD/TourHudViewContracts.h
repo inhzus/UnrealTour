@@ -1687,7 +1687,8 @@ struct FSlowHudDirtyKey
     uint8 HudProfile = 0;       // HUD 2.3B: TourSettings::EHudProfile (0=Full, 1=Minimal, 2=Off)
     uint8 FlagsMask = 0;        // bit0=bHud, bit1=bBroadcast, bit2=bSpectate, bit3=bAutoDrive, bit4=bGust, bit5=bForecast
     uint8 VisibilityFlagsMask = 0; // bit0=bGridHold, bit1=bInMenu, bit2=bSettings, bit3=bPause, bit4=bResults, bit5=bInspect, bit6=bGamepad
-    uint64 StandingsSignature = 0;
+    uint64 StandingsOrderSignature = 0; // Discrete structural order/rank/penalty/recovery/fastest-lap/laps-behind hash
+    uint64 StandingsSignature = 0;      // Continuous 0.01 s (centisecond) GAP/INT timing + trend hash
     uint64 MfdContentSignature = 0;
     uint64 PerfDetailedSignature = 0;
 
@@ -1695,6 +1696,14 @@ struct FSlowHudDirtyKey
     bool operator==(const FSlowHudDirtyKey& Other) const;
     bool operator!=(const FSlowHudDirtyKey& Other) const { return !(*this == Other); }
 };
+
+UNREALTOUR_API void ComputeStandingsDirtySignatures(
+    const TArray<TourRace::FCarStanding>& Rows,
+    EStandingsGapMode GapMode,
+    bool bGridHold,
+    uint64& OutOrderSignature,
+    uint64& OutTimingSignature,
+    uint8* OutFastestLapCarIndex = nullptr);
 
 UNREALTOUR_API FSlowHudDirtyKey CaptureSlowHudDirtyKey(
     const ATourDriver& Car,

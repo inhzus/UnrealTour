@@ -25,6 +25,7 @@ uint64 FSlowHudDirtyKey::ComputeHash() const
         | (uint64(SectorYellowMask) << 32) | (uint64(SafeZonePctInt) << 40)
         | (uint64(FlagsMask) << 48) | (uint64(VisibilityFlagsMask) << 56));
     Mix(uint64(HudProfile));
+    Mix(StandingsOrderSignature);
     Mix(StandingsSignature);
     Mix(MfdContentSignature);
     Mix(PerfDetailedSignature);
@@ -60,9 +61,90 @@ bool FSlowHudDirtyKey::operator==(const FSlowHudDirtyKey& O) const
         && HudProfile == O.HudProfile
         && FlagsMask == O.FlagsMask
         && VisibilityFlagsMask == O.VisibilityFlagsMask
+        && StandingsOrderSignature == O.StandingsOrderSignature
         && StandingsSignature == O.StandingsSignature
         && MfdContentSignature == O.MfdContentSignature
         && PerfDetailedSignature == O.PerfDetailedSignature;
+}
+
+void ComputeStandingsDirtySignatures(
+    const TArray<TourRace::FCarStanding>& Rows,
+    EStandingsGapMode GapMode,
+    bool bGridHold,
+    uint64& OutOrderSignature,
+    uint64& OutTimingSignature,
+    uint8* OutFastestLapCarIndex)
+{
+    auto FnvMix = [](uint64& Hash, uint64 Val)
+    {
+        Hash ^= Val;
+        Hash *= 1099511628211ULL;
+    };
+
+    uint64 OrderSig = 14695981039346656037ULL;
+    uint64 TimingSig = 14695981039346656037ULL;
+    uint8 FastestLapIdx = 0xFFu;
+    const bool bIntMode = (GapMode == EStandingsGapMode::IntervalToAhead);
+
+    for (int32 I = 0; I < Rows.Num(); ++I)
+    {
+        const auto& R = Rows[I];
+        if (R.bHasFastestLap)
+        {
+            FastestLapIdx = uint8(FMath::Clamp(R.CarIndex, 0, 254));
+        }
+
+        const int32 PenDeci = FMath::IsFinite(R.TotalPenaltyS) ? FMath::RoundToInt(FMath::Max(0.0, R.TotalPenaltyS) * 10.0) : 0;
+        const uint8 LapsDownByte = uint8(FMath::Clamp(R.LapsBehind, 0, 63));
+        const int32 DeltaLaps = (I > 0 && R.Rank != 1) ? FMath::Clamp(R.LapsBehind - Rows[I - 1].LapsBehind, 0, 63) : 0;
+
+        const uint64 OrderPacked = (uint64(uint8(R.CarIndex)) << 0)
+            | (uint64(uint8(R.Rank)) << 8)
+            | (uint64(uint16(PenDeci)) << 16)
+            | (uint64(R.bRecovering ? 1u : 0u) << 32)
+            | (uint64(R.bHasFastestLap ? 1u : 0u) << 33)
+            | (uint64(LapsDownByte) << 34)
+            | (uint64(uint8(DeltaLaps)) << 40);
+        FnvMix(OrderSig, OrderPacked);
+
+        // 1:1 centisecond (0.01 s) timing quantization matching FormatStandingsRowGapOrInt (+%.2f).
+        // In GAP mode, hash GapToLeaderS centiseconds; in INT mode, hash per-row interval
+        // (GapToLeaderS - Prev.GapToLeaderS) centiseconds plus INT trend chevron state.
+        int32 TimingCenti = 0;
+        uint8 TrendBits = 0u;
+        if (!bGridHold && I > 0 && R.Rank != 1)
+        {
+            if (bIntMode)
+            {
+                if (DeltaLaps <= 0)
+                {
+                    const auto& Prev = Rows[I - 1];
+                    const double IntervalS = (FMath::IsFinite(R.GapToLeaderS) && FMath::IsFinite(Prev.GapToLeaderS))
+                        ? FMath::Max(0.0, R.GapToLeaderS - Prev.GapToLeaderS)
+                        : 0.0;
+                    TimingCenti = FMath::RoundToInt(IntervalS * 100.0);
+                }
+                TrendBits = uint8(EvaluateGapTrend(R.GapTrendSecPerSec, R.bHasGapTrend));
+            }
+            else if (R.LapsBehind <= 0)
+            {
+                const double GapS = FMath::IsFinite(R.GapToLeaderS) ? FMath::Max(0.0, R.GapToLeaderS) : 0.0;
+                TimingCenti = FMath::RoundToInt(GapS * 100.0);
+            }
+        }
+        const uint64 TimingPacked = (uint64(uint32(TimingCenti)) << 0)
+            | (uint64(uint8(R.CarIndex)) << 32)
+            | (uint64(TrendBits & 0x3u) << 40)
+            | (uint64(uint8(DeltaLaps)) << 42);
+        FnvMix(TimingSig, TimingPacked);
+    }
+
+    OutOrderSignature = OrderSig;
+    OutTimingSignature = TimingSig;
+    if (OutFastestLapCarIndex)
+    {
+        *OutFastestLapCarIndex = FastestLapIdx;
+    }
 }
 
 FSlowHudDirtyKey CaptureSlowHudDirtyKey(
@@ -83,31 +165,18 @@ FSlowHudDirtyKey CaptureSlowHudDirtyKey(
     Key.HudProfile = uint8(Car.Settings.HudProfile);
     const auto& Rows = Car.GetStandings();
     Key.StandingsCount = HudVis.bShowStandings ? uint8(FMath::Min(Rows.Num(), 255)) : 0;
-    Key.GapMode = uint8(Car.GetHudRuntimeState().GetStandingsGapMode());
+    const EStandingsGapMode ActiveGapMode = Car.GetHudRuntimeState().GetStandingsGapMode();
+    Key.GapMode = uint8(ActiveGapMode);
     Key.FocusCarIndex = uint8(FMath::Clamp(Car.GetFocusCarIndex(), 0, 255));
+    const bool bGridHold = Car.IsStartHoldActive() && Car.GetRaceElapsedSeconds() <= 0.01;
 
-    uint64 RowSig = 14695981039346656037ULL;
-    for (const auto& R : Rows)
-    {
-        if (R.bHasFastestLap)
-        {
-            Key.FastestLapCarIndex = uint8(FMath::Clamp(R.CarIndex, 0, 254));
-        }
-        const int32 GapDeci = FMath::IsFinite(R.GapToLeaderS) ? FMath::RoundToInt(R.GapToLeaderS * 10.0) : 0;
-        const int32 PenDeci = FMath::IsFinite(R.TotalPenaltyS) ? FMath::RoundToInt(R.TotalPenaltyS * 10.0) : 0;
-        const uint8 TrendBits = uint8(EvaluateGapTrend(R.GapTrendSecPerSec, R.bHasGapTrend));
-        const uint8 LapsDownByte = uint8(FMath::Clamp(R.LapsBehind, 0, 63));
-        const uint64 Packed = (uint64(uint8(R.CarIndex)) << 0)
-            | (uint64(uint8(R.Rank)) << 8)
-            | (uint64(uint16(GapDeci)) << 16)
-            | (uint64(uint16(PenDeci)) << 32)
-            | (uint64(R.bRecovering ? 1u : 0u) << 48)
-            | (uint64(R.bHasFastestLap ? 1u : 0u) << 49)
-            | (uint64(TrendBits & 0x3u) << 50)
-            | (uint64(LapsDownByte) << 52);
-        FnvMix(RowSig, Packed);
-    }
-    Key.StandingsSignature = RowSig;
+    ComputeStandingsDirtySignatures(
+        Rows,
+        ActiveGapMode,
+        bGridHold,
+        Key.StandingsOrderSignature,
+        Key.StandingsSignature,
+        &Key.FastestLapCarIndex);
 
     const EMfdPage PinnedPage = HudVis.bShowPinnedMfd
         ? Car.GetHudRuntimeState().GetMfdPinnedPage()
@@ -292,7 +361,6 @@ FSlowHudDirtyKey CaptureSlowHudDirtyKey(
         | (Car.bAutoDrive ? 0x08u : 0u)
         | (WindV.bGust ? 0x10u : 0u)
         | (WindV.bShowingForecast ? 0x20u : 0u);
-    const bool bGridHold = Car.IsStartHoldActive() && Car.GetRaceElapsedSeconds() <= 0.01;
     Key.VisibilityFlagsMask = (bGridHold ? 0x01u : 0u)
         | (Car.IsInMenu() ? 0x02u : 0u)
         | (Car.IsSettingsOpen() ? 0x04u : 0u)

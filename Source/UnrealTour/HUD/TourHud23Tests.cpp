@@ -680,4 +680,192 @@ bool FTourHud23Wave23BTest::RunTest(const FString&)
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourHudSlowRailCadenceTest, "UnrealTour.Display.SlowRailCadence4Hz",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourHudSlowRailCadenceTest::RunTest(const FString&)
+{
+    using namespace TourUI;
+    using namespace TourSlateInvalidation;
+
+    // 1. Phase-locked 4.0 Hz (0.25 s) uniformity across non-multiple framerate (~113 fps) with zero cumulative drift.
+    {
+        FTourPhaseLockedCadenceClock Clock;
+        Clock.IntervalSec = ResolveCadenceIntervalSec(ETourHudCadenceTier::Broadcast4Hz);
+        Clock.SafetyIntervalSec = SlowRailSafetyRefreshIntervalSec;
+        TestTrue(TEXT("Broadcast4Hz interval == 0.25 s"), FMath::IsNearlyEqual(Clock.IntervalSec, 0.25, 1.e-6));
+
+        const double FrameDt = 1.0 / 113.0; // Non-divisor of 0.25 s to stress phase carry
+        TArray<double> PaintTimes;
+        for (int32 Step = 0; Step <= 1700; ++Step)
+        {
+            const double T = double(Step) * FrameDt;
+            const FTourPhaseLockedCadenceDecision Dec = Clock.Evaluate(
+                T, /*bForceInvalidate=*/false, /*bDiscreteDirty=*/false,
+                /*bContinuousDirty=*/true, /*bLiveRaceHeartbeatActive=*/true,
+                /*bDeterministicImmediate=*/false);
+            if (Dec.bShouldRepaint)
+            {
+                PaintTimes.Add(T);
+            }
+        }
+        // Over ~15.04 s: initial paint at t=0 plus 60 phase-locked beats (0.25 .. 15.00 s) = 61 paints.
+        TestEqual(TEXT("15.04 s @ 4.0 Hz produces exactly 61 paints (t=0 + 60 beats)"), PaintTimes.Num(), 61);
+        double MaxErrMs = 0.0;
+        double MaxIntervalMs = 0.0;
+        double MinIntervalMs = 1.e9;
+        for (int32 I = 0; I < PaintTimes.Num(); ++I)
+        {
+            const double ExpectedT = double(I) * 0.25;
+            const double ErrMs = FMath::Abs(PaintTimes[I] - ExpectedT) * 1000.0;
+            MaxErrMs = FMath::Max(MaxErrMs, ErrMs);
+            if (I > 0)
+            {
+                const double DtMs = (PaintTimes[I] - PaintTimes[I - 1]) * 1000.0;
+                MinIntervalMs = FMath::Min(MinIntervalMs, DtMs);
+                MaxIntervalMs = FMath::Max(MaxIntervalMs, DtMs);
+            }
+        }
+        TestTrue(TEXT("Cumulative phase error stays within 1 frame (< 9.5 ms) over 15 s"), MaxErrMs < 9.5);
+        TestTrue(TEXT("All continuous intervals stay tightly bounded within [240, 260] ms"),
+            MinIntervalMs >= 240.0 && MaxIntervalMs <= 260.0);
+    }
+
+    // 2. Discrete-interrupt phase isolation: mid-interval focus/rank/MFD repaints fire at 0-frame latency
+    //    WITHOUT resetting or shifting the 0.25 s continuous grid.
+    {
+        FTourPhaseLockedCadenceClock Clock;
+        const FTourPhaseLockedCadenceDecision InitDec = Clock.Evaluate(0.0, false, false, true, true, false);
+        TestTrue(TEXT("Initial paint fires at t=0.0"), InitDec.bShouldRepaint);
+
+        // Discrete interrupt at t=0.11 s -> immediate repaint, NextContinuousTickSec remains 0.25 s.
+        const FTourPhaseLockedCadenceDecision Disc1 = Clock.Evaluate(0.11, false, true, true, true, false);
+        TestTrue(TEXT("Discrete interrupt at t=0.11 s repaints immediately"), Disc1.bShouldRepaint && Disc1.bDiscreteTrigger);
+        TestTrue(TEXT("Discrete interrupt at t=0.11 s does not shift NextContinuousTickSec from 0.25 s"),
+            FMath::IsNearlyEqual(Clock.NextContinuousTickSec, 0.25, 1.e-6));
+
+        // Frame at t=0.24 s -> still throttled.
+        TestFalse(TEXT("Continuous dirty throttled at t=0.24 s"),
+            Clock.Evaluate(0.24, false, false, true, true, false).bShouldRepaint);
+
+        // Continuous beat fires right on schedule at t=0.25 s (only 0.14 s after discrete interrupt, NOT stalled to 0.36 s).
+        const FTourPhaseLockedCadenceDecision Cont1 = Clock.Evaluate(0.25, false, false, true, true, false);
+        TestTrue(TEXT("Continuous beat fires on schedule at t=0.25 s"), Cont1.bShouldRepaint && Cont1.bContinuousTrigger);
+        TestTrue(TEXT("NextContinuousTickSec advances to 0.50 s"),
+            FMath::IsNearlyEqual(Clock.NextContinuousTickSec, 0.50, 1.e-6));
+
+        // Hitch recovery (> 2 intervals behind): snaps forward cleanly to Now + 0.25 s without catch-up bursts.
+        const FTourPhaseLockedCadenceDecision Hitch = Clock.Evaluate(2.30, false, false, true, true, false);
+        TestTrue(TEXT("Post-hitch beat repaints once"), Hitch.bShouldRepaint && Hitch.bContinuousTrigger);
+        TestTrue(TEXT("Post-hitch snaps NextContinuousTickSec to 2.55 s"),
+            FMath::IsNearlyEqual(Clock.NextContinuousTickSec, 2.55, 1.e-6));
+        TestFalse(TEXT("Frame immediately after hitch (2.31 s) does not burst"),
+            Clock.Evaluate(2.31, false, false, true, true, false).bShouldRepaint);
+    }
+
+    // 3. Bounded active-race safety heartbeat (0.50 s) vs 0 Hz idle caching & deterministic immediate mode.
+    {
+        FTourPhaseLockedCadenceClock Clock;
+        Clock.Evaluate(0.0, false, false, false, true, false);
+        TestFalse(TEXT("Live race clean frame at t=0.25 s waits for 0.50 s safety interval"),
+            Clock.Evaluate(0.25, false, false, false, true, false).bShouldRepaint);
+        const FTourPhaseLockedCadenceDecision Safe = Clock.Evaluate(0.50, false, false, false, true, false);
+        TestTrue(TEXT("Live race clean frame triggers bounded safety heartbeat at t=0.50 s"),
+            Safe.bShouldRepaint && Safe.bSafetyHeartbeatTrigger);
+
+        // Idle / grid-hold / pause (bLiveRaceHeartbeatActive == false): 0 repaints over 5 seconds.
+        FTourPhaseLockedCadenceClock IdleClock;
+        IdleClock.Evaluate(0.0, false, false, false, false, false);
+        int32 IdlePaints = 0;
+        for (int32 I = 1; I <= 200; ++I)
+        {
+            if (IdleClock.Evaluate(double(I) * 0.025, false, false, false, false, false).bShouldRepaint)
+            {
+                ++IdlePaints;
+            }
+        }
+        TestEqual(TEXT("Idle/paused/grid-hold screen stays at 0 Hz (0 repaints)"), IdlePaints, 0);
+
+        // Deterministic automation / fixed-timestep mode: dirty continuous repaints immediately; clean skips.
+        FTourPhaseLockedCadenceClock DetClock;
+        DetClock.Evaluate(0.0, false, false, false, true, true);
+        TestTrue(TEXT("Deterministic mode repaints dirty continuous key at t=0.016 s"),
+            DetClock.Evaluate(0.016, false, false, true, true, true).bShouldRepaint);
+        TestFalse(TEXT("Deterministic mode skips clean key at t=0.032 s"),
+            DetClock.Evaluate(0.032, false, false, false, true, true).bShouldRepaint);
+    }
+
+    // 4. Zero 0.1 s stall (1:1 centisecond GAP dirtying) + INT-mode interval dirtying + structural order isolation.
+    {
+        TArray<TourRace::FCarStanding> Rows;
+        Rows.SetNum(4);
+        for (int32 I = 0; I < 4; ++I)
+        {
+            Rows[I].CarIndex = I;
+            Rows[I].Rank = I + 1;
+            Rows[I].LapsBehind = 0;
+        }
+        Rows[0].GapToLeaderS = 0.0;
+        Rows[1].GapToLeaderS = 1.040;
+        Rows[2].GapToLeaderS = 2.010; // Interval to P2 = 0.970 s
+        Rows[3].GapToLeaderS = 4.500;
+
+        uint64 GapOrderA = 0, GapTimeA = 0;
+        ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::GapToLeader, false, GapOrderA, GapTimeA);
+
+        // Shift P2 by +0.01 s inside the same old 0.1 s bucket (1.04 -> 1.05 rounds to 10 -> 11? Use 1.01 -> 1.02!).
+        Rows[1].GapToLeaderS = 1.010;
+        ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::GapToLeader, false, GapOrderA, GapTimeA);
+        Rows[1].GapToLeaderS = 1.020; // Both 1.01 and 1.02 were bucket 10 in old 0.1 s hash!
+        uint64 GapOrderB = 0, GapTimeB = 0;
+        ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::GapToLeader, false, GapOrderB, GapTimeB);
+        TestEqual(TEXT("Numeric gap change leaves discrete OrderSignature untouched"), GapOrderA, GapOrderB);
+        TestNotEqual(TEXT("0.01 s gap change (1.01 -> 1.02) dirties GAP TimingSignature (zero 0.1 s stall)"), GapTimeA, GapTimeB);
+
+        // INT-mode hash verification: shift P2 (1.04 -> 1.01) and P3 (2.01 -> 2.04):
+        // Neither crosses an old 0.1 s GapToLeaderS bucket, yet P3's interval changes 0.97 -> 1.03 (+0.06 s).
+        Rows[1].GapToLeaderS = 1.040;
+        Rows[2].GapToLeaderS = 2.010;
+        uint64 IntOrderA = 0, IntTimeA = 0;
+        ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::IntervalToAhead, false, IntOrderA, IntTimeA);
+
+        Rows[1].GapToLeaderS = 1.010;
+        Rows[2].GapToLeaderS = 2.040;
+        uint64 IntOrderB = 0, IntTimeB = 0;
+        ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::IntervalToAhead, false, IntOrderB, IntTimeB);
+        TestEqual(TEXT("INT numeric shift leaves discrete OrderSignature untouched"), IntOrderA, IntOrderB);
+        TestNotEqual(TEXT("INT mode detects interval shift (0.97 -> 1.03) inside 0.1 s leader buckets"), IntTimeA, IntTimeB);
+
+        // Single 0.01 s INT shift (1.03 -> 1.04) dirties INT TimingSignature.
+        Rows[2].GapToLeaderS = 2.050;
+        uint64 IntOrderC = 0, IntTimeC = 0;
+        ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::IntervalToAhead, false, IntOrderC, IntTimeC);
+        TestNotEqual(TEXT("INT mode detects single 0.01 s interval step (1.03 -> 1.04)"), IntTimeB, IntTimeC);
+
+        // Structural rank swap dirties discrete OrderSignature for 0-frame overtake update.
+        Swap(Rows[1].CarIndex, Rows[2].CarIndex);
+        uint64 SwapOrder = 0, SwapTime = 0;
+        ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::GapToLeader, false, SwapOrder, SwapTime);
+        TestNotEqual(TEXT("Position swap dirties discrete OrderSignature immediately"), IntOrderC, SwapOrder);
+
+        // Display format precision contract: Tower uses +%.2f while Battle Bar preserves +%.3f s (100% EN under zh-CN).
+        TourHud23TestDetail::FScopedLangGuard ZhGuard(ETourLanguage::SimplifiedChinese);
+        Rows[1].CarIndex = 1; Rows[1].Rank = 2; Rows[1].GapToLeaderS = 1.256;
+        Rows[2].CarIndex = 2; Rows[2].Rank = 3; Rows[2].GapToLeaderS = 1.598; // INT = 0.342 s
+        const FString GapStr = FormatStandingsRowGapOrInt(Rows, 1, EStandingsGapMode::GapToLeader, false);
+        const FString IntStr = FormatStandingsRowGapOrInt(Rows, 2, EStandingsGapMode::IntervalToAhead, false);
+        TestEqual(TEXT("Standings GAP rounds cleanly to +1.26"), GapStr, FString(TEXT("+1.26")));
+        TestEqual(TEXT("Standings INT rounds cleanly to +0.34"), IntStr, FString(TEXT("+0.34")));
+        TestFalse(TEXT("zh-CN: Standings GAP has 0 CJK"), TourHud23TestDetail::ContainsCjk(GapStr));
+        TestFalse(TEXT("zh-CN: Standings INT has 0 CJK"), TourHud23TestDetail::ContainsCjk(IntStr));
+
+        const FBroadcastBattleView Battle = EvaluateBroadcastBattleView(Rows, /*FocusCarIndex=*/2, /*bGridHold=*/false, /*bAllowGlobalFallback=*/true);
+        TestTrue(TEXT("Battle Bar visible for 0.342 s duel"), Battle.bVisible);
+        TestEqual(TEXT("Battle Bar preserves 60 Hz 3-decimal millisecond readout (+0.342 s)"),
+            Battle.GapText, FString(TEXT("+0.342 s")));
+        TestFalse(TEXT("zh-CN: Battle Bar gap text has 0 CJK"), TourHud23TestDetail::ContainsCjk(Battle.GapText));
+    }
+
+    return true;
+}
 #endif

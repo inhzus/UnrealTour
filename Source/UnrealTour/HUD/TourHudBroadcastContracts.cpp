@@ -88,13 +88,13 @@ FString FormatStandingsRowGapOrInt(
             return FString::Printf(TEXT("+%dL"), DeltaLaps);
         }
         const double IntervalS = FMath::Max(0.0, R.GapToLeaderS - Prev.GapToLeaderS);
-        return FString::Printf(TEXT("+%.3f"), IntervalS);
+        return FString::Printf(TEXT("+%.2f"), IntervalS);
     }
     if (R.LapsBehind > 0)
     {
         return FString::Printf(TEXT("+%dL"), R.LapsBehind);
     }
-    return FString::Printf(TEXT("+%.3f"), FMath::Max(0.0, R.GapToLeaderS));
+    return FString::Printf(TEXT("+%.2f"), FMath::Max(0.0, R.GapToLeaderS));
 }
 
 FPauseRaceSummaryView EvaluatePauseRaceSummary(const FPauseRaceSummaryInput& In)

@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Five Birch trees pack (lowpoly, LODs)
+Author:         LOLIPOP (@lolipop_1707)
+Author profile: https://sketchfab.com/lolipop_1707
+Model URL:      https://sketchfab.com/3d-models/five-birch-trees-pack-lowpoly-lods-08fe5117138e4fdaa7ca440ef1201e07
+Model UID:      08fe5117138e4fdaa7ca440ef1201e07
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-31T09:39:27Z (UTC) from Sketchfab
+Format:         gltf (archive 84.0 MiB)
+Model file:     scene.gltf
+Package:        7 file(s), 86.8 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-16.31.0
+  meshes:       30  triangles: 136,008  vertices: 93,727
+  materials:    2  textures: 4  images: 4
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Five Birch trees pack (lowpoly, LODs)" by LOLIPOP (@lolipop_1707) (https://sketchfab.com/3d-models/five-birch-trees-pack-lowpoly-lods-08fe5117138e4fdaa7ca440ef1201e07) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Five Birch trees pack (lowpoly, LODs)](https://sketchfab.com/3d-models/five-birch-trees-pack-lowpoly-lods-08fe5117138e4fdaa7ca440ef1201e07) by [LOLIPOP (@lolipop_1707)](https://sketchfab.com/lolipop_1707) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

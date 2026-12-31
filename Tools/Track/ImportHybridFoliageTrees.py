@@ -288,23 +288,6 @@ return max(col * vary * lumVar * cavAO * skyAO * dapple * duskBounce, 0.0);
         SunDir=sundir, DuskLift=p_dusk_lift,
     )
 
-    # Calibrated sun-aligned backlit SSS transmission matching M_HybridFoliageLeaf at Dusk!
-    # SunDir points toward sun; -CamVec points from camera toward tree -> dot(-CamVec, SunDir) peaks when backlit!
-    core_sss = custom(
-        mat, -480, 40, "Sun-Aligned Far-Grove Backlit SSS Matching Foreground Leaves at Dusk",
-        """
-float tipW = lerp(0.30, 1.12, saturate(VColA * 0.68 + VCol.r * 0.32));
-float sunElev = saturate(SunDir.z);
-float duskFactor = 1.0 - smoothstep(0.16, 0.44, sunElev);
-float backlit = pow(saturate(dot(-normalize(CamVec), normalize(SunDir))), 2.2);
-float rimGain = 1.0 + duskFactor * DuskBoost * lerp(0.45, 1.20, backlit) * lerp(0.55, 1.0, saturate(VColA));
-return max((Col * SssScale * tipW * rimGain + float3(0.008, 0.012, 0.003) * saturate(SssScale)) * float3(0.88, 0.96, 0.46), 0.0);
-""",
-        3, Col=core_col, SssScale=p_sss, DuskBoost=p_dusk_boost,
-        VCol=(vcol, "RGB"), VColA=(vcol, "A"), SunDir=sundir, CamVec=camvec,
-    )
-    assert EDIT.connect_material_property(core_sss, "", u.MaterialProperty.MP_SUBSURFACE_COLOR)
-
     core_rough = custom(
         mat, -480, 340, "Opaque Leaf-Bed Roughness + Distance Specular AA",
         """
@@ -316,12 +299,53 @@ return clamp(lerp(r, max(r, 0.84), farRamp), 0.56, 0.92);
         1, Orm=(s_orm, "RGB"), RBase=p_rough, WPos=wpos, CamPos=cpos,
     )
 
-    apply_trackside_wetness(
-        mat, WEATHER_MPC, core_col, core_rough, dry_spec=p_spec, dry_norm=None,
-        albedo_dark=0.72, sat_boost=1.14, wet_min_rough=0.48, wet_rough_scale=0.64,
-        wet_spec=0.22, grazing_sheen=0.025, vertical_drips=False,
-        far_min_rough=0.78, far_start_cm=3500.0, far_end_cm=7500.0,
+    # Wave 2 HeavyRain Frosty Glare Fix:
+    # - Zero artificial grey grazing_sheen wash (was tinting dark canopies pale grey!)
+    # - Deeper wet porosity darkening (0.56x, sat 1.18) -> genuinely damp dark forest green
+    # - Raised wet roughness floor (0.50..0.84) + damped wet specular (<= 0.09) so overcast
+    #   rain skies never wash wet foliage into pale silvery patches; bit-identical when dry!
+    wet_core = apply_trackside_wetness(
+        mat, WEATHER_MPC, core_col, core_rough, dry_spec=None, dry_norm=None,
+        albedo_dark=0.56, sat_boost=1.18, wet_min_rough=0.50, wet_rough_scale=0.84,
+        wet_spec=0.09, grazing_sheen=0.0, vertical_drips=False,
+        far_min_rough=0.84, far_start_cm=3500.0, far_end_cm=7500.0,
+        connect_outputs=False,
     )
+    assert EDIT.connect_material_property(wet_core["base"], "", u.MaterialProperty.MP_BASE_COLOR)
+    assert EDIT.connect_material_property(wet_core["rough"], "", u.MaterialProperty.MP_ROUGHNESS)
+
+    mpc_wet = node(mat, "CollectionParameter", -1120, 1800, collection=WEATHER_MPC, parameter_name="GlobalWetness")
+    mpc_show = node(mat, "CollectionParameter", -1120, 1920, collection=WEATHER_MPC, parameter_name="ShowroomMask")
+
+    core_spec = custom(
+        mat, -160, 480, "Wet-Damped Foliage Core Specular (Zero Overcast Sky Frost)",
+        """
+float effWet = saturate(Wet) * saturate(Show);
+if (effWet <= 1e-4) return DrySpec;
+return lerp(DrySpec, min(DrySpec, 0.09), effWet);
+""",
+        1, DrySpec=p_spec, Wet=mpc_wet, Show=mpc_show,
+    )
+    assert EDIT.connect_material_property(core_spec, "", u.MaterialProperty.MP_SPECULAR)
+
+    # Calibrated sun-aligned backlit SSS transmission matching M_HybridFoliageLeaf at Dusk!
+    # Wired from wet_core["base"] + rain-damped SSS so wet canopies stay rich damp green under rain!
+    core_sss = custom(
+        mat, -160, 40, "Sun-Aligned Far-Grove Backlit SSS Matching Foreground Leaves at Dusk",
+        """
+float effWet = saturate(Wet) * saturate(Show);
+float tipW = lerp(0.30, 1.12, saturate(VColA * 0.68 + VCol.r * 0.32));
+float sunElev = saturate(SunDir.z);
+float duskFactor = 1.0 - smoothstep(0.16, 0.44, sunElev);
+float backlit = pow(saturate(dot(-normalize(CamVec), normalize(SunDir))), 2.2);
+float rimGain = 1.0 + duskFactor * DuskBoost * lerp(0.45, 1.20, backlit) * lerp(0.55, 1.0, saturate(VColA));
+float wetSssDamp = lerp(1.0, 0.48, effWet);
+return max((Col * (SssScale * wetSssDamp) * tipW * rimGain + float3(0.008, 0.012, 0.003) * saturate(SssScale) * wetSssDamp) * float3(0.88, 0.96, 0.46), 0.0);
+""",
+        3, Col=wet_core["base"], SssScale=p_sss, DuskBoost=p_dusk_boost,
+        VCol=(vcol, "RGB"), VColA=(vcol, "A"), SunDir=sundir, CamVec=camvec, Wet=mpc_wet, Show=mpc_show,
+    )
+    assert EDIT.connect_material_property(core_sss, "", u.MaterialProperty.MP_SUBSURFACE_COLOR)
     assert EDIT.connect_material_property(s_norm, "RGB", u.MaterialProperty.MP_NORMAL)
     assert EDIT.connect_material_property(node(mat, "Constant", -480, 560, r=0.0), "", u.MaterialProperty.MP_METALLIC)
     EDIT.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
@@ -396,16 +420,6 @@ return saturate(Alpha * mipGain);
     )
     assert EDIT.connect_material_property(alpha_mask, "", u.MaterialProperty.MP_OPACITY_MASK)
 
-    sub_col = custom(
-        mat, -460, 180, "Tip-Weighted Volumetric Foliage Subsurface Transmission",
-        """
-float tipW = lerp(0.32, 1.18, saturate(VColA * 0.65 + VCol.r * 0.35));
-return (Col * SssScale * tipW + float3(0.008, 0.013, 0.003)) * float3(0.92, 1.02, 0.38);
-""",
-        3, Col=leaf_col, SssScale=p_sss, VCol=(vcol, "RGB"), VColA=(vcol, "A"),
-    )
-    assert EDIT.connect_material_property(sub_col, "", u.MaterialProperty.MP_SUBSURFACE_COLOR)
-
     leaf_rough = custom(
         mat, -460, 380, "Botanical Leaf Cuticle Roughness + Tokuyoshi-Kaplanyan Specular AA",
         """
@@ -431,12 +445,50 @@ return lerp(Spec * lerp(0.65, 1.0, saturate(VColA)), 0.14, farFade);
         1, Spec=p_spec, VColA=(vcol, "A"), WPos=wpos, CamPos=cpos,
     )
 
-    apply_trackside_wetness(
-        mat, WEATHER_MPC, leaf_col, leaf_rough, dry_spec=leaf_spec, dry_norm=None,
-        albedo_dark=0.68, sat_boost=1.18, wet_min_rough=0.50, wet_rough_scale=0.68,
-        wet_spec=0.22, grazing_sheen=0.02, vertical_drips=False,
-        far_min_rough=0.78, far_start_cm=3000.0, far_end_cm=6500.0,
+    # Wave 2 HeavyRain Frosty Glare Fix:
+    # - Zero artificial pale-grey grazing_sheen wash (was causing silvery frost at grazing angles)
+    # - Rich wet porosity darkening (albedo_dark=0.52, sat_boost=1.22) -> deep damp forest green
+    # - Wet roughness floor 0.46 (wet_rough_scale=0.80, far_min_rough=0.82) + wet specular damped
+    #   down to 0.10 (instead of max(DryS, 0.22)) so overcast rain skies never glare silvery-white!
+    # - SubsurfaceColor driven by wet_leaf["base"] with wet damping -> 100% bit-identical when dry!
+    wet_leaf = apply_trackside_wetness(
+        mat, WEATHER_MPC, leaf_col, leaf_rough, dry_spec=None, dry_norm=None,
+        albedo_dark=0.52, sat_boost=1.22, wet_min_rough=0.46, wet_rough_scale=0.80,
+        wet_spec=0.10, grazing_sheen=0.0, vertical_drips=False,
+        far_min_rough=0.82, far_start_cm=3000.0, far_end_cm=6500.0,
+        connect_outputs=False,
     )
+    assert EDIT.connect_material_property(wet_leaf["base"], "", u.MaterialProperty.MP_BASE_COLOR)
+    assert EDIT.connect_material_property(wet_leaf["rough"], "", u.MaterialProperty.MP_ROUGHNESS)
+
+    mpc_wet = node(mat, "CollectionParameter", -1080, 1440, collection=WEATHER_MPC, parameter_name="GlobalWetness")
+    mpc_show = node(mat, "CollectionParameter", -1080, 1560, collection=WEATHER_MPC, parameter_name="ShowroomMask")
+
+    wet_leaf_spec = custom(
+        mat, -140, 560, "Wet-Tempered Foliage Specular (Eliminates Overcast HeavyRain Sky Glare)",
+        """
+float effWet = saturate(Wet) * saturate(Show);
+if (effWet <= 1e-4) return DrySpec;
+float camDistM = length(WPos - CamPos) * 0.01;
+float farFade = smoothstep(25.0, 65.0, camDistM);
+float wetTarget = lerp(0.10, 0.07, farFade);
+return lerp(DrySpec, min(DrySpec, wetTarget), effWet);
+""",
+        1, DrySpec=leaf_spec, Wet=mpc_wet, Show=mpc_show, WPos=wpos, CamPos=cpos,
+    )
+    assert EDIT.connect_material_property(wet_leaf_spec, "", u.MaterialProperty.MP_SPECULAR)
+
+    sub_col = custom(
+        mat, -140, 180, "Tip-Weighted Volumetric Foliage Subsurface Transmission (Wet-Aware)",
+        """
+float effWet = saturate(Wet) * saturate(Show);
+float tipW = lerp(0.32, 1.18, saturate(VColA * 0.65 + VCol.r * 0.35));
+float wetSssDamp = lerp(1.0, 0.46, effWet);
+return (Col * (SssScale * wetSssDamp) * tipW + float3(0.008, 0.013, 0.003) * wetSssDamp) * float3(0.92, 1.02, 0.38);
+""",
+        3, Col=wet_leaf["base"], SssScale=p_sss, VCol=(vcol, "RGB"), VColA=(vcol, "A"), Wet=mpc_wet, Show=mpc_show,
+    )
+    assert EDIT.connect_material_property(sub_col, "", u.MaterialProperty.MP_SUBSURFACE_COLOR)
     assert EDIT.connect_material_property(s_norm, "RGB", u.MaterialProperty.MP_NORMAL)
     assert EDIT.connect_material_property(node(mat, "Constant", -460, 720, r=0.0), "", u.MaterialProperty.MP_METALLIC)
     EDIT.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
@@ -514,6 +566,172 @@ SPECIES_CFG = {
         cuticle_r=0.48,
         make_far=False,
     ),
+    # Wave 2 New Species: Silver Birch (Silverstone + Spa), Norway Spruce (Silverstone + Spa),
+    # Scots Pine (Spa + Suzuka), Japanese Sugi Cedar (Suzuka)
+    "HybridBirch": dict(
+        tex_sp="HybridBirch",
+        bark_tint=(0.74, 0.72, 0.68, 1.0),  # Crisp silvery-white birch bark with dark base collar
+        leaf_tint=(0.46, 0.56, 0.35, 1.0),  # Realistic desaturated European birch (zero pastel mint!)
+        core_tint=(0.46, 0.56, 0.35, 1.0),
+        far_tint=(0.46, 0.56, 0.35, 1.0),
+        cool=(0.74, 0.88, 0.76, 1.0),
+        warm=(0.98, 0.92, 0.66, 1.0),
+        desat=0.26,
+        alpha_boost=0.68,
+        sss=0.80,
+        cuticle_r=0.48,
+        make_far=False,
+    ),
+    "HybridSpruce": dict(
+        tex_sp="HybridSpruce",
+        bark_tint=(0.50, 0.44, 0.38, 1.0),
+        leaf_tint=(0.34, 0.46, 0.30, 1.0),  # Deep Ardennes / UK Norway Spruce needle green
+        core_tint=(0.34, 0.46, 0.30, 1.0),
+        far_tint=(0.35, 0.47, 0.31, 1.0),
+        cool=(0.68, 0.84, 0.76, 1.0),
+        warm=(0.88, 0.90, 0.68, 1.0),
+        desat=0.26,
+        alpha_boost=0.88,
+        sss=0.72,
+        far_sss=0.62,
+        cuticle_r=0.52,
+        make_far=True,
+    ),
+    "HybridPine": dict(
+        tex_sp="HybridPine",
+        bark_tint=(0.58, 0.46, 0.36, 1.0),  # Warm reddish-brown Scots Pine upper bark
+        leaf_tint=(0.36, 0.47, 0.31, 1.0),  # Rich European Scots Pine needle green
+        core_tint=(0.36, 0.47, 0.31, 1.0),
+        far_tint=(0.37, 0.48, 0.32, 1.0),
+        cool=(0.70, 0.84, 0.76, 1.0),
+        warm=(0.90, 0.90, 0.68, 1.0),
+        desat=0.26,
+        alpha_boost=0.95,
+        sss=0.76,
+        far_sss=0.64,
+        cuticle_r=0.52,
+        make_far=True,
+    ),
+    "HybridSugi": dict(
+        tex_sp="HybridSugi",
+        bark_tint=(0.48, 0.42, 0.36, 1.0),  # Dark reddish-grey Cryptomeria japonica cedar bark
+        leaf_tint=(0.33, 0.44, 0.28, 1.0),  # Deep Mie Prefecture Japanese Sugi Cedar green
+        core_tint=(0.33, 0.44, 0.28, 1.0),
+        far_tint=(0.34, 0.45, 0.29, 1.0),
+        cool=(0.68, 0.82, 0.72, 1.0),
+        warm=(0.88, 0.88, 0.66, 1.0),
+        desat=0.26,
+        alpha_boost=0.90,
+        sss=0.74,
+        far_sss=0.64,
+        cuticle_r=0.52,
+        make_far=True,
+    ),
+    # Circuit-Specific Biome MIC Overrides (ZERO extra textures!)
+    # 1. Silverstone GP: Cooler, slightly desaturated Northamptonshire UK parkland broadleafs & understory
+    "Silverstone_HybridOak": dict(
+        tex_sp="HybridOak",
+        bark_tint=(0.48, 0.45, 0.40, 1.0),
+        leaf_tint=(0.48, 0.59, 0.36, 1.0),
+        core_tint=(0.48, 0.59, 0.36, 1.0),
+        far_tint=(0.49, 0.60, 0.37, 1.0),
+        cool=(0.74, 0.88, 0.78, 1.0),
+        warm=(0.96, 0.92, 0.70, 1.0),
+        desat=0.24,
+        alpha_boost=0.58,
+        sss=0.84,
+        far_sss=0.72,
+        cuticle_r=0.48,
+        make_far=True,
+    ),
+    "Silverstone_HybridBeech": dict(
+        tex_sp="HybridBeech",
+        bark_tint=(0.54, 0.52, 0.48, 1.0),
+        leaf_tint=(0.54, 0.64, 0.40, 1.0),
+        core_tint=(0.54, 0.64, 0.40, 1.0),
+        far_tint=(0.54, 0.64, 0.40, 1.0),
+        cool=(0.74, 0.88, 0.78, 1.0),
+        warm=(0.98, 0.92, 0.68, 1.0),
+        desat=0.24,
+        alpha_boost=0.55,
+        sss=0.86,
+        far_sss=0.72,
+        cuticle_r=0.46,
+        make_far=True,
+    ),
+    "Silverstone_HybridUnderstory": dict(
+        tex_sp="HybridBeech",
+        bark_tint=(0.46, 0.44, 0.40, 1.0),
+        leaf_tint=(0.46, 0.56, 0.35, 1.0),
+        core_tint=(0.46, 0.56, 0.35, 1.0),
+        far_tint=(0.46, 0.56, 0.35, 1.0),
+        cool=(0.74, 0.86, 0.76, 1.0),
+        warm=(0.94, 0.90, 0.68, 1.0),
+        desat=0.26,
+        alpha_boost=0.54,
+        sss=0.82,
+        cuticle_r=0.50,
+        make_far=False,
+    ),
+    # 2. Spa-Francorchamps: Cool dark Ardennes woodland understory
+    "Spa_HybridUnderstory": dict(
+        tex_sp="HybridBeech",
+        bark_tint=(0.44, 0.42, 0.38, 1.0),
+        leaf_tint=(0.38, 0.48, 0.32, 1.0),
+        core_tint=(0.38, 0.48, 0.32, 1.0),
+        far_tint=(0.38, 0.48, 0.32, 1.0),
+        cool=(0.70, 0.84, 0.76, 1.0),
+        warm=(0.90, 0.88, 0.66, 1.0),
+        desat=0.28,
+        alpha_boost=0.56,
+        sss=0.76,
+        cuticle_r=0.50,
+        make_far=False,
+    ),
+    # 3. Suzuka Circuit: Warm Mie Autumn Momiji Maples + autumn birch & understory (0 extra broadleaf textures!)
+    "Suzuka_Momiji": dict(
+        tex_sp="HybridBeech",
+        bark_tint=(0.50, 0.46, 0.42, 1.0),
+        leaf_tint=(0.86, 0.44, 0.22, 1.0),  # Rich burnt crimson / russet Mie autumn Momiji
+        core_tint=(0.84, 0.42, 0.21, 1.0),
+        far_tint=(0.82, 0.42, 0.21, 1.0),
+        cool=(0.80, 0.62, 0.30, 1.0),       # Golden-ochre autumn variation
+        warm=(1.12, 0.38, 0.16, 1.0),       # Deep Japanese Momiji maple crimson
+        desat=0.22,
+        alpha_boost=0.58,
+        sss=0.96,
+        far_sss=0.78,
+        cuticle_r=0.46,
+        make_far=True,
+    ),
+    "Suzuka_HybridBirch": dict(
+        tex_sp="HybridBirch",
+        bark_tint=(0.72, 0.70, 0.66, 1.0),
+        leaf_tint=(0.62, 0.60, 0.32, 1.0),  # Warm Japanese autumn golden-olive birch
+        core_tint=(0.62, 0.60, 0.32, 1.0),
+        far_tint=(0.62, 0.60, 0.32, 1.0),
+        cool=(0.76, 0.84, 0.62, 1.0),
+        warm=(1.06, 0.82, 0.34, 1.0),
+        desat=0.24,
+        alpha_boost=0.68,
+        sss=0.84,
+        cuticle_r=0.48,
+        make_far=False,
+    ),
+    "Suzuka_HybridUnderstory": dict(
+        tex_sp="HybridBeech",
+        bark_tint=(0.48, 0.44, 0.38, 1.0),
+        leaf_tint=(0.60, 0.54, 0.34, 1.0),  # Warm Mie autumn woodland edge scrub
+        core_tint=(0.60, 0.54, 0.34, 1.0),
+        far_tint=(0.60, 0.54, 0.34, 1.0),
+        cool=(0.68, 0.78, 0.56, 1.0),
+        warm=(1.04, 0.56, 0.28, 1.0),
+        desat=0.24,
+        alpha_boost=0.56,
+        sss=0.84,
+        cuticle_r=0.48,
+        make_far=False,
+    ),
 }
 
 species_mats: dict[str, dict[str, u.MaterialInstanceConstant]] = {}
@@ -554,7 +772,7 @@ for sp, cfg in SPECIES_CFG.items():
         EDIT.set_material_instance_vector_parameter_value(mi_fg, "WarmLeafTint", u.LinearColor(*cfg["warm"]))
         EDIT.set_material_instance_scalar_parameter_value(mi_fg, "DesatAmount", cfg["desat"])
         EDIT.set_material_instance_scalar_parameter_value(mi_fg, "CavityMin", 0.38)
-        EDIT.set_material_instance_scalar_parameter_value(mi_fg, "SssScale", 0.76)
+        EDIT.set_material_instance_scalar_parameter_value(mi_fg, "SssScale", cfg.get("far_sss", 0.76))
         EDIT.set_material_instance_scalar_parameter_value(mi_fg, "DuskBacklitBoost", 0.36)
         EDIT.set_material_instance_scalar_parameter_value(mi_fg, "DuskAlbedoLift", 0.10)
         EDIT.update_material_instance(mi_fg)

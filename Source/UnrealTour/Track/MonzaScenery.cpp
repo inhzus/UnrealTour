@@ -1372,7 +1372,8 @@ void BuildMonzaScenery(
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Beech.SM_HybridGrove_Beech"), FarGroveBeech,   false, 0, 0, false, false);
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridSkyline_BroadleafWall.SM_HybridSkyline_BroadleafWall"),
                     HybridSkylineWalls, false, 135000, 175000, false, false);
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridEdgeSapling.SM_HybridEdgeSapling"), EdgeSaplings,    false, 24000, 42000, false, false);
+    // Wave 2 VSM & Understory Cull Discipline: tighten EdgeSapling cull to 180..280 m (bCastShadow=false)
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridEdgeSapling.SM_HybridEdgeSapling"), EdgeSaplings,    false, 18000, 28000, false, false);
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),                     Shrubs,          false, 55000, 82000, false, false);
 
     // -----------------------------------------------------------------------

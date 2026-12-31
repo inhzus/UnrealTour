@@ -73,6 +73,9 @@ namespace
             TEXT("/Game/Track/Silverstone/M_Wire.M_Wire"),
             TEXT("/Game/Track/Silverstone/M_SilverstoneRunoff.M_SilverstoneRunoff"),
             TEXT("/Game/Track/Silverstone/M_SilverstoneGravel.M_SilverstoneGravel"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageBark.M_HybridFoliageBark"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageCore.M_HybridFoliageCore"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageLeaf.M_HybridFoliageLeaf"),
         };
         D.NaniteManifestRelPath = TEXT("Silverstone/VenueNanite.manifest");
         D.NaniteAssetRoot = TEXT("/Game/Track/Silverstone/Nanite");
@@ -284,6 +287,9 @@ namespace
             TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"),
             TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"),
             TEXT("/Game/Track/Spa/Materials/M_SpaWeathering.M_SpaWeathering"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageBark.M_HybridFoliageBark"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageCore.M_HybridFoliageCore"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageLeaf.M_HybridFoliageLeaf"),
         };
         D.NaniteManifestRelPath = TEXT("Spa/VenueNanite.manifest");
         D.NaniteAssetRoot = TEXT("/Game/Track/Spa/Nanite");
@@ -527,6 +533,9 @@ namespace
             TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel.SM_SuzukaFerrisWheel"),
             TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaPitBuilding.SM_SuzukaPitBuilding"),
             TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaMainGrandstand.SM_SuzukaMainGrandstand"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageBark.M_HybridFoliageBark"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageCore.M_HybridFoliageCore"),
+            TEXT("/Game/Track/HybridFoliage/Materials/M_HybridFoliageLeaf.M_HybridFoliageLeaf"),
         };
         D.NaniteManifestRelPath = TEXT("Suzuka/VenueNanite.manifest");
         D.NaniteAssetRoot = TEXT("/Game/Track/Suzuka/Nanite");

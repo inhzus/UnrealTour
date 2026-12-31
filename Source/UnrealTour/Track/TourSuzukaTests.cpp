@@ -12,8 +12,10 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "HAL/FileManager.h"
@@ -227,9 +229,49 @@ bool FTourSuzukaCircuitTest::RunTest(const FString&)
         BuildSuzukaWeathering(*Survey, Weathering);
         TestTrue(TEXT("Suzuka Wave 2 weathering decals built"), Weathering.Indices.Num() > 3000);
 
-        // Wave 2 Nanite manifest & scenery tree cap (<= 7,500)
+        // Wave 2 Nanite manifest & Hybrid C+B foliage contract audit (<= 7,500 trees, zero legacy origami/masked far clusters)
         const FString ManifestPath = FPaths::ProjectContentDir() / TEXT("Suzuka") / TEXT("VenueNanite.manifest");
         TestTrue(TEXT("Suzuka Content/Suzuka/VenueNanite.manifest exists"), IFileManager::Get().FileExists(*ManifestPath));
+
+        {
+            TArray<UInstancedStaticMeshComponent*> ISMs;
+            Env.Track->GetComponents(ISMs);
+            int32 HybridTrees = 0;
+            int32 LegacyMaskedClusters = 0;
+            int32 LegacyOrigamiWalls = 0;
+            int32 HybridSkylineWalls = 0;
+            for (const UInstancedStaticMeshComponent* ISM : ISMs)
+            {
+                if (!ISM || !ISM->GetStaticMesh()) continue;
+                const FString MeshName = ISM->GetStaticMesh()->GetName();
+                const int32 Cnt = ISM->GetInstanceCount();
+                if (MeshName == TEXT("SM_BotanicalConiferCluster_Mie")) LegacyMaskedClusters += Cnt;
+                else if (MeshName == TEXT("SM_ArchKit_Skyline_FarTreeWall")) LegacyOrigamiWalls += Cnt;
+                else if (MeshName == TEXT("SM_HybridSkyline_ConiferWall"))
+                {
+                    HybridSkylineWalls += Cnt;
+                    TestEqual(TEXT("Suzuka HybridSkyline NoCollision"), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+                    TestFalse(TEXT("Suzuka HybridSkyline zero shadow"), ISM->CastShadow);
+                    TestFalse(TEXT("Suzuka HybridSkyline zero WPO"), ISM->bEvaluateWorldPositionOffset);
+                    TestFalse(TEXT("Suzuka HybridSkyline zero WPO velocity"), ISM->bWorldPositionOffsetWritesVelocity);
+                }
+                else if (MeshName.StartsWith(TEXT("SM_Hybrid")))
+                {
+                    if (!MeshName.Contains(TEXT("Sapling"))) HybridTrees += Cnt;
+                    TestEqual(FString::Printf(TEXT("Suzuka %s NoCollision"), *MeshName), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+                    TestFalse(FString::Printf(TEXT("Suzuka %s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
+                    TestFalse(FString::Printf(TEXT("Suzuka %s zero WPO velocity"), *MeshName), ISM->bWorldPositionOffsetWritesVelocity);
+                    if (MeshName.Contains(TEXT("Sapling")))
+                    {
+                        TestFalse(FString::Printf(TEXT("Suzuka %s zero shadow"), *MeshName), ISM->CastShadow);
+                    }
+                }
+            }
+            TestEqual(TEXT("Suzuka retired legacy masked SM_BotanicalConiferCluster_Mie"), LegacyMaskedClusters, 0);
+            TestEqual(TEXT("Suzuka retired legacy origami SM_ArchKit_Skyline_FarTreeWall"), LegacyOrigamiWalls, 0);
+            TestTrue(FString::Printf(TEXT("Suzuka Hybrid C+B trees in (500..7500] (got %d)"), HybridTrees), HybridTrees >= 500 && HybridTrees <= 7500);
+            TestTrue(FString::Printf(TEXT("Suzuka HybridSkyline_ConiferWall deployed (%d)"), HybridSkylineWalls), HybridSkylineWalls >= 24);
+        }
 
         TourDrive::FRoute Route;
         Route.InitFromSurvey(Survey);

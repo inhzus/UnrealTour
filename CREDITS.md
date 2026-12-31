@@ -111,14 +111,15 @@ meshes. `Tools/Track/ImportParklandTrees.py` applies darkened root-grounded
 bark, desaturated biome palettes, mip-alpha coverage preservation (`0.58`), and
 Nanite `PreserveArea`. No endorsement by the authors is implied.
 
-## Dual-Layer Hybrid Nanite broadleaf trees (Monza GP prototype — Contender C)
+## Dual-Layer Hybrid Nanite foliage (All 4 Circuits — Monza, Silverstone, Spa & Suzuka)
 
-Two CC-BY 4.0 botanical tree packs downloaded via `Tools/Sketchfab/sketchfab.ps1`
-supply the multi-variation branching trunks and 2K/1K PBR leaf-cluster atlases
-processed by `Tools/Track/BuildHybridFoliageTrees.py` and
-`Tools/Track/ImportHybridFoliageTrees.py` into Dual-Layer Hybrid Nanite hero
-trees (`SM_HybridOak_*`, `SM_HybridBeech_*`), leaf-textured opaque 4-tree far
-groves (`SM_HybridGrove_*`), and layered broadleaf skyline ribbons:
+Three CC-BY 4.0 broadleaf tree packs downloaded via `Tools/Sketchfab/sketchfab.ps1`
+plus the three previously credited conifer packs (`652321a0` Norway Spruce,
+`d45218a3` Scots Pine, `91b5bbde` Japanese Sugi Cedar) supply the branching
+trunks and PBR leaf/needle atlases processed by `Tools/Track/BuildHybridFoliageTrees.py`
+and `Tools/Track/ImportHybridFoliageTrees.py` into Dual-Layer Hybrid Nanite hero
+trees (`SM_Hybrid*`), leaf-textured opaque 4-tree far groves (`SM_HybridGrove_*`),
+and jagged opaque broadleaf/conifer skyline ribbons (`SM_HybridSkyline_*`):
 
 - [Oak trees pack (17var, LODs, seasons, gameready)](https://sketchfab.com/3d-models/oak-trees-pack-17var-lods-seasons-gameready-a5e4e64f9f1d4089bdcc6170a9333393)
   by [LOLIPOP (@lolipop_1707)](https://sketchfab.com/lolipop_1707) — CC Attribution 4.0
@@ -126,6 +127,9 @@ groves (`SM_HybridGrove_*`), and layered broadleaf skyline ribbons:
 - [Maple trees pack (lowpoly, game ready, LODs)](https://sketchfab.com/3d-models/maple-trees-pack-lowpoly-game-ready-lods-b5d2833c258f4054a01ee2b4ef85adf0)
   by [LOLIPOP (@lolipop_1707)](https://sketchfab.com/lolipop_1707) — CC Attribution 4.0
   (UID `b5d2833c258f4054a01ee2b4ef85adf0`).
+- [Five Birch trees pack (lowpoly, LODs)](https://sketchfab.com/3d-models/five-birch-trees-pack-lowpoly-lods-08fe5117138e4fdaa7ca440ef1201e07)
+  by [LOLIPOP (@lolipop_1707)](https://sketchfab.com/lolipop_1707) — CC Attribution 4.0
+  (UID `08fe5117138e4fdaa7ca440ef1201e07`; attribution copies in `Docs/TrackUpgrade/sketchfab/birch-08fe5117-ATTRIBUTION.*`).
 
 No endorsement by the authors is implied.
 

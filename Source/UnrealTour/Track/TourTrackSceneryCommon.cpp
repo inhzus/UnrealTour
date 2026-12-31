@@ -156,27 +156,33 @@ UStaticMesh* PublishStaticNaniteISM(
     {
         ISM->SetMaterial(0, Options.Slot0MatOverride);
     }
-    if (Options.LeafMatOverride)
+    if (Options.CoreMatOverride || Options.LeafMatOverride)
     {
         const TArray<FStaticMaterial>& Slots = Asset->GetStaticMaterials();
-        bool bApplied = false;
+        bool bAppliedLeaf = false;
         for (int32 SlotIdx = 0; SlotIdx < Slots.Num(); ++SlotIdx)
         {
             const FString SlotName = Slots[SlotIdx].MaterialSlotName.ToString();
             const FString MatName = Slots[SlotIdx].MaterialInterface ? Slots[SlotIdx].MaterialInterface->GetName() : FString();
-            if (SlotName.Contains(TEXT("Leaf"), ESearchCase::IgnoreCase) ||
-                SlotName.Contains(TEXT("Foliage"), ESearchCase::IgnoreCase) ||
-                MatName.Contains(TEXT("Leaf"), ESearchCase::IgnoreCase) ||
-                (!SlotName.Contains(TEXT("Bark"), ESearchCase::IgnoreCase) &&
-                 !MatName.Contains(TEXT("Bark"), ESearchCase::IgnoreCase)))
+            const bool bIsBark = SlotName.Contains(TEXT("Bark"), ESearchCase::IgnoreCase) ||
+                                 MatName.Contains(TEXT("Bark"), ESearchCase::IgnoreCase);
+            const bool bIsCore = SlotName.Contains(TEXT("Core"), ESearchCase::IgnoreCase) ||
+                                 MatName.Contains(TEXT("Core"), ESearchCase::IgnoreCase) ||
+                                 MatName.Contains(TEXT("FarGrove"), ESearchCase::IgnoreCase);
+            if (Options.CoreMatOverride && bIsCore)
+            {
+                ISM->SetMaterial(SlotIdx, Options.CoreMatOverride);
+                continue;
+            }
+            if (Options.LeafMatOverride && !bIsBark && !bIsCore)
             {
                 ISM->SetMaterial(SlotIdx, Options.LeafMatOverride);
-                bApplied = true;
+                bAppliedLeaf = true;
             }
         }
-        if (!bApplied && Slots.Num() > 1)
+        if (Options.LeafMatOverride && !bAppliedLeaf && Slots.Num() > 1)
         {
-            ISM->SetMaterial(1, Options.LeafMatOverride);
+            ISM->SetMaterial(Slots.Num() - 1, Options.LeafMatOverride);
         }
     }
     ISM->AddInstances(Transforms, false, false, false);

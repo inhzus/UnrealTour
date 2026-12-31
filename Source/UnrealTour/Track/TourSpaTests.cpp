@@ -460,9 +460,21 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
             if (MeshName == TEXT("SM_SpaArdennesSpruce") || MeshName == TEXT("SM_SpaArdennesPine") ||
                 MeshName == TEXT("SM_BotanicalSpruce") || MeshName == TEXT("SM_BotanicalScotsPine") ||
                 MeshName == TEXT("SM_BotanicalSilverBirch") ||
-                MeshName == TEXT("SM_BotanicalConiferCluster_Ardennes"))
+                MeshName == TEXT("SM_BotanicalConiferCluster_Ardennes") ||
+                MeshName.StartsWith(TEXT("SM_HybridSpruce_")) || MeshName.StartsWith(TEXT("SM_HybridPine_")) ||
+                MeshName.StartsWith(TEXT("SM_HybridBirch_")) ||
+                MeshName == TEXT("SM_HybridGrove_Spruce") || MeshName == TEXT("SM_HybridGrove_Pine"))
             {
-                ConiferInstances += (MeshName == TEXT("SM_BotanicalConiferCluster_Ardennes")) ? (Count * 4) : Count;
+                TestFalse(FString::Printf(TEXT("Spa %s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
+                TestFalse(FString::Printf(TEXT("Spa %s zero WPO velocity"), *MeshName), ISM->bWorldPositionOffsetWritesVelocity);
+                if (MeshName == TEXT("SM_BotanicalConiferCluster_Ardennes"))
+                {
+                    TestEqual(TEXT("Spa retired legacy masked SM_BotanicalConiferCluster_Ardennes"), Count, 0);
+                }
+                const bool bIsGrove = (MeshName == TEXT("SM_BotanicalConiferCluster_Ardennes") ||
+                                       MeshName == TEXT("SM_HybridGrove_Spruce") ||
+                                       MeshName == TEXT("SM_HybridGrove_Pine"));
+                ConiferInstances += bIsGrove ? (Count * 4) : Count;
                 for (int32 K = 0; K < Count; ++K)
                 {
                     FTransform Tx;
@@ -473,6 +485,12 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
                         if (P.Z > TerZ - 10.0 || P.Z < TerZ - 180.0) ++FloatingTrees;
                     }
                 }
+            }
+            else if (MeshName.Contains(TEXT("Sapling")))
+            {
+                TestFalse(FString::Printf(TEXT("Spa %s zero shadow"), *MeshName), ISM->CastShadow);
+                TestFalse(FString::Printf(TEXT("Spa %s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
+                TestFalse(FString::Printf(TEXT("Spa %s zero WPO velocity"), *MeshName), ISM->bWorldPositionOffsetWritesVelocity);
             }
             else if (MeshName.StartsWith(TEXT("SM_SpaEauRouge")) || MeshName.StartsWith(TEXT("SM_SpaMain")) ||
                      MeshName.StartsWith(TEXT("SM_SpaF1Pit")) || MeshName.StartsWith(TEXT("SM_SpaRaceControl")) ||
@@ -502,12 +520,17 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
             }
             else if (MeshName == TEXT("SM_ArchKit_Skyline_FarTreeWall"))
             {
-                TestTrue(TEXT("Spa SkylineFarTreeWall StartCullCm configured (>0)"),
+                TestEqual(TEXT("Spa retired legacy origami SM_ArchKit_Skyline_FarTreeWall"), Count, 0);
+            }
+            else if (MeshName == TEXT("SM_HybridSkyline_ConiferWall"))
+            {
+                TestTrue(TEXT("Spa HybridSkyline_ConiferWall StartCullCm configured (>0)"),
                          ISM->InstanceStartCullDistance > 0);
-                TestTrue(TEXT("Spa SkylineFarTreeWall EndCullCm configured (>0 and <=180000)"),
+                TestTrue(TEXT("Spa HybridSkyline_ConiferWall EndCullCm configured (>0 and <=180000)"),
                          ISM->InstanceEndCullDistance > ISM->InstanceStartCullDistance && ISM->InstanceEndCullDistance <= 180000);
-                TestFalse(TEXT("Spa SkylineFarTreeWall zero shadow"), ISM->CastShadow);
-                TestFalse(TEXT("Spa SkylineFarTreeWall zero WPO"), ISM->bEvaluateWorldPositionOffset);
+                TestFalse(TEXT("Spa HybridSkyline_ConiferWall zero shadow"), ISM->CastShadow);
+                TestFalse(TEXT("Spa HybridSkyline_ConiferWall zero WPO"), ISM->bEvaluateWorldPositionOffset);
+                TestFalse(TEXT("Spa HybridSkyline_ConiferWall zero WPO velocity"), ISM->bWorldPositionOffsetWritesVelocity);
             }
         }
         AddInfo(FString::Printf(

@@ -35,7 +35,9 @@ struct FSuzukaExclusionCircle
 void PublishSuzukaNaniteISM(ATourTrack& Track, USceneComponent* Parent, const TCHAR* AssetPath,
                             const TArray<FTransform>& Transforms, bool bCastShadow,
                             int32 StartCullCm = 0, int32 EndCullCm = 0,
-                            bool bRayTracing = false, bool bAffectDF = false)
+                            bool bRayTracing = false, bool bAffectDF = false,
+                            UMaterialInterface* CoreMatOverride = nullptr,
+                            UMaterialInterface* LeafMatOverride = nullptr)
 {
     FStaticISMOptions Opts;
     Opts.bCastShadow = bCastShadow;
@@ -43,6 +45,8 @@ void PublishSuzukaNaniteISM(ATourTrack& Track, USceneComponent* Parent, const TC
     Opts.EndCullCm = EndCullCm;
     Opts.bRayTracing = bRayTracing;
     Opts.bAffectDF = bAffectDF;
+    Opts.CoreMatOverride = CoreMatOverride;
+    Opts.LeafMatOverride = LeafMatOverride;
     Opts.WpoDisableDistanceCm = SuzukaFixedFunctionNaniteWpoDisableDistanceCm;
     Opts.LogContext = TEXT("SuzukaScenery");
     PublishStaticNaniteISM(Track, Parent, AssetPath, Transforms, Opts);
@@ -137,7 +141,9 @@ void BuildSuzukaScenery(
     TArray<FTransform> SuzukaArmcoWBeams;
     TArray<FTransform> FerrisWheels, PitBuildings, ControlTowers, MainStands, BankStands;
     TArray<FTransform> StartGantries, BridgeArches;
-    TArray<FTransform> NearCedar, NearPine, NearMaple, NearBirch, MidCedar, MidPine, MidMaple, MidBirch, FarClusters, FarMaple, Shrubs;
+    TArray<FTransform> NearCedar, NearPine, NearMaple, NearMapleTall, NearBirch;
+    TArray<FTransform> MidCedar, MidPine, MidMaple, MidMapleTall, MidBirch;
+    TArray<FTransform> FarClusters, FarPineClusters, FarMaple, HybridConiferSkylineWalls, EdgeSaplings, Shrubs;
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSuzuka;
     // Wave 2B Curated Sketchfab CC-BY recovery vehicles & paddock hero props
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans;
@@ -1213,9 +1219,9 @@ void BuildSuzukaScenery(
                 const double WX = Ctr.X + FMath::Cos(Ang) * (HalfX + 36000.0 + double(Wi % 2) * 5000.0);
                 const double WY = Ctr.Y + FMath::Sin(Ang) * (HalfY + 36000.0 + double((Wi + 1) % 2) * 5000.0);
                 const double WZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, WX, WY, 0.0) - 140.0;
-                Wave3.SkylineFarTreeWalls.Emplace(
+                HybridConiferSkylineWalls.Emplace(
                     FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
-                    FVector(WX, WY, WZ), FVector(1.45, 1.20, 1.35));
+                    FVector(WX, WY, WZ), FVector(1.42, 1.18, 1.32));
             }
             Wave3.SkylineFarTreeWallStartCullCm = 200000;
             Wave3.SkylineFarTreeWallEndCullCm = 265000;
@@ -1269,7 +1275,10 @@ void BuildSuzukaScenery(
             const double FallbackM = Survey.FallbackHeightM(X, Y, bCov);
             if (!bCov) return;
             const double BorderM = SuzukaMask.BorderDistM(X, Y);
-            const bool bUseSingleTree = bCastShadow || (BorderM < 115.0);
+            // Wave 2 Hybrid C+B tiering: Near (<= 75 m shadow) & Mid (75..135 m shadowless) use Dual-Layer
+            // Hybrid Sugi Cedar, Scots Pine, Momiji Autumn Maple (0 extra broadleaf textures!) & Birch;
+            // Far (> 135 m) uses 100%-opaque 4-tree fused Mie Conifer & Momiji Far Groves!
+            const bool bUseSingleTree = bCastShadow || (BorderM < 135.0);
             if (bUseSingleTree)
             {
                 const FIntPoint Key(FMath::FloorToInt32(X / CellCm), FMath::FloorToInt32(Y / CellCm));
@@ -1286,7 +1295,7 @@ void BuildSuzukaScenery(
             ++TotalTreeCount;
 
             const double ScaleZ = HeightCm / 1000.0;
-            const double ScaleXY = ScaleZ * Rng.FRandRange(0.92, 1.22);
+            const double ScaleXY = ScaleZ * Rng.FRandRange(0.92, 1.20);
             const FRotator Rot(Rng.FRandRange(-2.0, 2.0), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-2.0, 2.0));
             // Embed root -65 cm into Mie hillside terrain so zero trunks ever float on slopes
             const FVector Loc(X, Y, GroundCm - 65.0);
@@ -1294,20 +1303,21 @@ void BuildSuzukaScenery(
             const float SpeciesRoll = Rng.FRand();
             if (bUseSingleTree)
             {
-                if (SpeciesRoll < 0.14f)
+                if (SpeciesRoll < 0.16f)
                 {
-                    const FTransform Xf(Rot, Loc, FVector(ScaleXY * 0.96, ScaleXY * 0.96, ScaleZ * 0.88));
-                    if (bCastShadow) NearMaple.Add(Xf);
-                    else MidMaple.Add(Xf);
+                    const FTransform Xf(Rot, Loc, FVector(ScaleXY * 0.96, ScaleXY * 0.96, ScaleZ * 0.90));
+                    const bool bTall = (SpeciesRoll >= 0.08f);
+                    if (bCastShadow) (bTall ? NearMapleTall : NearMaple).Add(Xf);
+                    else (bTall ? MidMapleTall : MidMaple).Add(Xf);
                     ++OutStats.AutumnMaples;
                 }
-                else if (SpeciesRoll < 0.20f)
+                else if (SpeciesRoll < 0.22f)
                 {
                     const FTransform Xf(Rot, Loc, FVector(ScaleXY * 0.90, ScaleXY * 0.90, ScaleZ * 0.90));
                     if (bCastShadow) NearBirch.Add(Xf);
                     else MidBirch.Add(Xf);
                 }
-                else if (SpeciesRoll < 0.42f)
+                else if (SpeciesRoll < 0.44f)
                 {
                     const FTransform Xf(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
                     if (bCastShadow) NearPine.Add(Xf);
@@ -1322,19 +1332,47 @@ void BuildSuzukaScenery(
             }
             else
             {
-                // Wave 2C Distant (>= 115 m) 4-tree fused dense Japanese Sugi Cedar canopy cluster
-                // + occasional desaturated CC-BY Autumn Maple accents (ZERO legacy opaque procedural meshes!)
-                const double CScaleZ = HeightCm / 1050.0;
-                const double CScaleXY = CScaleZ * Rng.FRandRange(0.96, 1.24);
-                FarClusters.Emplace(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0), Loc, FVector(CScaleXY, CScaleXY, CScaleZ));
-                if (SpeciesRoll < 0.16f && TotalTreeCount < SuzukaMaxAutumnTrees)
+                // Wave 2 Distant (> 135 m) 100%-OPAQUE 4-tree fused Mie Sugi Cedar, Scots Pine & Momiji Far Groves
+                // (retires legacy masked SM_BotanicalConiferCluster_Mie & distant masked SM_BotanicalAutumnMaple!)
+                const double CScaleZ = HeightCm / 1180.0;
+                const double CScaleXY = CScaleZ * Rng.FRandRange(0.94, 1.18);
+                const FTransform GroveXf(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0), Loc, FVector(CScaleXY, CScaleXY, CScaleZ));
+                if (SpeciesRoll < 0.16f)
                 {
-                    const double MX = X + Rng.FRandRange(-420.0, 420.0);
-                    const double MY = Y + Rng.FRandRange(-420.0, 420.0);
-                    const double MGroundCm = EvalSuzukaTerrainZCm(Survey, TerrainEval, MX, MY, GroundCm);
-                    FarMaple.Emplace(Rot, FVector(MX, MY, MGroundCm - 65.0), FVector(ScaleXY * 1.05, ScaleXY * 1.05, ScaleZ * 0.92));
+                    FarMaple.Add(GroveXf);
                     ++OutStats.AutumnMaples;
-                    ++TotalTreeCount;
+                }
+                else if (SpeciesRoll < 0.36f)
+                {
+                    FarPineClusters.Add(GroveXf);
+                }
+                else
+                {
+                    FarClusters.Add(GroveXf);
+                }
+            }
+
+            // Wave 2 Multi-story Mie autumn woodland-edge Hybrid EdgeSapling understory (<= 60 m, bCastShadow=false, 180..280 m cull)
+            if (bTryShrub && BorderM < 60.0 && EdgeSaplings.Num() < 850 && Rng.FRand() < 0.58f)
+            {
+                const double Ang = Rng.FRandRange(0.0, UE_DOUBLE_TWO_PI);
+                const double Dist = Rng.FRandRange(160.0, 390.0);
+                const double SX = X + FMath::Cos(Ang) * Dist;
+                const double SY = Y + FMath::Sin(Ang) * Dist;
+                if (IsClearForTree(SX, SY, 7.5, 5.5))
+                {
+                    bool bSCov = false;
+                    const double SM = Survey.FallbackHeightM(SX, SY, bSCov);
+                    if (bSCov)
+                    {
+                        const double SGroundCm = EvalSuzukaTerrainZCm(Survey, TerrainEval, SX, SY, SM * 100.0);
+                        const double ScZ = Rng.FRandRange(0.70, 1.16);
+                        const double ScXY = ScZ * Rng.FRandRange(0.92, 1.18);
+                        EdgeSaplings.Emplace(
+                            FRotator(Rng.FRandRange(-2.5, 2.5), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-2.5, 2.5)),
+                            FVector(SX, SY, SGroundCm - 24.0),
+                            FVector(ScXY, ScXY, ScZ));
+                    }
                 }
             }
 
@@ -1646,19 +1684,39 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_SlopeRetainingWing.SM_ArchKit_Suzuka_SlopeRetainingWing"),   SlopeRetainingWings,  true,  95000, 135000, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_SpectatorCluster.SM_ArchKit_Suzuka_SpectatorCluster"),     SuzukaSpectators,     false, 55000, 88000,  false, false);
 
-    // Wave 2C: 100% Curated CC-BY Botanical Nanite Foliage + 4-Tree Fused Mie Canopy Clusters
-    //          (ZERO legacy opaque procedural SM_SuzukaJapaneseCedar / Pine / AutumnMaple!)
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSugiCedar.SM_BotanicalSugiCedar"),     NearCedar, true,  0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     NearPine,  true,  0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalAutumnMaple.SM_BotanicalAutumnMaple"), NearMaple, true,  0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), NearBirch, true,  0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSugiCedar.SM_BotanicalSugiCedar"),     MidCedar,  false, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     MidPine,   false, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalAutumnMaple.SM_BotanicalAutumnMaple"), MidMaple,  false, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), MidBirch,  false, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalConiferCluster_Mie.SM_BotanicalConiferCluster_Mie"), FarClusters, false, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalAutumnMaple.SM_BotanicalAutumnMaple"), FarMaple,  false, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),             Shrubs,    false, 55000, 82000, false, false);
+    // Wave 2 Hybrid C+B Mie Prefecture Conifer & Autumn Momiji Foliage:
+    //   - Near (<= 75 m, shadow) & Mid (75..135 m, shadowless): Hybrid Sugi Cedar, Scots Pine,
+    //     Momiji Autumn Maple (reusing SM_HybridBeech_* with MI_Suzuka_Momiji_* -> 0 extra broadleaf textures!) & Birch
+    //   - Far (> 135 m): 100%-opaque 4-tree fused Mie Sugi, Pine & Momiji Far Groves (retires masked FarClusters!)
+    //   - Horizon Skyline: 100%-opaque jagged SM_HybridSkyline_ConiferWall (retires origami SM_ArchKit_Skyline_FarTreeWall!)
+    //   - Understory (<= 60 m): SM_HybridEdgeSapling (bCastShadow=false, 180..280 m cull) + SM_BotanicalShrub
+    UMaterialInterface* MomijiCore = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Suzuka_Momiji_Core.MI_Suzuka_Momiji_Core"));
+    UMaterialInterface* MomijiLeaf = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Suzuka_Momiji_Leaf.MI_Suzuka_Momiji_Leaf"));
+    UMaterialInterface* MomijiFar  = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Suzuka_Momiji_FarGrove.MI_Suzuka_Momiji_FarGrove"));
+    UMaterialInterface* SuzBirchC  = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Suzuka_HybridBirch_Core.MI_Suzuka_HybridBirch_Core"));
+    UMaterialInterface* SuzBirchL  = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Suzuka_HybridBirch_Leaf.MI_Suzuka_HybridBirch_Leaf"));
+    UMaterialInterface* SuzSapLeaf = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Suzuka_HybridUnderstory_Leaf.MI_Suzuka_HybridUnderstory_Leaf"));
+    UMaterialInterface* SugiFarMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_HybridSugi_FarGrove.MI_HybridSugi_FarGrove"));
+
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridSugi_Tall.SM_HybridSugi_Tall"),       NearCedar,     true,  0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridPine_Tall.SM_HybridPine_Tall"),       NearPine,      true,  0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Broad.SM_HybridBeech_Broad"),   NearMaple,     true,  0, 0, false, false, MomijiCore, MomijiLeaf);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Tall.SM_HybridBeech_Tall"),     NearMapleTall, true,  0, 0, false, false, MomijiCore, MomijiLeaf);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBirch_Tall.SM_HybridBirch_Tall"),     NearBirch,     true,  0, 0, false, false, SuzBirchC,  SuzBirchL);
+
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridSugi_Tall.SM_HybridSugi_Tall"),       MidCedar,      false, 0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridPine_Tall.SM_HybridPine_Tall"),       MidPine,       false, 0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Broad.SM_HybridBeech_Broad"),   MidMaple,      false, 0, 0, false, false, MomijiCore, MomijiLeaf);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Tall.SM_HybridBeech_Tall"),     MidMapleTall,  false, 0, 0, false, false, MomijiCore, MomijiLeaf);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBirch_Tall.SM_HybridBirch_Tall"),     MidBirch,      false, 0, 0, false, false, SuzBirchC,  SuzBirchL);
+
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Sugi.SM_HybridGrove_Sugi"),     FarClusters,     false, 0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Pine.SM_HybridGrove_Pine"),     FarPineClusters, false, 0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Beech.SM_HybridGrove_Beech"),   FarMaple,        false, 0, 0, false, false, MomijiFar);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridSkyline_ConiferWall.SM_HybridSkyline_ConiferWall"),
+                           HybridConiferSkylineWalls, false, 200000, 265000, false, false, SugiFarMat);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridEdgeSapling.SM_HybridEdgeSapling"),   EdgeSaplings,    false, 18000, 28000, false, false, nullptr, SuzSapLeaf);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),                       Shrubs,          false, 55000, 82000, false, false);
 
     // Wave 2A FIA Trackside Non-Trademarked Armco Sponsor Boards (Nanite ISM, zero collision)
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_UnrealTour.SM_SponsorBoard_UnrealTour"), SponsorUnrealTour, true, 95000, 140000, false, false);
@@ -1802,8 +1860,8 @@ void BuildSuzukaScenery(
     OutStats.FerrisWheels = FerrisWheels.Num();
     OutStats.Landmarks = FerrisWheels.Num() + PitBuildings.Num() + ControlTowers.Num()
         + MainStands.Num() + BankStands.Num() + StartGantries.Num() + BridgeArches.Num();
-    OutStats.NearTrees = NearCedar.Num() + NearPine.Num() + NearMaple.Num() + NearBirch.Num();
-    OutStats.FarTrees = MidCedar.Num() + MidPine.Num() + MidMaple.Num() + MidBirch.Num() + FarClusters.Num() + FarMaple.Num();
+    OutStats.NearTrees = NearCedar.Num() + NearPine.Num() + NearMaple.Num() + NearMapleTall.Num() + NearBirch.Num();
+    OutStats.FarTrees = MidCedar.Num() + MidPine.Num() + MidMaple.Num() + MidMapleTall.Num() + MidBirch.Num() + FarClusters.Num() + FarPineClusters.Num() + FarMaple.Num();
     OutStats.Shrubs = Shrubs.Num();
 
     UE_LOG(LogTemp, Display,

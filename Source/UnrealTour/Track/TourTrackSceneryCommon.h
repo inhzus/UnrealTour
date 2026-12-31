@@ -229,6 +229,7 @@ struct FStaticISMOptions
     bool bAffectDF = false;
     ETrackStructureRayTracingRole RayTracingRole = ETrackStructureRayTracingRole::GroundOrTracksideProp;
     UMaterialInterface* LeafMatOverride = nullptr;
+    UMaterialInterface* CoreMatOverride = nullptr;
     UMaterialInterface* Slot0MatOverride = nullptr;
     bool bRayTracingOnly = false;
     int32 WpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm;

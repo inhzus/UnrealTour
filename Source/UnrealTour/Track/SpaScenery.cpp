@@ -25,7 +25,9 @@ constexpr int32 SpaFixedFunctionNaniteWpoDisableDistanceCm = TrackFixedFunctionN
 void PublishSpaNaniteISM(ATourTrack& Track, USceneComponent* Parent, const TCHAR* AssetPath,
                          const TArray<FTransform>& Transforms, bool bCastShadow,
                          int32 StartCullCm = 0, int32 EndCullCm = 0,
-                         bool bRayTracing = false, bool bAffectDF = false)
+                         bool bRayTracing = false, bool bAffectDF = false,
+                         UMaterialInterface* CoreMatOverride = nullptr,
+                         UMaterialInterface* LeafMatOverride = nullptr)
 {
     FStaticISMOptions Opts;
     Opts.bCastShadow = bCastShadow;
@@ -33,6 +35,8 @@ void PublishSpaNaniteISM(ATourTrack& Track, USceneComponent* Parent, const TCHAR
     Opts.EndCullCm = EndCullCm;
     Opts.bRayTracing = bRayTracing;
     Opts.bAffectDF = bAffectDF;
+    Opts.CoreMatOverride = CoreMatOverride;
+    Opts.LeafMatOverride = LeafMatOverride;
     Opts.WpoDisableDistanceCm = SpaFixedFunctionNaniteWpoDisableDistanceCm;
     Opts.LogContext = TEXT("SpaScenery");
     PublishStaticNaniteISM(Track, Parent, AssetPath, Transforms, Opts);
@@ -113,7 +117,9 @@ void BuildSpaScenery(
     TArray<float> MarshalLEDStationsM;
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens;
     TArray<FTransform> EauRougeStands, MainStands, F1Pits, ControlTowers, EndurancePits, StartGantries;
-    TArray<FTransform> NearSpruce, NearPine, NearBirch, MidSpruce, MidPine, MidBirch, FarClusters, Shrubs;
+    TArray<FTransform> NearSpruce, NearSpruceBroad, NearPine, NearBirch;
+    TArray<FTransform> MidSpruce, MidSpruceBroad, MidPine, MidBirch;
+    TArray<FTransform> FarClusters, FarPineClusters, HybridConiferSkylineWalls, EdgeSaplings, Shrubs;
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSpa;
     // Wave 2B Curated Sketchfab CC-BY recovery vehicles, marshal huts, paddock tents, transporters & tyre racks
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans, MarshalHuts;
@@ -1086,7 +1092,9 @@ void BuildSpaScenery(
             const double FallbackM = Survey.FallbackHeightM(X, Y, bCov);
             if (!bCov) return;
             const double BorderM = SpaMask.BorderDistM(X, Y);
-            const bool bUseSingleTree = bCastShadow || (BorderM < 112.0);
+            // Wave 2 Hybrid C+B tiering: Near (<= 75 m shadow) & Mid (75..135 m shadowless) use Dual-Layer
+            // Hybrid Hero Conifers/Birches; Far (> 135 m) uses 100%-opaque 4-tree fused Ardennes Far Groves!
+            const bool bUseSingleTree = bCastShadow || (BorderM < 135.0);
             if (bUseSingleTree)
             {
                 const FIntPoint Key(FMath::FloorToInt32(X / CellCm), FMath::FloorToInt32(Y / CellCm));
@@ -1102,32 +1110,59 @@ void BuildSpaScenery(
             const double GroundCm = EvalTerrainZCm(Survey, TerrainEval, X, Y, FallbackM * 100.0);
 
             const double ScaleZ = HeightCm / 1000.0;
-            const double ScaleXY = ScaleZ * Rng.FRandRange(0.92, 1.24);
+            const double ScaleXY = ScaleZ * Rng.FRandRange(0.92, 1.20);
             const FRotator Rot(Rng.FRandRange(-2.2, 2.2), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-2.2, 2.2));
             // Embed root 55 cm into sculpted P2 Ardennes hillsides so steep 40+ deg cuttings never show floating trunks
             const FVector Loc(X, Y, GroundCm - 55.0);
             const float SpeciesRoll = Rng.FRand();
             if (bCastShadow)
             {
-                // Wave 2C Near-track (< 75 m) shadow-casting dense CC-BY Norway Spruce, Scots Pine & toned-down Silver Birch
                 if (SpeciesRoll < 0.12f) NearBirch.Emplace(Rot, Loc, FVector(ScaleXY * 0.90, ScaleXY * 0.90, ScaleZ * 0.92));
                 else if (SpeciesRoll < 0.36f) NearPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
-                else NearSpruce.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                else if (SpeciesRoll < 0.68f) NearSpruce.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                else NearSpruceBroad.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
             }
             else if (bUseSingleTree)
             {
-                // Wave 2C Mid-ground (75..112 m) shadowless dense CC-BY botanical species
                 if (SpeciesRoll < 0.10f) MidBirch.Emplace(Rot, Loc, FVector(ScaleXY * 0.90, ScaleXY * 0.90, ScaleZ * 0.92));
                 else if (SpeciesRoll < 0.34f) MidPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
-                else MidSpruce.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                else if (SpeciesRoll < 0.68f) MidSpruce.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                else MidSpruceBroad.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
             }
             else
             {
-                // Wave 2C Distant (>= 112 m) 4-tree fused dense Nanite Ardennes Spruce woodland canopy cluster!
-                // Retires legacy opaque procedural SM_SpaArdennesSpruce / SM_SpaArdennesPine completely!
-                const double CScaleZ = HeightCm / 1050.0;
-                const double CScaleXY = CScaleZ * Rng.FRandRange(0.96, 1.24);
-                FarClusters.Emplace(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0), Loc, FVector(CScaleXY, CScaleXY, CScaleZ));
+                // Wave 2 Distant (> 135 m) 4-tree fused 100%-OPAQUE Ardennes Conifer Far Groves
+                // (replaces legacy masked SM_BotanicalConiferCluster_Ardennes -> major NaniteVisBuffer win!)
+                const double CScaleZ = HeightCm / 1200.0;
+                const double CScaleXY = CScaleZ * Rng.FRandRange(0.94, 1.18);
+                const FTransform GroveXf(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0), Loc, FVector(CScaleXY, CScaleXY, CScaleZ));
+                if (SpeciesRoll < 0.26f) FarPineClusters.Add(GroveXf);
+                else FarClusters.Add(GroveXf);
+            }
+
+            // Wave 2 Multi-story woodland-edge Hybrid EdgeSapling understory along near-track conifer corridors
+            // (<= 60 m, bCastShadow=false, tightened 180..280 m cull)
+            if (bTryShrub && BorderM < 60.0 && EdgeSaplings.Num() < 850 && Rng.FRand() < 0.56f)
+            {
+                const double Ang = Rng.FRandRange(0.0, UE_DOUBLE_TWO_PI);
+                const double Dist = Rng.FRandRange(160.0, 390.0);
+                const double SX = X + FMath::Cos(Ang) * Dist;
+                const double SY = Y + FMath::Sin(Ang) * Dist;
+                if (IsClearForTree(SX, SY, 7.5, 5.5))
+                {
+                    bool bSCov = false;
+                    const double SM = Survey.FallbackHeightM(SX, SY, bSCov);
+                    if (bSCov)
+                    {
+                        const double SGroundCm = EvalTerrainZCm(Survey, TerrainEval, SX, SY, SM * 100.0);
+                        const double ScZ = Rng.FRandRange(0.70, 1.16);
+                        const double ScXY = ScZ * Rng.FRandRange(0.92, 1.18);
+                        EdgeSaplings.Emplace(
+                            FRotator(Rng.FRandRange(-2.5, 2.5), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-2.5, 2.5)),
+                            FVector(SX, SY, SGroundCm - 24.0),
+                            FVector(ScXY, ScXY, ScZ));
+                    }
+                }
             }
 
             // Cluster wide spreading woodland bushes + Track 1.0 Wave 3 zero-WPO 3D Ardennes forest understory
@@ -1306,8 +1341,8 @@ void BuildSpaScenery(
                     {
                         const FVector WPos = Survey.Line[Row] + Right * (double(S.Side) * (OffCm + 5500.0));
                         const double WZ = EvalTerrainZCm(Survey, TerrainEval, WPos.X, WPos.Y, TerZ);
-                        Wave3.SkylineFarTreeWalls.Emplace(FRotator(0.0, Fwd.Rotation().Yaw, 0.0),
-                            FVector(WPos.X, WPos.Y, WZ - 120.0), FVector(1.35, 1.15, 1.45));
+                        HybridConiferSkylineWalls.Emplace(FRotator(0.0, Fwd.Rotation().Yaw, 0.0),
+                            FVector(WPos.X, WPos.Y, WZ - 110.0), FVector(1.30, 1.15, 1.32));
                     }
                 }
             }
@@ -1349,10 +1384,10 @@ void BuildSpaScenery(
                 const double RadY = HalfY + 38000.0 + double((Wi + 1) % 2) * 5500.0;
                 const double WX = SCtr.X + FMath::Cos(Ang) * RadX;
                 const double WY = SCtr.Y + FMath::Sin(Ang) * RadY;
-                const double WZ = EvalTerrainZCm(Survey, TerrainEval, WX, WY, 0.0) - 180.0;
-                Wave3.SkylineFarTreeWalls.Emplace(
+                const double WZ = EvalTerrainZCm(Survey, TerrainEval, WX, WY, 0.0) - 160.0;
+                HybridConiferSkylineWalls.Emplace(
                     FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
-                    FVector(WX, WY, WZ), FVector(1.55, 1.25, 1.55));
+                    FVector(WX, WY, WZ), FVector(1.48, 1.22, 1.42));
             }
             // Keep SkylineFarTreeWall cull within TourSpaTests <=180000 cm gate while uncapped
             // SkylineArdennesRidges & SkylineBelgianChalets seal the full 360-deg distant horizon!
@@ -1504,17 +1539,26 @@ void BuildSpaScenery(
         }
     }
 
-    // Wave 2C: 100% Curated CC-BY Botanical Nanite Foliage + 4-Tree Fused Ardennes Canopy Clusters
-    //          (Keep valley conifers uncapped so 2.15 km aerial Circuit Select / 08-overview stays lush;
-    //          UE5 Nanite HZB already culls occluded far valley clusters during driving/broadcast views.)
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"),           NearSpruce, true,  0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     NearPine,   true,  0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), NearBirch,  true,  0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"),           MidSpruce,  false, 0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     MidPine,    false, 0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), MidBirch,   false, 0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalConiferCluster_Ardennes.SM_BotanicalConiferCluster_Ardennes"), FarClusters, false, 0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),             Shrubs,     false, 55000, 82000, false, false);
+    // Wave 2 Hybrid C+B Ardennes Conifer Forest:
+    //   - Near (<= 75 m, shadow) & Mid (75..135 m, shadowless): Dual-Layer Hybrid Norway Spruce, Scots Pine & Birch
+    //   - Far (> 135 m): 100%-opaque 4-tree fused Ardennes Conifer Far Groves (replaces masked FarClusters!)
+    //   - Horizon Skyline: 100%-opaque jagged SM_HybridSkyline_ConiferWall (retires origami SM_ArchKit_Skyline_FarTreeWall!)
+    //   - Understory (<= 60 m): SM_HybridEdgeSapling (bCastShadow=false, 180..280 m cull) + SM_BotanicalShrub
+    UMaterialInterface* SpaSapLeaf = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Spa_HybridUnderstory_Leaf.MI_Spa_HybridUnderstory_Leaf"));
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridSpruce_Tall.SM_HybridSpruce_Tall"),     NearSpruce,      true,  0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridSpruce_Broad.SM_HybridSpruce_Broad"),   NearSpruceBroad, true,  0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridPine_Tall.SM_HybridPine_Tall"),         NearPine,        true,  0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBirch_Tall.SM_HybridBirch_Tall"),       NearBirch,       true,  0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridSpruce_Tall.SM_HybridSpruce_Tall"),     MidSpruce,       false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridSpruce_Broad.SM_HybridSpruce_Broad"),   MidSpruceBroad,  false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridPine_Tall.SM_HybridPine_Tall"),         MidPine,         false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridBirch_Tall.SM_HybridBirch_Tall"),       MidBirch,        false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Spruce.SM_HybridGrove_Spruce"),   FarClusters,     false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Pine.SM_HybridGrove_Pine"),       FarPineClusters, false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridSkyline_ConiferWall.SM_HybridSkyline_ConiferWall"),
+                        HybridConiferSkylineWalls, false, 120000, 160000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/HybridFoliage/SM_HybridEdgeSapling.SM_HybridEdgeSapling"),     EdgeSaplings,    false, 18000, 28000, false, false, nullptr, SpaSapLeaf);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),                         Shrubs,          false, 55000, 82000, false, false);
 
     // Wave 2A FIA Trackside Armco Sponsor Boards (Nanite ISM, zero collision)
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_UnrealTour.SM_SponsorBoard_UnrealTour"), SponsorUnrealTour, true, 95000, 140000, false, false);
@@ -1654,8 +1698,8 @@ void BuildSpaScenery(
     OutStats.DrainageGrates = DrainageGrates.Num() + Wave3.RecessedDrainGrates.Num();
     OutStats.BigScreens = BigScreens.Num();
     OutStats.Landmarks = EauRougeStands.Num() + MainStands.Num() + F1Pits.Num() + ControlTowers.Num() + EndurancePits.Num() + StartGantries.Num();
-    OutStats.NearConifers = NearSpruce.Num() + NearPine.Num() + NearBirch.Num();
-    OutStats.FarConifers = MidSpruce.Num() + MidPine.Num() + MidBirch.Num() + FarClusters.Num();
+    OutStats.NearConifers = NearSpruce.Num() + NearSpruceBroad.Num() + NearPine.Num() + NearBirch.Num();
+    OutStats.FarConifers = MidSpruce.Num() + MidSpruceBroad.Num() + MidPine.Num() + MidBirch.Num() + FarClusters.Num() + FarPineClusters.Num();
     OutStats.Shrubs = Shrubs.Num();
 
     UE_LOG(LogTemp, Display,

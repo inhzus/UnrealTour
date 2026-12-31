@@ -54,6 +54,10 @@ OUT.mkdir(parents=True, exist_ok=True)
 
 OAK_GLB = SKETCHFAB / "a5e4e64f9f1d4089bdcc6170a9333393" / "model.glb"
 MAPLE_GLTF = SKETCHFAB / "b5d2833c258f4054a01ee2b4ef85adf0" / "scene.gltf"
+BIRCH_GLTF = SKETCHFAB / "08fe5117138e4fdaa7ca440ef1201e07" / "scene.gltf"
+SPRUCE_GLTF = SKETCHFAB / "652321a0e80c4bb3a36dbe6c9542e3cb" / "scene.gltf"
+PINE_GLTF = SKETCHFAB / "d45218a3fab349e5b1de040f29e7b6f9" / "scene.gltf"
+SUGI_GLTF = SKETCHFAB / "91b5bbde09f244d5a90495eb541f523f" / "scene.gltf"
 
 UP = Vector((0.0, 0.0, 1.0))
 
@@ -185,6 +189,8 @@ def _synthesize_opaque_leaf_bed(
     out_size: int = 1024,
     orm_size: int = 512,
     seed: int = 77,
+    norm_size: int | None = None,
+    y_min_frac: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Synthesize a 100%-opaque seamless tiled botanical leaf-canopy texture set
     (BaseColor, Normal, Roughness) by stamping overlapping dense real leaf patches from
@@ -192,11 +198,15 @@ def _synthesize_opaque_leaf_bed(
     """
     rng = np.random.default_rng(seed)
     sh, sw, _ = leaf_base.shape
+    y_floor = int(round(sh * y_min_frac))
     alpha = leaf_base[..., 3]
 
-    leaf_mask = (alpha > 0.65) & (leaf_base[..., 1] > leaf_base[..., 0] * 0.95)
-    opaque_ys, opaque_xs = np.where(leaf_mask if np.sum(leaf_mask) > 500 else (alpha > 0.65))
-    assert len(opaque_ys) > 500, "Leaf atlas lacks opaque foliage pixels"
+    y_mask = np.zeros((sh, sw), dtype=bool)
+    y_mask[y_floor:, :] = True
+    leaf_mask = y_mask & (alpha > 0.65) & (leaf_base[..., 1] > leaf_base[..., 0] * 0.92)
+    fallback_mask = y_mask & (alpha > 0.55)
+    opaque_ys, opaque_xs = np.where(leaf_mask if np.sum(leaf_mask) > 500 else fallback_mask)
+    assert len(opaque_ys) > 200, "Leaf atlas lacks opaque foliage pixels"
 
     opaque_rgb = leaf_base[opaque_ys, opaque_xs, :3]
     mean_rgb = np.median(opaque_rgb, axis=0)
@@ -210,12 +220,13 @@ def _synthesize_opaque_leaf_bed(
     bed_norm[..., 2] = 1.0
     bed_rough = np.full((out_size, out_size), np.clip(mean_rough * 1.06, 0.55, 0.90), dtype=np.float32)
 
-    patch_sz = (max(96, min(sw, sh) // 3) // 2) * 2
+    avail_h = max(64, sh - y_floor)
+    patch_sz = (max(80, min(sw, avail_h) // 3) // 2) * 2
     num_stamps = 125
     for idx in range(num_stamps):
         layer_t = idx / float(num_stamps - 1)
         pick = int(rng.integers(0, len(opaque_ys)))
-        cy = int(np.clip(opaque_ys[pick], patch_sz // 2, sh - patch_sz // 2 - 1))
+        cy = int(np.clip(opaque_ys[pick], y_floor + patch_sz // 2, sh - patch_sz // 2 - 1))
         cx = int(np.clip(opaque_xs[pick], patch_sz // 2, sw - patch_sz // 2 - 1))
         y0, y1 = cy - patch_sz // 2, cy + patch_sz // 2
         x0, x1 = cx - patch_sz // 2, cx + patch_sz // 2
@@ -265,7 +276,9 @@ def _synthesize_opaque_leaf_bed(
         bed_rough[np.ix_(ys, xs)] = dst_r * (1.0 - mask) + p_r * mask
 
     out_base = np.concatenate([bed_rgb, np.ones((out_size, out_size, 1), dtype=np.float32)], axis=-1)
-    out_norm = np.concatenate([bed_norm, np.ones((out_size, out_size, 1), dtype=np.float32)], axis=-1)
+    out_norm_full = np.concatenate([bed_norm, np.ones((out_size, out_size, 1), dtype=np.float32)], axis=-1)
+    ns = norm_size or out_size
+    out_norm = _downsample_box(out_norm_full, ns, ns) if ns != out_size else out_norm_full
     out_orm_full = np.zeros((out_size, out_size, 4), dtype=np.float32)
     out_orm_full[..., 0] = 1.0
     out_orm_full[..., 1] = np.clip(bed_rough, 0.42, 0.92)
@@ -285,9 +298,16 @@ def _extract_pack_textures(
     core_res: int,
     core_orm_res: int,
     seed: int,
+    bark_mat_name: str = "Bark_Mat",
+    leaf_mat_name: str = "Cluster_Mat",
+    dilate_iters: int = 1,
+    alpha_gamma: float = 0.86,
+    core_norm_res: int | None = None,
+    default_bark_rough: float = 0.80,
+    default_leaf_rough: float = 0.64,
 ) -> dict:
     """Import a glTF/GLB pack once, extract Bark + Leaf PBR maps + synthesize opaque Core bed.
-    Preserves crisp 2K Beech / 1K Oak outer leaf BaseColor+Normal while trimming secondary ORM
+    Preserves crisp 2K Beech / 1K outer leaf BaseColor+Normal while trimming secondary ORM
     and Core maps cleanly to cut repository disk footprint with zero visual loss.
     """
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -295,7 +315,7 @@ def _extract_pack_textures(
 
     def get_mat_images(mat_name: str) -> dict[str, bpy.types.Image]:
         m = bpy.data.materials.get(mat_name)
-        assert m and m.use_nodes, f"Missing material {mat_name} in {pack_path}"
+        assert m and m.use_nodes, f"Missing material {mat_name} in {pack_path}; have {[x.name for x in bpy.data.materials]}"
         found: dict[str, bpy.types.Image] = {}
         for link in m.node_tree.links:
             if link.from_node.type == "TEX_IMAGE" and link.from_node.image:
@@ -309,8 +329,18 @@ def _extract_pack_textures(
                     found["mr"] = link.from_node.image
         return found
 
-    bark_imgs = get_mat_images("Bark_Mat")
-    leaf_imgs = get_mat_images("Cluster_Mat")
+    bark_imgs = get_mat_images(bark_mat_name)
+    leaf_imgs = get_mat_images(leaf_mat_name)
+
+    def _flat_norm(h: int, w: int) -> np.ndarray:
+        a = np.zeros((h, w, 4), dtype=np.float32)
+        a[..., 0] = 0.5; a[..., 1] = 0.5; a[..., 2] = 1.0; a[..., 3] = 1.0
+        return a
+
+    def _const_mr(h: int, w: int, r: float) -> np.ndarray:
+        a = np.zeros((h, w, 4), dtype=np.float32)
+        a[..., 0] = 1.0; a[..., 1] = r; a[..., 2] = 0.0; a[..., 3] = 1.0
+        return a
 
     # 1. Bark PBR maps (BaseColor & Normal at max_bark_res, ORM trimmed to max_bark_orm_res)
     b_w, b_h = bark_imgs["base"].size
@@ -319,8 +349,8 @@ def _extract_pack_textures(
     bo_scale = min(1.0, max_bark_orm_res / float(max(b_w, b_h)))
     bow, boh = max(256, int(round(b_w * bo_scale))), max(256, int(round(b_h * bo_scale)))
     bark_base = _img_to_numpy(bark_imgs["base"], bw, bh, is_non_color=False)
-    bark_norm = _img_to_numpy(bark_imgs["normal"], bw, bh, is_non_color=True)
-    bark_mr = _img_to_numpy(bark_imgs["mr"], bow, boh, is_non_color=True)
+    bark_norm = _img_to_numpy(bark_imgs["normal"], bw, bh, is_non_color=True) if "normal" in bark_imgs else _flat_norm(bh, bw)
+    bark_mr = _img_to_numpy(bark_imgs["mr"], bow, boh, is_non_color=True) if "mr" in bark_imgs else _const_mr(boh, bow, default_bark_rough)
     bark_orm = np.zeros_like(bark_mr)
     bark_orm[..., 0] = np.clip(bark_mr[..., 0], 0.35, 1.0)
     bark_orm[..., 1] = np.clip(bark_mr[..., 1], 0.55, 0.96)
@@ -334,12 +364,12 @@ def _extract_pack_textures(
     lo_scale = min(1.0, max_leaf_orm_res / float(max(l_w, l_h)))
     low, loh = max(512, int(round(l_w * lo_scale))), max(512, int(round(l_h * lo_scale)))
     leaf_base_raw = _img_to_numpy(leaf_imgs["base"], lw, lh, is_non_color=False)
-    leaf_norm = _img_to_numpy(leaf_imgs["normal"], lw, lh, is_non_color=True)
-    leaf_mr_full = _img_to_numpy(leaf_imgs["mr"], lw, lh, is_non_color=True)
+    leaf_norm = _img_to_numpy(leaf_imgs["normal"], lw, lh, is_non_color=True) if "normal" in leaf_imgs else _flat_norm(lh, lw)
+    leaf_mr_full = _img_to_numpy(leaf_imgs["mr"], lw, lh, is_non_color=True) if "mr" in leaf_imgs else _const_mr(lh, lw, default_leaf_rough)
     leaf_mr_orm = _downsample_box(leaf_mr_full, loh, low)
 
     before_cov = float((leaf_base_raw[..., 3] > 0.32).mean() * 100.0)
-    leaf_base = _rgb_bleed_and_gentle_alpha(leaf_base_raw, dilate_iters=1, alpha_gamma=0.86)
+    leaf_base = _rgb_bleed_and_gentle_alpha(leaf_base_raw, dilate_iters=dilate_iters, alpha_gamma=alpha_gamma)
     after_cov = float((leaf_base[..., 3] > 0.32).mean() * 100.0)
     print(f"  [{species_tag}] leaf={lw}x{lh} (ORM {low}x{loh}), bark={bw}x{bh} (ORM {bow}x{boh}), core={core_res} (ORM {core_orm_res}); alpha>0.32 {before_cov:.1f}%->{after_cov:.1f}%")
 
@@ -351,7 +381,8 @@ def _extract_pack_textures(
 
     # 3. Synthesize 100%-opaque tiled botanical leaf-bed texture set (for Early-Z Core & Far Groves!)
     core_base, core_norm, core_orm = _synthesize_opaque_leaf_bed(
-        leaf_base_raw, leaf_norm, leaf_mr_full, out_size=core_res, orm_size=core_orm_res, seed=seed
+        leaf_base_raw, leaf_norm, leaf_mr_full,
+        out_size=core_res, orm_size=core_orm_res, seed=seed, norm_size=core_norm_res,
     )
 
     files = {}
@@ -367,6 +398,120 @@ def _extract_pack_textures(
         ("Core_ORM", core_orm, True, False),
     ):
         fn = f"T_{species_tag}_{suffix}.png"
+        _save_numpy_png(arr, OUT / fn, is_non_color=non_col, keep_alpha=keep_a)
+        files[suffix] = fn
+    return files
+
+
+def _load_file_rgba(src: Path, tw: int, th: int, is_non_color: bool = False) -> np.ndarray:
+    img = bpy.data.images.load(str(src))
+    if is_non_color:
+        img.colorspace_settings.name = "Non-Color"
+    _ = img.pixels[0]
+    if img.size[0] != tw or img.size[1] != th:
+        img.scale(tw, th)
+        _ = img.pixels[0]
+    arr = np.empty(tw * th * 4, dtype=np.float32)
+    img.pixels.foreach_get(arr)
+    bpy.data.images.remove(img)
+    return arr.reshape((th, tw, 4))
+
+
+def _extract_spruce_textures(seed: int = 404) -> dict:
+    """Pack PlantCatalog Norway Spruce (652321a0) 3 healthy needle bands into 1024x1024
+    T_HybridSpruce_Leaf_Base/Normal + compact 512 ORM/Bark/Core_Normal + 1024 opaque Core_Base.
+    """
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    tex_dir = SPRUCE_GLTF.parent / "textures"
+    bark_base = _load_file_rgba(tex_dir / "Picea_abies_bark_1_baseColor.png", 512, 512, is_non_color=False)
+    bark_norm = _load_file_rgba(tex_dir / "Picea_abies_bark_1_normal.png", 512, 512, is_non_color=True)
+    bark_orm = np.zeros((512, 512, 4), dtype=np.float32)
+    bark_orm[..., 0] = 0.85; bark_orm[..., 1] = 0.86; bark_orm[..., 3] = 1.0
+
+    bands = [
+        ("Picea_fol_1_baseColor.png", "Picea_fol_1_normal.png", 0, 341),
+        ("Picea_fol_2_baseColor.png", "Picea_fol_2_normal.png", 341, 682),
+        ("Picea_fol_2_short_baseColor.png", "Picea_fol_2_short_normal.png", 682, 1024),
+    ]
+    atlas_base_raw = np.zeros((1024, 1024, 4), dtype=np.float32)
+    atlas_base = np.zeros((1024, 1024, 4), dtype=np.float32)
+    atlas_norm = np.zeros((1024, 1024, 4), dtype=np.float32)
+    atlas_norm[..., 0] = 0.5; atlas_norm[..., 1] = 0.5; atlas_norm[..., 2] = 1.0; atlas_norm[..., 3] = 1.0
+    for b_fn, n_fn, x0, x1 in bands:
+        bw = x1 - x0
+        b_raw = _load_file_rgba(tex_dir / b_fn, bw, 1024, is_non_color=False)
+        b_bleed = _rgb_bleed_and_gentle_alpha(b_raw, dilate_iters=1, alpha_gamma=0.72)
+        n_arr = _load_file_rgba(tex_dir / n_fn, bw, 1024, is_non_color=True)
+        atlas_base_raw[:, x0:x1, :] = b_raw
+        atlas_base[:, x0:x1, :] = b_bleed
+        atlas_norm[:, x0:x1, :] = n_arr
+
+    leaf_mr_full = np.zeros((1024, 1024, 4), dtype=np.float32)
+    leaf_mr_full[..., 0] = 1.0; leaf_mr_full[..., 1] = 0.72; leaf_mr_full[..., 3] = 1.0
+    leaf_orm = _downsample_box(leaf_mr_full, 512, 512)
+
+    cov = float((atlas_base[..., 3] > 0.30).mean() * 100.0)
+    print(f"  [HybridSpruce] 3-band leaf=1024x1024 (ORM 512), bark=512, core=1024 (Norm/ORM 512); alpha>0.30={cov:.1f}%")
+    core_base, core_norm, core_orm = _synthesize_opaque_leaf_bed(
+        atlas_base_raw, atlas_norm, leaf_mr_full, out_size=1024, orm_size=512, seed=seed, norm_size=512,
+    )
+
+    files = {}
+    for suffix, arr, non_col, keep_a in (
+        ("Bark_Base", bark_base, False, False),
+        ("Bark_Normal", bark_norm, True, False),
+        ("Bark_ORM", bark_orm, True, False),
+        ("Leaf_Base", atlas_base, False, True),
+        ("Leaf_Normal", atlas_norm, True, False),
+        ("Leaf_ORM", leaf_orm, True, False),
+        ("Core_Base", core_base, False, False),
+        ("Core_Normal", core_norm, True, False),
+        ("Core_ORM", core_orm, True, False),
+    ):
+        fn = f"T_HybridSpruce_{suffix}.png"
+        _save_numpy_png(arr, OUT / fn, is_non_color=non_col, keep_alpha=keep_a)
+        files[suffix] = fn
+    return files
+
+
+def _extract_sugi_textures(seed: int = 505) -> dict:
+    """Extract LoneFennec Japanese Sugi Cedar (91b5bbde) maps + opaque needle-bed Core textures
+    (sampling strictly from the upper foliage region uv.y >= 0.28 so zero bark leaks into Core!).
+    """
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    tex_dir = SUGI_GLTF.parent / "textures"
+    bark_base = _load_file_rgba(tex_dir / "material_0_baseColor.png", 512, 512, is_non_color=False)
+    bark_norm = _load_file_rgba(tex_dir / "material_0_normal.png", 512, 512, is_non_color=True)
+    bark_orm = np.zeros((512, 512, 4), dtype=np.float32)
+    bark_orm[..., 0] = 0.85; bark_orm[..., 1] = 0.86; bark_orm[..., 3] = 1.0
+
+    leaf_base_raw = _load_file_rgba(tex_dir / "material_0_baseColor.png", 1024, 1024, is_non_color=False)
+    leaf_norm = _load_file_rgba(tex_dir / "material_0_normal.png", 1024, 1024, is_non_color=True)
+    leaf_base = _rgb_bleed_and_gentle_alpha(leaf_base_raw, dilate_iters=1, alpha_gamma=0.72)
+
+    leaf_mr_full = np.zeros((1024, 1024, 4), dtype=np.float32)
+    leaf_mr_full[..., 0] = 1.0; leaf_mr_full[..., 1] = 0.72; leaf_mr_full[..., 3] = 1.0
+    leaf_orm = _downsample_box(leaf_mr_full, 512, 512)
+
+    cov = float((leaf_base[280:, :, 3] > 0.30).mean() * 100.0)
+    print(f"  [HybridSugi] leaf=1024x1024 (ORM 512), bark=512, core=1024 (Norm/ORM 512); needle alpha>0.30={cov:.1f}%")
+    core_base, core_norm, core_orm = _synthesize_opaque_leaf_bed(
+        leaf_base_raw, leaf_norm, leaf_mr_full, out_size=1024, orm_size=512, seed=seed, norm_size=512, y_min_frac=0.30,
+    )
+
+    files = {}
+    for suffix, arr, non_col, keep_a in (
+        ("Bark_Base", bark_base, False, False),
+        ("Bark_Normal", bark_norm, True, False),
+        ("Bark_ORM", bark_orm, True, False),
+        ("Leaf_Base", leaf_base, False, True),
+        ("Leaf_Normal", leaf_norm, True, False),
+        ("Leaf_ORM", leaf_orm, True, False),
+        ("Core_Base", core_base, False, False),
+        ("Core_Normal", core_norm, True, False),
+        ("Core_ORM", core_orm, True, False),
+    ):
+        fn = f"T_HybridSugi_{suffix}.png"
         _save_numpy_png(arr, OUT / fn, is_non_color=non_col, keep_alpha=keep_a)
         files[suffix] = fn
     return files
@@ -422,10 +567,11 @@ def _build_opaque_core_object(
     seed: int,
     mat_core: bpy.types.Material,
     core_radius_ratio: float = 0.33,
+    min_skirt_frac: float = 0.30,
 ) -> tuple[bpy.types.Object, list[tuple[np.ndarray, float]]]:
-    """Wave 1 Close-Up Core-Peek Fix: build Slot 1 (Core) strictly recessed inside dense
+    """Wave 1/2 Close-Up Core-Peek Fix: build Slot 1 (Core) strictly recessed inside dense
     interior sub-crown lobes (core_r = 0.33 * lobe_r, inward shift 0.26..0.36 toward crown
-    center, skipping sparse peripheral boughs & lowest 30% foliage skirt) so zero smooth dark
+    center, skipping sparse peripheral boughs & lowest skirt) so zero smooth dark
     patches peek through outer leaf sprigs at 10-25 m while preserving back-hemisphere Hi-Z!
     """
     rng = Random(seed)
@@ -440,11 +586,10 @@ def _build_opaque_core_object(
     for j in range(len(lobe_centers)):
         rad = float(lobe_radii[j])
         cnt = int(lobe_counts[j])
-        if rad < 0.55 or cnt < max(24, int(median_cnt * 0.48)):
+        if rad < 0.45 or cnt < max(20, int(median_cnt * 0.44)):
             continue
         c_np = lobe_centers[j]
-        # Skip lowest 30% foliage skirt so lower boughs stay airy & open at close chase distance
-        if c_np[2] < z_min_foliage + 0.30 * h_fol:
+        if c_np[2] < z_min_foliage + min_skirt_frac * h_fol:
             continue
         # Measure how far out toward the perimeter this lobe sits -> deeper inward recess on outer boughs!
         rel_vec = (c_np - crown_center) / np.maximum(crown_half, 0.8)
@@ -1446,6 +1591,110 @@ class LeafBedOpaqueBuilder:
                     cavity_ao=cav, sky_exp=sky, hue_seed=hue_seed, tip_exp=tip_exp, jag=0.38,
                 )
 
+    def add_conifer_tree(
+        self,
+        origin: Vector,
+        height_m: float,
+        width_m: float,
+        lean_xy: tuple[float, float],
+        flat_top: bool = False,
+    ) -> None:
+        """Add one 100%-opaque jagged conifer (Ardennes Norway Spruce / Mie Sugi Cedar spire,
+        or irregular flat-topped Scots Pine umbrella crown when flat_top=True) with zero dome blobs!
+        """
+        s_h = height_m / 11.5
+        s_w = width_m / 5.4
+        crown_c = origin + Vector((lean_xy[0] * 0.4, lean_xy[1] * 0.4, (6.8 if flat_top else 5.4) * s_h))
+
+        trunk_pts = [
+            origin + Vector((0.0, 0.0, -1.8)),
+            origin + Vector((lean_xy[0] * 0.16, lean_xy[1] * 0.16, 2.5 * s_h)),
+            origin + Vector((lean_xy[0] * 0.42, lean_xy[1] * 0.42, 6.2 * s_h)),
+            origin + Vector((lean_xy[0] * 0.68, lean_xy[1] * 0.68, 9.6 * s_h)),
+        ]
+        self.add_tube(trunk_pts, [0.30 * s_w, 0.21 * s_w, 0.12 * s_w, 0.035 * s_w], sides=5)
+
+        base_yaw = self.rng.uniform(0.0, math.tau)
+        if flat_top:
+            # Irregular open-crowned Scots Pine: exposed reddish lower trunk + layered spreading upper boughs
+            hue_seed = self.rng.uniform(0.15, 0.85)
+            tiers = [
+                (5.2, 2.55, 8, 0.62),
+                (6.4, 2.85, 9, 0.66),
+                (7.6, 2.70, 9, 0.62),
+                (8.7, 2.25, 8, 0.56),
+                (9.7, 1.55, 6, 0.50),
+                (10.5, 0.85, 4, 0.44),
+            ]
+            for ti, (tz_r, r_tier, n_tufts, sr_base) in enumerate(tiers):
+                tz = tz_r * s_h
+                lc = origin + Vector((lean_xy[0] * (tz_r / 11.5), lean_xy[1] * (tz_r / 11.5), tz))
+                for k in range(n_tufts):
+                    ang = base_yaw + (k / float(n_tufts)) * math.tau + ti * 0.55 + self.rng.uniform(-0.28, 0.28)
+                    rad = r_tier * s_w * self.rng.uniform(0.45, 1.08)
+                    tp = lc + Vector((math.cos(ang) * rad, math.sin(ang) * rad, self.rng.uniform(-0.32, 0.40) * s_h))
+                    t_norm = _clamp01((tz_r - 4.8) / 6.0)
+                    cav = _clamp01(0.38 + 0.62 * min(1.0, rad / max(0.4, r_tier * s_w)))
+                    sky = _clamp01(0.54 + 0.46 * t_norm)
+                    tip = _clamp01(0.40 + 0.60 * min(1.0, rad / max(0.4, r_tier * s_w)))
+                    sr = sr_base * self.rng.uniform(0.84, 1.20) * (0.60 * s_w + 0.40 * s_h)
+                    self.add_leaf_tuft(
+                        tp, rx=sr * 1.25, ry=sr * 1.05, rz=sr * 0.54,
+                        lobe_center=lc, tree_crown_center=crown_c,
+                        cavity_ao=cav, sky_exp=sky, hue_seed=hue_seed, tip_exp=tip, jag=0.46,
+                    )
+            return
+
+        # Pyramidal multi-whorl Norway Spruce / Japanese Sugi Cedar with drooping boughs & jagged spire tip!
+        hue_seed = self.rng.uniform(0.08, 0.92)
+        n_whorls = 11
+        for wi in range(n_whorls):
+            t = wi / float(n_whorls - 1)
+            tz = (1.55 + t * 9.35) * s_h
+            # Authentic conical taper with fuller lower drooping skirt and crisp leader spire
+            profile = ((1.0 - t) ** 0.78) * (1.0 + 0.14 * math.sin(t * math.pi * 2.0))
+            r_whorl = (2.85 * profile + 0.22) * s_w
+            lc = origin + Vector((lean_xy[0] * t * 0.7, lean_xy[1] * t * 0.7, tz))
+            n_boughs = max(3, int(round(8.5 * (1.0 - 0.62 * t))))
+            for bi in range(n_boughs):
+                ang = base_yaw + (bi / float(n_boughs)) * math.tau + wi * 0.68 + self.rng.uniform(-0.22, 0.22)
+                # Inner + outer drooping needle spray along each whorl bough
+                steps = 2 if r_whorl > 1.15 * s_w else 1
+                for st in range(steps):
+                    frac = 0.52 if (steps == 2 and st == 0) else self.rng.uniform(0.86, 1.14)
+                    rad = r_whorl * frac
+                    droop = -0.34 * rad * (1.0 - 0.75 * t)
+                    tp = lc + Vector((
+                        math.cos(ang) * rad,
+                        math.sin(ang) * rad,
+                        droop + self.rng.uniform(-0.18, 0.22) * s_h,
+                    ))
+                    cav = _clamp01(0.36 + 0.64 * min(1.0, frac))
+                    sky = _clamp01(0.50 + 0.50 * t)
+                    tip = _clamp01(0.34 + 0.66 * (0.55 * min(1.0, frac) + 0.45 * t))
+                    sr = self.rng.uniform(0.42, 0.64) * (1.0 - 0.52 * t) * (0.62 * s_w + 0.38 * s_h)
+                    self.add_leaf_tuft(
+                        tp,
+                        rx=sr * self.rng.uniform(1.12, 1.44),
+                        ry=sr * self.rng.uniform(0.84, 1.12),
+                        rz=sr * self.rng.uniform(0.52, 0.80),
+                        lobe_center=lc,
+                        tree_crown_center=crown_c,
+                        cavity_ao=cav,
+                        sky_exp=sky,
+                        hue_seed=hue_seed,
+                        tip_exp=tip,
+                        jag=0.46,
+                    )
+        # Sharp vertical spire apex leader tuft
+        apex = origin + Vector((lean_xy[0] * 0.72, lean_xy[1] * 0.72, 11.25 * s_h))
+        sr_top = 0.34 * (0.5 * s_w + 0.5 * s_h)
+        self.add_leaf_tuft(
+            apex, rx=sr_top * 0.72, ry=sr_top * 0.72, rz=sr_top * 1.95,
+            lobe_center=apex - Vector((0.0, 0.0, 0.6 * s_h)), tree_crown_center=crown_c,
+            cavity_ao=0.92, sky_exp=0.98, hue_seed=hue_seed, tip_exp=0.96, jag=0.36,
+        )
+
     def export_fbx(self, name: str) -> tuple[int, list[int]]:
         bpy.ops.wm.read_factory_settings(use_empty=True)
         me = bpy.data.meshes.new(name)
@@ -1532,13 +1781,301 @@ def build_skyline_broadleaf_ribbon(name: str, species_tag: str, seed: int) -> di
     return {"name": name, "kind": "skyline", "species": species_tag, "triangles": tris, "bounds_cm": bounds_cm}
 
 
+def build_hero_spruce(out_name: str, species_tag: str, seed: int, xy_mul: float = 1.38, yaw_deg: float = 0.0) -> dict:
+    """Build a 3-slot Dual-Layer Hybrid Nanite Norway Spruce (652321a0) normalized to 10.0 m
+    with conical 0.33x recessed Early-Z core + 3D Volumetric Canopy Lightfield.
+    """
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(SPRUCE_GLTF))
+    bpy.context.view_layer.update()
+
+    objs = {o.name: o for o in bpy.data.objects if o.type == "MESH"}
+    for o in objs.values():
+        mw = o.matrix_world.copy()
+        o.parent = None
+        o.matrix_world = mw
+    bpy.context.view_layer.update()
+    for o in objs.values():
+        o.data.transform(o.matrix_world)
+        o.matrix_world = Matrix.Identity(4)
+
+    bark_names = ["Picea_abies_HD_Picea abies bark 1_0", "Picea_abies_HD_Picea branch_0"]
+    bark_parts = [objs[n] for n in bark_names if n in objs]
+    leaf_bands = [
+        ("Picea_abies_HD_Picea fol 1_0", 0, 341),
+        ("Picea_abies_HD_Picea fol 2_0", 341, 682),
+        ("Picea_abies_HD_Picea fol 2 short_0", 682, 1024),
+        ("Picea_abies_HD_Picea fol 1 dying_0", 0, 341),
+        ("Picea_abies_HD_Picea fol 2 short dying_0", 682, 1024),
+    ]
+    leaf_parts = []
+    for mn, x0, x1 in leaf_bands:
+        if mn not in objs:
+            continue
+        o = objs[mn]
+        u0 = (x0 + 2.0) / 1024.0
+        u1 = (x1 - 2.0) / 1024.0
+        if o.data.uv_layers.active:
+            for uvel in o.data.uv_layers.active.data:
+                u = uvel.uv.x % 1.0
+                uvel.uv.x = u0 + u * (u1 - u0)
+        leaf_parts.append(o)
+
+    mat_bark = bpy.data.materials.new("Bark")
+    mat_core = bpy.data.materials.new("Core")
+    mat_leaf = bpy.data.materials.new("Leaves")
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in bark_parts:
+        o.data.materials.clear(); o.data.materials.append(mat_bark); o.select_set(True)
+    bpy.context.view_layer.objects.active = bark_parts[0]
+    if len(bark_parts) > 1:
+        bpy.ops.object.join()
+    bark_o = bpy.context.view_layer.objects.active
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in leaf_parts:
+        o.data.materials.clear(); o.data.materials.append(mat_leaf); o.select_set(True)
+    bpy.context.view_layer.objects.active = leaf_parts[0]
+    if len(leaf_parts) > 1:
+        bpy.ops.object.join()
+    leaf_o = bpy.context.view_layer.objects.active
+
+    # Keep Nanite disk footprint lean (~24k tris for outer needles) while preserving crisp boughs
+    leaf_o.data.calc_loop_triangles()
+    if len(leaf_o.data.loop_triangles) > 24000:
+        mod = leaf_o.modifiers.new("Decimate", "DECIMATE")
+        mod.ratio = 22500.0 / float(len(leaf_o.data.loop_triangles))
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+
+    all_pts = [v.co for o in (bark_o, leaf_o) for v in o.data.vertices]
+    lo_z = min(p.z for p in all_pts); hi_z = max(p.z for p in all_pts)
+    height = max(0.5, hi_z - lo_z)
+    foot = [v.co for v in bark_o.data.vertices if v.co.z <= lo_z + height * 0.08] or all_pts
+    cx = sum(p.x for p in foot) / len(foot); cy = sum(p.y for p in foot) / len(foot)
+    scale = 10.0 / height
+    norm_xf = (
+        Matrix.Translation((0.0, 0.0, -0.45))
+        @ Matrix.Rotation(math.radians(yaw_deg), 4, "Z")
+        @ Matrix.Diagonal((scale * xy_mul, scale * xy_mul, scale, 1.0))
+        @ Matrix.Translation((-cx, -cy, -lo_z))
+    )
+    for o in (bark_o, leaf_o):
+        o.data.transform(norm_xf)
+        o.data.update()
+
+    leaf_pts = np.array([[v.co.x, v.co.y, v.co.z] for v in leaf_o.data.vertices], dtype=np.float32)
+    z_min_fol = float(leaf_pts[:, 2].min()); z_max_fol = float(leaf_pts[:, 2].max())
+    crown_center = leaf_pts.mean(axis=0)
+    crown_half = np.maximum(np.percentile(np.abs(leaf_pts - crown_center[None, :]), 90, axis=0), 0.85)
+    lobe_centers, lobe_radii, lobe_counts = _kmeans_lobes(leaf_pts, k=12, seed=seed)
+
+    core_o, core_spheres = _build_opaque_core_object(
+        lobe_centers, lobe_radii, lobe_counts, crown_center, crown_half,
+        z_min_fol, z_max_fol, seed + 101, mat_core, core_radius_ratio=0.33, min_skirt_frac=0.20,
+    )
+    before_f, after_f = _prune_buried_leaf_faces(leaf_o, core_spheres)
+    pruned_pct = (1.0 - after_f / max(1, before_f)) * 100.0
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in (bark_o, core_o, leaf_o):
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = bark_o
+    bpy.ops.object.join()
+    tree = bpy.context.view_layer.objects.active
+    tree.name = out_name; tree.data.name = out_name
+    assert set(m.name for m in tree.data.materials) == {"Bark", "Core", "Leaves"}
+
+    _bake_volumetric_lightfield_and_bent_normals(
+        tree, lobe_centers, lobe_radii, crown_center, crown_half, z_min_fol, z_max_fol, seed + 303, has_core=True
+    )
+    tree.data.calc_loop_triangles()
+    total_tris = len(tree.data.loop_triangles)
+    m_names = [m.name.lower() for m in tree.data.materials]
+    slot_tris = {"bark": 0, "core": 0, "leaves": 0}
+    for lt in tree.data.loop_triangles:
+        slot_tris[m_names[lt.material_index]] += 1
+    pts = [v.co for v in tree.data.vertices]
+    bounds_cm = [
+        round(min(p.x for p in pts) * 100), round(max(p.x for p in pts) * 100),
+        round(min(p.y for p in pts) * 100), round(max(p.y for p in pts) * 100),
+        round(min(p.z for p in pts) * 100), round(max(p.z for p in pts) * 100),
+    ]
+    bpy.ops.object.select_all(action="DESELECT")
+    tree.select_set(True); bpy.context.view_layer.objects.active = tree
+    bpy.ops.export_scene.fbx(
+        filepath=str(OUT / f"{out_name}.fbx"),
+        use_selection=True, object_types={"MESH"}, mesh_smooth_type="FACE", colors_type="LINEAR", bake_anim=False,
+    )
+    print(f"  SPRUCE {out_name}: total={total_tris} tris (bark={slot_tris['bark']} core={slot_tris['core']} leaves={slot_tris['leaves']}, pruned={pruned_pct:.1f}%) bounds_cm={bounds_cm}")
+    return {"name": out_name, "kind": "hero", "species": species_tag, "triangles": total_tris, "slot_triangles": slot_tris, "bounds_cm": bounds_cm}
+
+
+def build_hero_sugi(out_name: str = "SM_HybridSugi_Tall", species_tag: str = "HybridSugi", seed: int = 7201, xy_mul: float = 1.50) -> dict:
+    """Build a 3-slot Dual-Layer Hybrid Nanite Japanese Sugi Cedar (91b5bbde) normalized to 10.0 m
+    with UV-split Bark/Leaves, fuller lower skirt, conical 0.33x recessed Early-Z core & Lightfield.
+    """
+    import bmesh
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(SUGI_GLTF))
+    bpy.context.view_layer.update()
+
+    objs = {o.name: o for o in bpy.data.objects if o.type == "MESH"}
+    src = objs["Object_4"]
+    mw = src.matrix_world.copy(); src.parent = None; src.matrix_world = mw
+    bpy.context.view_layer.update()
+    src.data.transform(src.matrix_world); src.matrix_world = Matrix.Identity(4)
+
+    # Duplicate rotated lower companion skirt so Mie hillsides never show bare lower trunks
+    bpy.ops.object.select_all(action="DESELECT")
+    src.select_set(True); bpy.context.view_layer.objects.active = src
+    bpy.ops.object.duplicate()
+    skirt = bpy.context.view_layer.objects.active
+    pts0 = [v.co for v in src.data.vertices]
+    lo_z0 = min(p.z for p in pts0)
+    cx0 = 0.5 * (min(p.x for p in pts0) + max(p.x for p in pts0))
+    cy0 = 0.5 * (min(p.y for p in pts0) + max(p.y for p in pts0))
+    skirt_xf = (
+        Matrix.Translation((cx0, cy0, lo_z0))
+        @ Euler((0.0, 0.0, math.radians(118.0)), "XYZ").to_matrix().to_4x4()
+        @ Matrix.Diagonal((1.08, 1.08, 0.72, 1.0))
+        @ Matrix.Translation((-cx0, -cy0, -lo_z0))
+    )
+    skirt.data.transform(skirt_xf); skirt.data.update()
+
+    bpy.ops.object.select_all(action="DESELECT")
+    src.select_set(True); skirt.select_set(True); bpy.context.view_layer.objects.active = src
+    bpy.ops.object.join()
+    combined = bpy.context.view_layer.objects.active
+
+    # Normalize to 10.0 m tall, root sunk -0.45 m
+    all_pts = [v.co for v in combined.data.vertices]
+    lo_z = min(p.z for p in all_pts); hi_z = max(p.z for p in all_pts)
+    height = max(0.5, hi_z - lo_z)
+    foot = [p for p in all_pts if p.z <= lo_z + height * 0.08] or all_pts
+    cx = sum(p.x for p in foot) / len(foot); cy = sum(p.y for p in foot) / len(foot)
+    scale = 10.0 / height
+    norm_xf = (
+        Matrix.Translation((0.0, 0.0, -0.45))
+        @ Matrix.Diagonal((scale * xy_mul, scale * xy_mul, scale, 1.0))
+        @ Matrix.Translation((-cx, -cy, -lo_z))
+    )
+    combined.data.transform(norm_xf); combined.data.update()
+
+    # Split combined Sugi into separate bark_o (uv.y < 0.26) and leaf_o (uv.y >= 0.26)
+    def _filter_faces(orig_obj: bpy.types.Object, keep_bark: bool, name: str, mat: bpy.types.Material) -> bpy.types.Object:
+        me = orig_obj.data.copy()
+        me.name = name
+        bm = bmesh.new(); bm.from_mesh(me)
+        uv_l = bm.loops.layers.uv.active
+        del_faces = []
+        for f in bm.faces:
+            avg_v = sum(l[uv_l].uv.y for l in f.loops) / max(1, len(f.loops))
+            is_bark = avg_v < 0.26
+            if is_bark != keep_bark:
+                del_faces.append(f)
+        if del_faces:
+            bmesh.ops.delete(bm, geom=del_faces, context="FACES")
+        bm.to_mesh(me); bm.free()
+        me.materials.clear(); me.materials.append(mat); me.update()
+        o = bpy.data.objects.new(name, me)
+        bpy.context.collection.objects.link(o)
+        return o
+
+    mat_bark = bpy.data.materials.new("Bark")
+    mat_core = bpy.data.materials.new("Core")
+    mat_leaf = bpy.data.materials.new("Leaves")
+    bark_o = _filter_faces(combined, True, "SugiBark", mat_bark)
+    leaf_o = _filter_faces(combined, False, "SugiLeaves", mat_leaf)
+    bpy.data.objects.remove(combined, do_unlink=True)
+
+    leaf_pts = np.array([[v.co.x, v.co.y, v.co.z] for v in leaf_o.data.vertices], dtype=np.float32)
+    z_min_fol = float(leaf_pts[:, 2].min()); z_max_fol = float(leaf_pts[:, 2].max())
+    crown_center = leaf_pts.mean(axis=0)
+    crown_half = np.maximum(np.percentile(np.abs(leaf_pts - crown_center[None, :]), 90, axis=0), 0.85)
+    lobe_centers, lobe_radii, lobe_counts = _kmeans_lobes(leaf_pts, k=12, seed=seed)
+
+    core_o, core_spheres = _build_opaque_core_object(
+        lobe_centers, lobe_radii, lobe_counts, crown_center, crown_half,
+        z_min_fol, z_max_fol, seed + 101, mat_core, core_radius_ratio=0.33, min_skirt_frac=0.20,
+    )
+    before_f, after_f = _prune_buried_leaf_faces(leaf_o, core_spheres)
+    pruned_pct = (1.0 - after_f / max(1, before_f)) * 100.0
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in (bark_o, core_o, leaf_o):
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = bark_o
+    bpy.ops.object.join()
+    tree = bpy.context.view_layer.objects.active
+    tree.name = out_name; tree.data.name = out_name
+    assert set(m.name for m in tree.data.materials) == {"Bark", "Core", "Leaves"}
+
+    _bake_volumetric_lightfield_and_bent_normals(
+        tree, lobe_centers, lobe_radii, crown_center, crown_half, z_min_fol, z_max_fol, seed + 303, has_core=True
+    )
+    tree.data.calc_loop_triangles()
+    total_tris = len(tree.data.loop_triangles)
+    m_names = [m.name.lower() for m in tree.data.materials]
+    slot_tris = {"bark": 0, "core": 0, "leaves": 0}
+    for lt in tree.data.loop_triangles:
+        slot_tris[m_names[lt.material_index]] += 1
+    pts = [v.co for v in tree.data.vertices]
+    bounds_cm = [
+        round(min(p.x for p in pts) * 100), round(max(p.x for p in pts) * 100),
+        round(min(p.y for p in pts) * 100), round(max(p.y for p in pts) * 100),
+        round(min(p.z for p in pts) * 100), round(max(p.z for p in pts) * 100),
+    ]
+    bpy.ops.object.select_all(action="DESELECT")
+    tree.select_set(True); bpy.context.view_layer.objects.active = tree
+    bpy.ops.export_scene.fbx(
+        filepath=str(OUT / f"{out_name}.fbx"),
+        use_selection=True, object_types={"MESH"}, mesh_smooth_type="FACE", colors_type="LINEAR", bake_anim=False,
+    )
+    print(f"  SUGI {out_name}: total={total_tris} tris (bark={slot_tris['bark']} core={slot_tris['core']} leaves={slot_tris['leaves']}, pruned={pruned_pct:.1f}%) bounds_cm={bounds_cm}")
+    return {"name": out_name, "kind": "hero", "species": species_tag, "triangles": total_tris, "slot_triangles": slot_tris, "bounds_cm": bounds_cm}
+
+
+def build_conifer_far_grove(name: str, species_tag: str, seed: int, flat_top_mix: bool = False) -> dict:
+    """4-tree fused 100%-opaque conifer Far Grove (~17 m x 17 m, roots sunk -1.8 m for steep slopes)."""
+    b = LeafBedOpaqueBuilder(seed)
+    trees = [
+        (Vector((-3.9, -3.4, 0.0)), 13.6, 5.8, (+0.25, -0.20), flat_top_mix),
+        (Vector((+4.1, -2.6, 0.0)), 12.2, 5.2, (-0.20, +0.25), False),
+        (Vector((-2.7, +3.9, 0.0)), 14.8, 6.0, (+0.18, +0.22), flat_top_mix),
+        (Vector((+3.5, +3.5, 0.0)), 11.6, 5.0, (-0.25, -0.18), False),
+    ]
+    for orig, h, w, lean, is_flat in trees:
+        b.add_conifer_tree(orig, h, w, lean, flat_top=is_flat)
+    tris, bounds_cm = b.export_fbx(name)
+    return {"name": name, "kind": "grove", "species": species_tag, "triangles": tris, "bounds_cm": bounds_cm}
+
+
+def build_skyline_conifer_ribbon(name: str, species_tag: str, seed: int) -> dict:
+    """58 m wide jagged 100%-opaque conifer skyline ridge ribbon (replaces legacy origami
+    SM_ArchKit_Skyline_FarTreeWall on Spa-Francorchamps and Suzuka Circuit!).
+    """
+    b = LeafBedOpaqueBuilder(seed)
+    rng = Random(seed + 77)
+    for i in range(12):
+        u = -1.0 + 2.0 * (i / 11.0)
+        cx = u * 26.8 + rng.uniform(-0.9, 0.9)
+        cy = rng.uniform(-2.6, 2.6)
+        h = rng.uniform(14.5, 23.2)
+        w = rng.uniform(5.8, 7.6)
+        b.add_conifer_tree(Vector((cx, cy, -0.6)), h, w, (rng.uniform(-0.35, 0.35), rng.uniform(-0.35, 0.35)), flat_top=(i in (4, 9)))
+    tris, bounds_cm = b.export_fbx(name)
+    return {"name": name, "kind": "skyline", "species": species_tag, "triangles": tris, "bounds_cm": bounds_cm}
+
+
 def main() -> None:
-    assert OAK_GLB.exists(), f"Missing Oak pack: {OAK_GLB}"
-    assert MAPLE_GLTF.exists(), f"Missing Maple pack: {MAPLE_GLTF}"
+    for req in (OAK_GLB, MAPLE_GLTF, BIRCH_GLTF, SPRUCE_GLTF, PINE_GLTF, SUGI_GLTF):
+        assert req.exists(), f"Missing Sketchfab source pack: {req}"
 
     manifest = {"textures": {}, "meshes": []}
 
-    print("=== 1. Extracting & Synthesizing Shared PBR Atlases + Opaque Leaf-Bed Textures (0 extra leaf atlases!) ===")
+    print("=== 1. Extracting & Synthesizing Shared PBR Atlases + Opaque Leaf-Bed Textures (6 species total) ===")
     manifest["textures"]["HybridOak"] = _extract_pack_textures(
         OAK_GLB, "HybridOak",
         max_leaf_res=1024, max_leaf_orm_res=512,
@@ -1551,26 +2088,57 @@ def main() -> None:
         max_bark_res=1024, max_bark_orm_res=512,
         core_res=1024, core_orm_res=512, seed=202,
     )
+    manifest["textures"]["HybridBirch"] = _extract_pack_textures(
+        BIRCH_GLTF, "HybridBirch",
+        max_leaf_res=1024, max_leaf_orm_res=512,
+        max_bark_res=1024, max_bark_orm_res=512,
+        core_res=1024, core_orm_res=512, seed=303,
+        bark_mat_name="Birch_bark", leaf_mat_name="Birch_Atlas",
+        dilate_iters=1, alpha_gamma=0.80, core_norm_res=512,
+        default_bark_rough=0.78, default_leaf_rough=0.62,
+    )
+    manifest["textures"]["HybridSpruce"] = _extract_spruce_textures(seed=404)
+    manifest["textures"]["HybridPine"] = _extract_pack_textures(
+        PINE_GLTF, "HybridPine",
+        max_leaf_res=1024, max_leaf_orm_res=512,
+        max_bark_res=512, max_bark_orm_res=512,
+        core_res=1024, core_orm_res=512, seed=606,
+        bark_mat_name="Tree_0Mat", leaf_mat_name="Tree_1Mat",
+        dilate_iters=2, alpha_gamma=0.68, core_norm_res=512,
+        default_bark_rough=0.84, default_leaf_rough=0.70,
+    )
+    manifest["textures"]["HybridSugi"] = _extract_sugi_textures(seed=505)
 
-    print("=== 2. Building 5 Dual-Layer Hybrid Nanite Hero Broadleaf Trees (Tightened Core 0.33x) ===")
+    print("=== 2. Building Dual-Layer Hybrid Nanite Hero Trees (Broadleaf + Birch + Conifers, Core 0.33x) ===")
     hero_specs = [
-        (OAK_GLB,    "Large_oak_tree_001_LOD0_Bark_Mat_0", "Large_oak_tree_001_LOD0_Cluster_Mat_0", "SM_HybridOak_Spread",  "HybridOak",   1001, 1.04),
-        (OAK_GLB,    "Large_oak_tree_002_LOD0_Bark_Mat_0", "Large_oak_tree_002_LOD0_Cluster_Mat_0", "SM_HybridOak_Tall",    "HybridOak",   1002, 1.00),
-        (OAK_GLB,    "Large_oak_tree_003_LOD0_Bark_Mat_0", "Large_oak_tree_003_LOD0_Cluster_Mat_0", "SM_HybridOak_Veteran", "HybridOak",   1003, 1.06),
-        (MAPLE_GLTF, "Acer_large_1_LOD0_Bark_Mat_0",       "Acer_large_1_LOD0_Cluster_Mat_0",       "SM_HybridBeech_Broad", "HybridBeech", 2001, 1.02),
-        (MAPLE_GLTF, "Acer_large_2_LOD0_Bark_Mat_0",       "Acer_large_2_LOD0_Cluster_Mat_0",       "SM_HybridBeech_Tall",  "HybridBeech", 2002, 1.02),
+        (OAK_GLB,    "Large_oak_tree_001_LOD0_Bark_Mat_0", "Large_oak_tree_001_LOD0_Cluster_Mat_0", "SM_HybridOak_Spread",   "HybridOak",   1001, 1.04),
+        (OAK_GLB,    "Large_oak_tree_002_LOD0_Bark_Mat_0", "Large_oak_tree_002_LOD0_Cluster_Mat_0", "SM_HybridOak_Tall",     "HybridOak",   1002, 1.00),
+        (OAK_GLB,    "Large_oak_tree_003_LOD0_Bark_Mat_0", "Large_oak_tree_003_LOD0_Cluster_Mat_0", "SM_HybridOak_Veteran",  "HybridOak",   1003, 1.06),
+        (MAPLE_GLTF, "Acer_large_1_LOD0_Bark_Mat_0",       "Acer_large_1_LOD0_Cluster_Mat_0",       "SM_HybridBeech_Broad",  "HybridBeech", 2001, 1.02),
+        (MAPLE_GLTF, "Acer_large_2_LOD0_Bark_Mat_0",       "Acer_large_2_LOD0_Cluster_Mat_0",       "SM_HybridBeech_Tall",   "HybridBeech", 2002, 1.02),
+        (BIRCH_GLTF, "Birch_Birch_bark_0",                 "Birch_Birch_Atlas_0",                   "SM_HybridBirch_Tall",   "HybridBirch", 2501, 1.02),
+        (BIRCH_GLTF, "Birch_2_Birch_bark_0",               "Birch_2_Birch_Atlas_0",                 "SM_HybridBirch_Spread", "HybridBirch", 2502, 1.08),
+        (PINE_GLTF,  "Tree_0_Tree_0Mat_0",                 "Tree_1_Tree_1Mat_0",                    "SM_HybridPine_Tall",    "HybridPine",  7101, 1.32),
     ]
     for pack, b_node, l_node, name, sp, seed, xym in hero_specs:
         manifest["meshes"].append(build_hero_dual_layer_tree(pack, b_node, l_node, name, sp, seed, xym))
+
+    manifest["meshes"].append(build_hero_spruce("SM_HybridSpruce_Tall",  "HybridSpruce", seed=7001, xy_mul=1.38, yaw_deg=0.0))
+    manifest["meshes"].append(build_hero_spruce("SM_HybridSpruce_Broad", "HybridSpruce", seed=7002, xy_mul=1.52, yaw_deg=124.0))
+    manifest["meshes"].append(build_hero_sugi("SM_HybridSugi_Tall",      "HybridSugi",   seed=7201, xy_mul=1.50))
 
     print("=== 3. Building Hybrid Lombardy Poplar & Multi-Story Edge Sapling (Artist CC-BY Geometry, 0 Extra Textures) ===")
     manifest["meshes"].append(build_hybrid_lombardy_poplar(MAPLE_GLTF, "SM_HybridPoplar_Tall", "HybridPoplar", seed=5001))
     manifest["meshes"].append(build_hybrid_edge_sapling(MAPLE_GLTF, "SM_HybridEdgeSapling", "HybridUnderstory", seed=6001))
 
-    print("=== 4. Building Jagged-Silhouette Opaque 4-Tree Far Groves & Poplar-Accented Skyline Ribbon ===")
+    print("=== 4. Building Jagged-Silhouette Opaque 4-Tree Far Groves & Broadleaf/Conifer Skyline Ribbons ===")
     manifest["meshes"].append(build_far_grove("SM_HybridGrove_Oak", "HybridOak", seed=3001, include_poplar=False))
     manifest["meshes"].append(build_far_grove("SM_HybridGrove_Beech", "HybridBeech", seed=3002, include_poplar=False))
+    manifest["meshes"].append(build_conifer_far_grove("SM_HybridGrove_Spruce", "HybridSpruce", seed=3101, flat_top_mix=False))
+    manifest["meshes"].append(build_conifer_far_grove("SM_HybridGrove_Pine",   "HybridPine",   seed=3102, flat_top_mix=True))
+    manifest["meshes"].append(build_conifer_far_grove("SM_HybridGrove_Sugi",   "HybridSugi",   seed=3103, flat_top_mix=False))
     manifest["meshes"].append(build_skyline_broadleaf_ribbon("SM_HybridSkyline_BroadleafWall", "HybridOak", seed=4001))
+    manifest["meshes"].append(build_skyline_conifer_ribbon("SM_HybridSkyline_ConiferWall", "HybridSpruce", seed=4101))
 
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"=== COMPLETE: wrote {len(manifest['meshes'])} hybrid meshes + manifest to {OUT} ===")

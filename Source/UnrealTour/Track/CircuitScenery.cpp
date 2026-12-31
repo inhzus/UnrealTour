@@ -52,12 +52,16 @@ FBox ComputeExactStaticMeshLocalBounds(const UStaticMesh* Asset)
 
 struct FRoadside
 {
-    // Near trackside 3D Nanite botanical foliage (<= 72 m, casts static VSM shadows)
-    TArray<FTransform> Firs, Beeches, Oaks, OldOaks, Birches, Shrubs, Ledges, Folds;
-    // Mid-ground 3D Nanite botanical foliage (72..135 m, shadowless)
-    TArray<FTransform> MidFirs, MidBeeches, MidOaks, MidOldOaks, MidBirches;
-    // Far rolling-hillcrest & deep-infield 3D opaque Nanite woodland crowns (> 135 m, non-masked fixed-function raster)
-    TArray<FTransform> FarBeeches, FarOldOaks, FarFirs, FarBirches;
+    // Wave 2 Hybrid C+B Silverstone UK Parkland Nanite Foliage:
+    // - Near (<= 72 m, shadow-casting): Dual-Layer Hybrid Hero Oak/Beech/Birch/Spruce (MI_Silverstone_Hybrid*)
+    // - Mid (72..135 m, shadowless): Dual-Layer Hybrid Hero Oak/Beech/Birch/Spruce
+    // - Far (> 135 m, 100% opaque fixed-function Nanite): 4-Tree Fused Far Groves (retires SM_FarCrown_*!)
+    // - Multi-Story Understory (<= 64 m, bCastShadow=false, cull 180..280 m): SM_HybridEdgeSapling
+    TArray<FTransform> Firs, BeechesBroad, BeechesTall, OaksSpread, OaksTall, OaksVeteran, BirchesTall, BirchesSpread;
+    TArray<FTransform> Shrubs, EdgeSaplings, Ledges, Folds;
+    TArray<FTransform> MidFirs, MidBeechesBroad, MidBeechesTall, MidOaksSpread, MidOaksTall, MidOaksVeteran, MidBirchesTall, MidBirchesSpread;
+    TArray<FTransform> FarGroveOak, FarGroveBeech, FarGroveSpruce, HybridSkylineWalls;
+    TSet<FIntPoint> FarGroveCells;
     // Trackside props & farmland bales
     TArray<FTransform> TyreStacks, Cones, Extinguishers, HayRound, HaySquare;
     // True-3D Silverstone infield & venue architecture (Blender-crafted Nanite meshes)
@@ -88,8 +92,8 @@ struct FRoadside
     {
         const bool Bush = Height < 350.;
         const double Scale = Bush ? FMath::Clamp(Height / 175., 0.72, 1.38) : (Height / 1000.);
-        const double Width = Scale * Variation.FRandRange(.86, 1.22);
-        const FRotator Rotation(0, Variation.FRandRange(-180., 180.), 0);
+        const double Width = Scale * Variation.FRandRange(.88, 1.18);
+        const FRotator Rotation(Variation.FRandRange(-1.8, 1.8), Variation.FRandRange(-180., 180.), Variation.FRandRange(-1.8, 1.8));
         if (Bush)
         {
             Shrubs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
@@ -97,28 +101,43 @@ struct FRoadside
         }
         if (bFar)
         {
-            if (Pine) FarFirs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
-            else if (Species == 3) FarBirches.Emplace(Rotation, Root, FVector(Width, Width, Scale));
-            else if (Species == 2) FarOldOaks.Emplace(Rotation, Root, FVector(Width, Width, Scale));
-            else FarBeeches.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+            // Thin 4-tree fused opaque Far Groves (~18 m footprint) onto 26 m cells so groves never double-stack
+            const FIntPoint GCell(FMath::FloorToInt(Root.X / 2600.), FMath::FloorToInt(Root.Y / 2600.));
+            if (FarGroveCells.Contains(GCell)) return;
+            FarGroveCells.Add(GCell);
+            const double GroveZ = Height / 1150.;
+            const double GroveXY = GroveZ * Variation.FRandRange(0.92, 1.16);
+            const FTransform GroveXf(FRotator(0., Variation.FRandRange(-180., 180.), 0.),
+                                     Root - FVector(0., 0., 35.), FVector(GroveXY, GroveXY, GroveZ));
+            if (Pine) FarGroveSpruce.Add(GroveXf);
+            else if (Species == 1 || Species == 2) FarGroveOak.Add(GroveXf);
+            else FarGroveBeech.Add(GroveXf);
             return;
         }
+        const FTransform TreeXf(Rotation, Root - FVector(0., 0., 30.), FVector(Width, Width, Scale));
+        const float VarRoll = Variation.FRand();
         if (bMid)
         {
-            if (Pine) MidFirs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
-            else
+            if (Pine) MidFirs.Add(TreeXf);
+            else if (Species == 3) (VarRoll < 0.52f ? MidBirchesTall : MidBirchesSpread).Add(TreeXf);
+            else if (Species == 1 || Species == 2)
             {
-                auto& Broadleaf = Species == 1 ? MidOaks : Species == 2 ? MidOldOaks : Species == 3 ? MidBirches : MidBeeches;
-                Broadleaf.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+                if (VarRoll < 0.40f) MidOaksSpread.Add(TreeXf);
+                else if (VarRoll < 0.72f) MidOaksTall.Add(TreeXf);
+                else MidOaksVeteran.Add(TreeXf);
             }
+            else (VarRoll < 0.54f ? MidBeechesBroad : MidBeechesTall).Add(TreeXf);
             return;
         }
-        if (Pine) Firs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
-        else
+        if (Pine) Firs.Add(TreeXf);
+        else if (Species == 3) (VarRoll < 0.52f ? BirchesTall : BirchesSpread).Add(TreeXf);
+        else if (Species == 1 || Species == 2)
         {
-            auto& Broadleaf = Species == 1 ? Oaks : Species == 2 ? OldOaks : Species == 3 ? Birches : Beeches;
-            Broadleaf.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+            if (VarRoll < 0.40f) OaksSpread.Add(TreeXf);
+            else if (VarRoll < 0.72f) OaksTall.Add(TreeXf);
+            else OaksVeteran.Add(TreeXf);
         }
+        else (VarRoll < 0.54f ? BeechesBroad : BeechesTall).Add(TreeXf);
     }
 
     // Mark all infield 3D architecture and trackside tyre stacks in FVenueGroundMask
@@ -161,7 +180,9 @@ struct FRoadside
         // frustum culling without disturbing visual range or silhouette.
         auto BatchNanite = [Parent](const TCHAR* Path, const TArray<FTransform>& Transforms,
                                     bool bCastShadow = true, int32 StartCullCm = 0, int32 EndCullCm = 0,
-                                    bool bRayTracing = true, bool bAffectDF = true) -> UStaticMesh*
+                                    bool bRayTracing = true, bool bAffectDF = true,
+                                    UMaterialInterface* CoreMat = nullptr,
+                                    UMaterialInterface* LeafMat = nullptr) -> UStaticMesh*
         {
             if (Transforms.IsEmpty() || !Parent || !Parent->GetOwner()) return LoadObject<UStaticMesh>(nullptr, Path);
             FStaticISMOptions Opts;
@@ -170,6 +191,8 @@ struct FRoadside
             Opts.EndCullCm = EndCullCm;
             Opts.bRayTracing = bRayTracing;
             Opts.bAffectDF = bAffectDF;
+            Opts.CoreMatOverride = CoreMat;
+            Opts.LeafMatOverride = LeafMat;
             Opts.WpoDisableDistanceCm = SilverstoneFixedFunctionNaniteWpoDisableDistanceCm;
             Opts.LogContext = TEXT("CircuitScenery");
             return PublishStaticNaniteISM(*Parent->GetOwner(), Parent, Path, Transforms, Opts);
@@ -203,25 +226,44 @@ struct FRoadside
             return Asset;
         };
 
-        // Wave 2A/2C + T2.6: 3-tier Silverstone Nanite woodland hierarchy:
-        //   - Near (<= 72 m): shadow-casting CC-BY botanical trees visible right beside the driver
-        //   - Mid (72..135 m): shadowless CC-BY botanical trees preserving crisp silhouettes behind grandstands
-        //   - Far (> 135 m): 100% opaque non-masked Nanite woodland crowns (fixed-function raster, zero shadow cost)
-        BatchNanite(TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"), Firs, true, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), Beeches, true, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"), Oaks, true, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), OldOaks, true, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), Birches, true, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"), MidFirs, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), MidBeeches, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"), MidOaks, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), MidOldOaks, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), MidBirches, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"), Shrubs, false, 70000, 95000, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_FarCrown_EnglishBeech.SM_FarCrown_EnglishBeech"), FarBeeches, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_FarCrown_OldOak.SM_FarCrown_OldOak"), FarOldOaks, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_FarCrown_Spruce.SM_FarCrown_Spruce"), FarFirs, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_FarCrown_SilverBirch.SM_FarCrown_SilverBirch"), FarBirches, false, 0, 0, false, false);
+        // Wave 2 Hybrid C+B Silverstone UK Parkland Nanite Foliage (0 legacy SM_FarCrown_* icosahedrons!):
+        //   - Near (<= 72 m): shadow-casting Dual-Layer Hybrid Hero Oak/Beech/Birch/Spruce (MI_Silverstone_Hybrid*)
+        //   - Mid (72..135 m): shadowless Dual-Layer Hybrid Hero Oak/Beech/Birch/Spruce
+        //   - Far (> 135 m): 100% opaque 4-tree fused Far Groves & jagged Broadleaf Skyline Ribbon
+        //   - Understory (<= 64 m): SM_HybridEdgeSapling (bCastShadow=false, 180..280 m cull) + SM_BotanicalShrub
+        UMaterialInterface* UkOakCore   = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Silverstone_HybridOak_Core.MI_Silverstone_HybridOak_Core"));
+        UMaterialInterface* UkOakLeaf   = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Silverstone_HybridOak_Leaf.MI_Silverstone_HybridOak_Leaf"));
+        UMaterialInterface* UkOakFar    = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Silverstone_HybridOak_FarGrove.MI_Silverstone_HybridOak_FarGrove"));
+        UMaterialInterface* UkBeechCore = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Silverstone_HybridBeech_Core.MI_Silverstone_HybridBeech_Core"));
+        UMaterialInterface* UkBeechLeaf = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Silverstone_HybridBeech_Leaf.MI_Silverstone_HybridBeech_Leaf"));
+        UMaterialInterface* UkBeechFar  = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Silverstone_HybridBeech_FarGrove.MI_Silverstone_HybridBeech_FarGrove"));
+        UMaterialInterface* UkSapLeaf   = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/HybridFoliage/Materials/MI_Silverstone_HybridUnderstory_Leaf.MI_Silverstone_HybridUnderstory_Leaf"));
+
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridSpruce_Tall.SM_HybridSpruce_Tall"),     Firs,          true,  0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Broad.SM_HybridBeech_Broad"),     BeechesBroad,  true,  0, 0, false, false, UkBeechCore, UkBeechLeaf);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Tall.SM_HybridBeech_Tall"),       BeechesTall,   true,  0, 0, false, false, UkBeechCore, UkBeechLeaf);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Spread.SM_HybridOak_Spread"),       OaksSpread,    true,  0, 0, false, false, UkOakCore,   UkOakLeaf);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Tall.SM_HybridOak_Tall"),           OaksTall,      true,  0, 0, false, false, UkOakCore,   UkOakLeaf);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Veteran.SM_HybridOak_Veteran"),     OaksVeteran,   true,  0, 0, false, false, UkOakCore,   UkOakLeaf);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridBirch_Tall.SM_HybridBirch_Tall"),       BirchesTall,   true,  0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridBirch_Spread.SM_HybridBirch_Spread"),   BirchesSpread, true,  0, 0, false, false);
+
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridSpruce_Tall.SM_HybridSpruce_Tall"),     MidFirs,          false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Broad.SM_HybridBeech_Broad"),     MidBeechesBroad,  false, 0, 0, false, false, UkBeechCore, UkBeechLeaf);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Tall.SM_HybridBeech_Tall"),       MidBeechesTall,   false, 0, 0, false, false, UkBeechCore, UkBeechLeaf);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Spread.SM_HybridOak_Spread"),       MidOaksSpread,    false, 0, 0, false, false, UkOakCore,   UkOakLeaf);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Tall.SM_HybridOak_Tall"),           MidOaksTall,      false, 0, 0, false, false, UkOakCore,   UkOakLeaf);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridOak_Veteran.SM_HybridOak_Veteran"),     MidOaksVeteran,   false, 0, 0, false, false, UkOakCore,   UkOakLeaf);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridBirch_Tall.SM_HybridBirch_Tall"),       MidBirchesTall,   false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridBirch_Spread.SM_HybridBirch_Spread"),   MidBirchesSpread, false, 0, 0, false, false);
+
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Oak.SM_HybridGrove_Oak"),         FarGroveOak,      false, 0, 0, false, false, UkOakFar);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Beech.SM_HybridGrove_Beech"),     FarGroveBeech,    false, 0, 0, false, false, UkBeechFar);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Spruce.SM_HybridGrove_Spruce"),   FarGroveSpruce,   false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridSkyline_BroadleafWall.SM_HybridSkyline_BroadleafWall"),
+                    HybridSkylineWalls, false, 220000, 265000, false, false, UkOakFar);
+        BatchNanite(TEXT("/Game/Track/HybridFoliage/SM_HybridEdgeSapling.SM_HybridEdgeSapling"),     EdgeSaplings,     false, 18000, 28000, false, false, nullptr, UkSapLeaf);
+        BatchNanite(TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),                         Shrubs,           false, 70000, 95000, false, false);
 
         // Natural stone ledges & P1.1-C2 static non-knockable trackside/farmland props (Nanite ISM)
         BatchNanite(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"), Ledges, true, 100000, 120000, false, false);
@@ -340,10 +382,14 @@ struct FRoadside
                 TEXT("SilverstoneScenery"));
         }
 
-        UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D spruce=%d+%d+%d beech=%d+%d+%d oak=%d+%d oldOak=%d+%d+%d birch=%d+%d+%d shrub=%d hedgerows=%d sponsorBoards=%d"),
-               Firs.Num(), MidFirs.Num(), FarFirs.Num(), Beeches.Num(), MidBeeches.Num(), FarBeeches.Num(),
-               Oaks.Num(), MidOaks.Num(), OldOaks.Num(), MidOldOaks.Num(), FarOldOaks.Num(),
-               Birches.Num(), MidBirches.Num(), FarBirches.Num(), Shrubs.Num(), Hedgerows.Num(),
+        UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D hybrid spruce=%d+%d beech=%d+%d oak=%d+%d birch=%d+%d farGroves=%d(oak:%d beech:%d spruce:%d) skyline=%d edgeSaplings=%d shrub=%d hedgerows=%d sponsorBoards=%d"),
+               Firs.Num(), MidFirs.Num(),
+               BeechesBroad.Num() + BeechesTall.Num(), MidBeechesBroad.Num() + MidBeechesTall.Num(),
+               OaksSpread.Num() + OaksTall.Num() + OaksVeteran.Num(), MidOaksSpread.Num() + MidOaksTall.Num() + MidOaksVeteran.Num(),
+               BirchesTall.Num() + BirchesSpread.Num(), MidBirchesTall.Num() + MidBirchesSpread.Num(),
+               FarGroveOak.Num() + FarGroveBeech.Num() + FarGroveSpruce.Num(),
+               FarGroveOak.Num(), FarGroveBeech.Num(), FarGroveSpruce.Num(),
+               HybridSkylineWalls.Num(), EdgeSaplings.Num(), Shrubs.Num(), Hedgerows.Num(),
                SponsorUnrealTour.Num() + SponsorGPSeries.Num() + SponsorChrono.Num() + SponsorSilverstone.Num());
         UE_LOG(LogTemp, Display, TEXT("TOUR fiaFurniture belts=%d ledPanels=%d pitStands=%d speedSigns=%d startPods=%d armcoPosts=%d grates=%d"),
                TyreConveyorBelts.Num(), MarshalLEDPanels.Num(), PitWallStands.Num(),
@@ -869,8 +915,8 @@ void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, con
             const double HZ = GroundZ(HX, HY) - 30.0;
             const double HYaw = FMath::RadiansToDegrees(Ang) + 90.0;
             const double HS = 1.35 + 0.35 * double(Hi % 3);
-            // Track 3.0 Wave 3: 100% broadleaf English oak/beech perimeter tree wall (zero conifer contamination!)
-            Props.Wave3.SkylineBroadleafTreeWalls.Emplace(FRotator(0.0, HYaw, 0.0), FVector(HX, HY, HZ), FVector(HS, 1.25, 1.15 + 0.15 * double(Hi % 2)));
+            // Wave 2 Hybrid C+B: Leaf-textured opaque broadleaf skyline ribbon (retires legacy SM_ArchKit_Skyline_BroadleafTreeWall!)
+            Props.HybridSkylineWalls.Emplace(FRotator(0.0, HYaw, 0.0), FVector(HX, HY, HZ - 40.0), FVector(HS, 1.10, 1.12 + 0.14 * double(Hi % 2)));
         }
         // Track 2.0-C Wave 1: Calibrated far-distance culling for Silverstone perimeter horizon walls
         // (max slant distance from 05-overview camera is ~2.54 km and all driving sightlines <= 2.15 km,
@@ -2057,7 +2103,23 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
         const bool bMidSite = !bFarSite && Dist > 7200.;
         Plants.Plant(Root, Height, bPine, Species, bFarSite, bMidSite);
 
-        // Add wide spreading woodland bushes + Track 1.0 Wave 3 zero-WPO 3D forest understory around near/mid tree bases!
+        // Add multi-story Hybrid EdgeSaplings (<= 64 m, bCastShadow=false, 180..280 m cull) + woodland shrubs
+        if (!bFarSite && Dist <= 6400. && Plants.EdgeSaplings.Num() < 850 && Random.FRand() < 0.70)
+        {
+            const double Ang = Random.FRandRange(0.0, TWO_PI);
+            const double Rad = Random.FRandRange(180.0, 420.0);
+            const double SX = Site.X + FMath::Cos(Ang) * Rad;
+            const double SY = Site.Y + FMath::Sin(Ang) * Rad;
+            if (!GroundMask || GroundMask->SampleFlags(SX, SY) == 0u)
+            {
+                const double ScZ = Random.FRandRange(0.72, 1.18);
+                const double ScXY = ScZ * Random.FRandRange(0.92, 1.20);
+                Plants.EdgeSaplings.Emplace(
+                    FRotator(Random.FRandRange(-2.5, 2.5), Random.FRandRange(-180.0, 180.0), Random.FRandRange(-2.5, 2.5)),
+                    FVector(SX, SY, TerrainSurfaceZCm(SX, SY, GroundMask, Dist, bIn) - 18.0),
+                    FVector(ScXY, ScXY, ScZ));
+            }
+        }
         if (!bFarSite && Random.FRand() < 0.58)
         {
             for (int32 I = -1; I <= 1; I += 2)

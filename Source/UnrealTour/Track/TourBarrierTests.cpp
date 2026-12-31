@@ -682,6 +682,9 @@ bool FTourTrack11Wave1ContractTest::RunTest(const FString&)
         TArray<UInstancedStaticMeshComponent*> ISMs;
         Env.Track->GetComponents(ISMs);
         int32 LegacyGravelLips = 0;
+        int32 LegacyFarCrowns = 0;
+        int32 LegacyBroadleafWalls = 0;
+        int32 HybridTrees = 0;
         int32 ZeroShadowSecStands = 0;
         int32 UnderstoryClusters = 0;
         int32 SkylineCount = 0;
@@ -694,6 +697,41 @@ bool FTourTrack11Wave1ContractTest::RunTest(const FString&)
             if (MeshName == TEXT("SM_ArchKit_FIA_GravelRetainingLip"))
             {
                 LegacyGravelLips += Cnt;
+            }
+            if (MeshName.StartsWith(TEXT("SM_FarCrown_")))
+            {
+                LegacyFarCrowns += Cnt;
+            }
+            if (MeshName == TEXT("SM_ArchKit_Skyline_BroadleafTreeWall"))
+            {
+                LegacyBroadleafWalls += Cnt;
+            }
+            if (MeshName.StartsWith(TEXT("SM_HybridSkyline_")))
+            {
+                SkylineCount += Cnt;
+                TestEqual(FString::Printf(TEXT("%s NoCollision"), *MeshName), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+                TestFalse(FString::Printf(TEXT("%s zero shadow"), *MeshName), ISM->CastShadow);
+                TestFalse(FString::Printf(TEXT("%s zero RT"), *MeshName), ISM->bVisibleInRayTracing);
+                TestFalse(FString::Printf(TEXT("%s zero DF"), *MeshName), ISM->bAffectDistanceFieldLighting);
+                TestFalse(FString::Printf(TEXT("%s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
+                TestFalse(FString::Printf(TEXT("%s zero WPO velocity"), *MeshName), ISM->bWorldPositionOffsetWritesVelocity);
+                TestTrue(TEXT("Silverstone HybridSkyline StartCullCm configured (>0)"),
+                         ISM->InstanceStartCullDistance > 0);
+                TestTrue(TEXT("Silverstone HybridSkyline EndCullCm configured (>StartCullCm and <=280000)"),
+                         ISM->InstanceEndCullDistance > ISM->InstanceStartCullDistance && ISM->InstanceEndCullDistance <= 280000);
+            }
+            else if (MeshName.StartsWith(TEXT("SM_Hybrid")))
+            {
+                HybridTrees += Cnt;
+                TestEqual(FString::Printf(TEXT("%s NoCollision"), *MeshName), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+                TestFalse(FString::Printf(TEXT("%s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
+                TestFalse(FString::Printf(TEXT("%s zero WPO velocity"), *MeshName), ISM->bWorldPositionOffsetWritesVelocity);
+                if (MeshName.Contains(TEXT("Sapling")))
+                {
+                    TestFalse(FString::Printf(TEXT("%s zero shadow"), *MeshName), ISM->CastShadow);
+                    TestTrue(TEXT("Silverstone EdgeSapling EndCullCm <= 32000"),
+                             ISM->InstanceEndCullDistance > 0 && ISM->InstanceEndCullDistance <= 32000);
+                }
             }
             if (MeshName.StartsWith(TEXT("SM_ArchKit_Skyline_")))
             {
@@ -736,6 +774,9 @@ bool FTourTrack11Wave1ContractTest::RunTest(const FString&)
             }
         }
         TestEqual(TEXT("Zero legacy discrete GravelRetainingLip ISM instances on Silverstone"), LegacyGravelLips, 0);
+        TestEqual(TEXT("Zero legacy SM_FarCrown_* icosahedron blobs on Silverstone"), LegacyFarCrowns, 0);
+        TestEqual(TEXT("Zero legacy origami SM_ArchKit_Skyline_BroadleafTreeWall on Silverstone"), LegacyBroadleafWalls, 0);
+        TestTrue(FString::Printf(TEXT("Silverstone Hybrid C+B foliage deployed (%d)"), HybridTrees), HybridTrees >= 500);
         TestTrue(FString::Printf(TEXT("Silverstone 4 secondary grandstands deployed (%d bays, zero shadow)"), ZeroShadowSecStands), ZeroShadowSecStands >= 30);
         TestTrue(FString::Printf(TEXT("Silverstone composite understory clusters deployed (%d)"), UnderstoryClusters), UnderstoryClusters > 0);
         TestTrue(FString::Printf(TEXT("Silverstone skyline silhouettes deployed (%d)"), SkylineCount), SkylineCount >= 20);

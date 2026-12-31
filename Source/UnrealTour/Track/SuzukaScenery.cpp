@@ -1633,8 +1633,9 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaRaceControlTower.SM_SuzukaRaceControlTower"),       ControlTowers,  true, 0, 0, false, true);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaMainGrandstand.SM_SuzukaMainGrandstand"),           MainStands,     true, 0, 0, false, true);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaBankGrandstand.SM_SuzukaBankGrandstand"),           BankStands,     true, 0, 0, false, true);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaStartGantry.SM_SuzukaStartGantry"),                 StartGantries,  true, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaBridgeSponsorArch.SM_SuzukaBridgeSponsorArch"),     BridgeArches,   true, 0, 0, false, false);
+    // Item 630 Pillar 2: Overhead track-spanning Start Gantry & Crossover Sponsor Arch must occlude HWRT sky reflections.
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaStartGantry.SM_SuzukaStartGantry"),                 StartGantries,  true, 0, 0, true, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaBridgeSponsorArch.SM_SuzukaBridgeSponsorArch"),     BridgeArches,   true, 0, 0, true, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaCatchFence.SM_SuzukaCatchFence"),                   CatchFences,    false, 65000, 95000, false, false);
 
     // Track 1.0 Wave 2: Crossover Bridge Architectural Finish & Zero-Shadow Japanese Spectators (NoCollision Nanite ISMs!)

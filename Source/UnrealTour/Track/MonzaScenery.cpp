@@ -1257,7 +1257,8 @@ void BuildMonzaScenery(
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Landmarks/SM_MonzaRaceControlTower.SM_MonzaRaceControlTower"), ControlTowers, true, 0, 0, false, true);
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Landmarks/SM_MonzaMainGrandstand.SM_MonzaMainGrandstand"), MainStands, true, 0, 0, false, true);
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Landmarks/SM_MonzaBankGrandstand.SM_MonzaBankGrandstand"), BankStands, true, 0, 0, false, true);
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Landmarks/SM_MonzaStartGantry.SM_MonzaStartGantry"), StartGantries, true, 0, 0, false, false);
+    // Item 630 Pillar 2: Overhead track-spanning Start Gantry must occlude HWRT sky reflections (bRayTracing = true).
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Landmarks/SM_MonzaStartGantry.SM_MonzaStartGantry"), StartGantries, true, 0, 0, true, false);
 
     // Track 1.0 Wave 2: Full-Circuit 3D W-Beam Armco Guardrails, Beveled Jersey Walls & Zero-Shadow Tifosi Spectators!
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_ArmcoWBeam.SM_ArchKit_Monza_ArmcoWBeam"),           ArmcoWBeams,     false, 105000, 145000, false, false);

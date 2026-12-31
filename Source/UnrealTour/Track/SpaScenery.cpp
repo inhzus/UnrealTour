@@ -1401,7 +1401,8 @@ void BuildSpaScenery(
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaF1PitBuilding.SM_SpaF1PitBuilding"),       F1Pits,         true, 0, 0, false, true);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaRaceControlTower.SM_SpaRaceControlTower"), ControlTowers,  true, 0, 0, false, true);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaEndurancePits.SM_SpaEndurancePits"),       EndurancePits,  true, 0, 0, false, true);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaStartGantry.SM_SpaStartGantry"),           StartGantries,  true, 0, 0, false, false);
+    // Item 630 Pillar 2: Overhead track-spanning Start Gantry must occlude HWRT sky reflections (bRayTracing = true).
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaStartGantry.SM_SpaStartGantry"),           StartGantries,  true, 0, 0, true, false);
 
     // Track 1.0 Wave 2 + Track 3.0 Wave 0: Raised ShaleCliff cull distance (950..1300 m) so Eau Rouge/Raidillon
     // cliffs never pop out from La Source descent or Kemmel broadcast cameras!

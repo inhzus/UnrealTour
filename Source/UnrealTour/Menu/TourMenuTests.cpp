@@ -187,7 +187,8 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
                 Rosso.Color.R > 0.45f && Rosso.Color.R < 0.75f && Rosso.Color.G < 0.03f && Rosso.Color.B < 0.02f);
             TestTrue(TEXT("Rosso Corsa glossy clearcoat calibration"),
                 Rosso.Metallic >= 0.05f && Rosso.Metallic <= 0.30f && Rosso.Roughness >= 0.08f && Rosso.Roughness <= 0.22f
-                && Rosso.Coat >= 0.9f && Rosso.CoatRoughness > 0.f && Rosso.CoatRoughness <= 0.03f);
+                && FMath::IsNearlyEqual(Rosso.Coat, TourVehiclePbr::GlossCoatWeight, 0.01f)
+                && FMath::IsNearlyEqual(Rosso.CoatRoughness, TourVehiclePbr::GlossCoatRoughness, 0.005f));
             TestFalse(TEXT("Rosso Corsa clean factory paint uses stripe-delete"), Rosso.bShowStripe);
         }
         TestEqual(TEXT("Paint index wraps"), Car.Paint(999).Id, Car.Paint(999 % Car.Paints.Num()).Id);

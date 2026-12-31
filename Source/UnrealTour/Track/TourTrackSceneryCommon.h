@@ -214,6 +214,12 @@ FVector2D ComputeRoadVertexArcUV3(
 // ============================================================================
 // Unified Static Nanite ISM, Grass ISM, Hash & Spline Catch-Fence Helpers
 // ============================================================================
+enum class ETrackStructureRayTracingRole : uint8
+{
+    GroundOrTracksideProp,
+    OverheadTrackOccluder, // Track-spanning / cantilevered structure: forces bCastShadow = true & bVisibleInRayTracing = true
+};
+
 struct FStaticISMOptions
 {
     bool bCastShadow = true;
@@ -221,6 +227,7 @@ struct FStaticISMOptions
     int32 EndCullCm = 0;
     bool bRayTracing = false;
     bool bAffectDF = false;
+    ETrackStructureRayTracingRole RayTracingRole = ETrackStructureRayTracingRole::GroundOrTracksideProp;
     UMaterialInterface* LeafMatOverride = nullptr;
     UMaterialInterface* Slot0MatOverride = nullptr;
     bool bRayTracingOnly = false;

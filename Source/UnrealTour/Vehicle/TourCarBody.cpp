@@ -56,8 +56,8 @@ struct FFinish
 };
 const FFinish Finishes[] = {
 	// Color                     Metal  Rough  Glow   Coat   CoatR  Flake  Carb   Brush  Rubb
-	{{1.f,.44f,.003f},           .36f,  .16f,  0.f,   1.0f,  .016f, .62f,  0.f,   0.f,   0.f},   // Paint: vivid SU7 Ultra Lightning Yellow
-	{{.014f,.016f,.020f},        .16f,  .31f,  0.f,   .55f,  .060f, 0.f,   1.0f,  0.f,   0.f},   // Carbon: satin clear-coated 2x2 twill weave
+	{{1.f,.44f,.003f},           .36f,  .16f,  0.f,   TourVehiclePbr::GlossCoatWeight, TourVehiclePbr::GlossCoatRoughness, .62f,  0.f,   0.f,   0.f},   // Paint: vivid SU7 Ultra Lightning Yellow
+	{{.014f,.016f,.020f},        TourVehiclePbr::AutoclaveCarbonMetallic, TourVehiclePbr::AutoclaveCarbonRoughness, 0.f, TourVehiclePbr::AutoclaveCarbonClearCoat, TourVehiclePbr::AutoclaveCarbonRoughness, 0.f, 1.0f, 0.f, 0.f}, // Carbon: autoclave satin 2x2 twill weave (> Epic 0.36)
 	{{.002f,.0025f,.003f},       0.f,   .88f,  0.f,   0.f,   .18f,  0.f,   0.f,   0.f,   0.f},   // Inlet: deep matte cavity & shutlines
 	{{.028f,.054f,.084f,.96f},    0.f,   0.f,   0.f,   0.f,   .04f,  0.f,   0.f,   0.f,   0.f},   // Glass: glazing tint & opacity
 	{{.92f,.90f,.85f},           .08f,  .26f,  0.f,   .35f,  .06f,  0.f,   0.f,   0.f,   0.f},   // Ivory: crisp plate & livery lettering
@@ -3992,8 +3992,8 @@ void ATourCarBody::SetPaintVariant(const TourVehicleRegistry::FVehiclePaintDescr
 
 		if (bIsRaceLivery)
 		{
-			PaintMaterial->SetScalarParameterValue(TEXT("ClearCoat"), Paint.Coat > 0.f ? Paint.Coat : 0.85f);
-			PaintMaterial->SetScalarParameterValue(TEXT("CoatRoughness"), Paint.CoatRoughness > 0.f ? Paint.CoatRoughness : 0.035f);
+			PaintMaterial->SetScalarParameterValue(TEXT("ClearCoat"), Paint.Coat > 0.f ? Paint.Coat : TourVehiclePbr::RaceVinylCoatWeight);
+			PaintMaterial->SetScalarParameterValue(TEXT("CoatRoughness"), Paint.CoatRoughness > 0.f ? Paint.CoatRoughness : TourVehiclePbr::RaceVinylCoatRoughness);
 		}
 		else
 		{
@@ -4109,8 +4109,8 @@ void ATourCarBody::SetPaintVariant(const FLinearColor& Color, float Metallic, fl
 	Desc.Color = Color;
 	Desc.Metallic = Metallic;
 	Desc.Roughness = Roughness;
-	Desc.Coat = Coat > 0.f ? Coat : (Vehicle().bUsesSplitStaticPackage ? 0.85f : TourCoachwork::Finishes[TourCoachwork::Paint].Coat);
-	Desc.CoatRoughness = Coat > 0.f ? CoatRoughness : (Vehicle().bUsesSplitStaticPackage ? 0.035f : TourCoachwork::Finishes[TourCoachwork::Paint].CoatRoughness);
+	Desc.Coat = Coat > 0.f ? Coat : (Vehicle().bUsesSplitStaticPackage ? TourVehiclePbr::GlossCoatWeight : TourCoachwork::Finishes[TourCoachwork::Paint].Coat);
+	Desc.CoatRoughness = Coat > 0.f ? CoatRoughness : (Vehicle().bUsesSplitStaticPackage ? TourVehiclePbr::GlossCoatRoughness : TourCoachwork::Finishes[TourCoachwork::Paint].CoatRoughness);
 	Desc.FlakeStrength = Vehicle().bUsesSplitStaticPackage ? 0.35f : TourCoachwork::Finishes[TourCoachwork::Paint].Flake;
 	Desc.bShowStripe = !Vehicle().bUsesSplitStaticPackage;
 	if (!Vehicle().bUsesSplitStaticPackage)

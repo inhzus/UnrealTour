@@ -27,6 +27,7 @@ import unreal as u
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from VehicleLodBuilder import configure_gt3_shell_lods
+import VehiclePbrConstants as vpbr
 
 asset_tools = u.AssetToolsHelpers.get_asset_tools()
 assets = u.EditorAssetLibrary
@@ -126,48 +127,43 @@ def build_mirror_material():
     mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
     mat.set_editor_property("two_sided", False)
 
-    # Aluminized automotive first-surface mirror reflectance (~86% with subtle soda-lime glass tint).
+    # Physical automotive aluminized convex side-mirror reflectance (~78-84% after soda-lime glass attenuation).
+    mirror_tint = u.LinearColor(*vpbr.MIRROR_REFLECTANCE_RGB, 1.0)
     tint = expr(
         mat, "VectorParameter", -520, -240,
         parameter_name="MirrorTint",
-        default_value=u.LinearColor(0.84, 0.88, 0.90, 1.0),
+        default_value=mirror_tint,
     )
     metallic = expr(mat, "ScalarParameter", -520, -40, parameter_name="Metallic", default_value=1.0)
     base_rough = expr(mat, "ScalarParameter", -520, 100, parameter_name="BaseRoughness", default_value=0.025)
-    aa_scale = expr(mat, "ScalarParameter", -520, 220, parameter_name="SpecularAAScale", default_value=0.65)
-    norm_ws = expr(mat, "VertexNormalWS", -520, 340)
+    norm_ws = expr(mat, "VertexNormalWS", -520, 260)
 
     r_inputs = []
-    for pname in ("BaseR", "AAScale", "N"):
+    for pname in ("BaseR", "N"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         r_inputs.append(pin)
 
-    # Physically based Tokuyoshi-Kaplanyan geometric Specular AA:
-    # Flat mirror interior pixels have nVar ~= 0 -> crisp BaseRoughness (0.025) for razor-sharp
-    # Epic Lumen HWRT HitLighting reflection; curved edges/distant bevels widen cleanly to avoid flicker.
+    # Shared Tokuyoshi-Kaplanyan (2019) geometric Specular AA (kappa=0.50, tau_max=0.18):
+    # Flat ego mirror interior has nVar ~= 0 -> crisp BaseRoughness (0.025) for Epic Lumen HWRT
+    # HitLighting reflections; distant sub-4-pixel ahead-car mirrors soften naturally without distance hacks.
     rough_aa = expr(
         mat, "Custom", -200, 140,
-        description="Mirror optical roughness + Kaplanyan-Hill geometric Specular AA",
+        description="Mirror optical roughness + Tokuyoshi-Kaplanyan geometric Specular AA",
         inputs=r_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
-        code="""
-float3 nNorm = normalize(N);
-float3 dndu = ddx(nNorm);
-float3 dndv = ddy(nNorm);
-float nVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
-float aaR2 = min(nVar * AAScale, 0.16);
-return clamp(sqrt(saturate(BaseR * BaseR + aaR2)), BaseR, 0.35);
+        code=f"""
+{vpbr.GEOMETRIC_SPECULAR_AA_HLSL}
+return clamp(sqrt(saturate(BaseR * BaseR + aaVar)), BaseR, 0.45);
 """,
     )
     wire(base_rough, rough_aa, "BaseR")
-    wire(aa_scale, rough_aa, "AAScale")
     wire(norm_ws, rough_aa, "N")
 
     output(tint, "BASE_COLOR")
     output(metallic, "METALLIC")
     output(rough_aa, "ROUGHNESS")
-    output(expr(mat, "Constant", -200, -40, r=1.0), "SPECULAR")
+    # Standard dielectric Specular default (0.50; UE ignores Specular when Metallic == 1.0, removing dead Specular = 1.0).
 
     assert assets.save_loaded_asset(mat, False), f"Failed saving {mat_path}"
     u.log(f"[BuildGt3RealMirrors] Saved master material {mat_path}")
@@ -180,10 +176,9 @@ return clamp(sqrt(saturate(BaseR * BaseR + aaR2)), BaseR, 0.35);
             MIRROR_MI_NAME, MIRROR_DEST, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew()
         )
     mat_lib.set_material_instance_parent(mi, mat)
-    mat_lib.set_material_instance_vector_parameter_value(mi, "MirrorTint", u.LinearColor(0.84, 0.88, 0.90, 1.0))
+    mat_lib.set_material_instance_vector_parameter_value(mi, "MirrorTint", mirror_tint)
     mat_lib.set_material_instance_scalar_parameter_value(mi, "Metallic", 1.0)
     mat_lib.set_material_instance_scalar_parameter_value(mi, "BaseRoughness", 0.025)
-    mat_lib.set_material_instance_scalar_parameter_value(mi, "SpecularAAScale", 0.65)
     mat_lib.update_material_instance(mi)
     assert assets.save_loaded_asset(mi, False), f"Failed saving {mi_path}"
     u.log(f"[BuildGt3RealMirrors] Saved material instance {mi_path}")
@@ -352,9 +347,12 @@ def assign_mirror_slot(sub, spec, mirror_mi):
 
 
 def main():
+    mirror_mi = build_mirror_material()
+    if os.getenv("MIRROR_MATERIAL_ONLY") == "1":
+        u.log("[BuildGt3RealMirrors] MIRROR_MATERIAL_ONLY=1: rebuilt M_Gt3Mirror & MI_Gt3Mirror only.")
+        return
     sub = u.get_editor_subsystem(u.StaticMeshEditorSubsystem)
     assert sub is not None, "StaticMeshEditorSubsystem unavailable; run with -ExecutePythonScript="
-    mirror_mi = build_mirror_material()
     only = {s.strip().lower() for s in os.getenv("MIRROR_CARS", "").split(",") if s.strip()}
     for spec in CAR_SPECS:
         if only and spec["name"].lower() not in only:

@@ -20,6 +20,7 @@ import unreal as u
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import VehicleMicroFlakeHelper as vflake
+import VehiclePbrConstants as vpbr
 import VehicleWetnessHelper as vwet
 
 lib = u.MaterialEditingLibrary
@@ -70,7 +71,7 @@ paint = expression("VectorParameter", -1450, -560, parameter_name="Color", defau
 metallic = scalar("Metallic", 0.35, -1450, -380)
 roughness = scalar("Roughness", 0.24, -1450, -260)
 lacquer = scalar("Lacquer", 0.0, -1450, -140)
-coat_rough_param = scalar("CoatRoughness", 0.038, -1450, -20)
+coat_rough_param = scalar("CoatRoughness", vpbr.GLOSS_COAT_ROUGHNESS, -1450, -20)
 glow_param = scalar("Glow", 0.0, -1450, 120)
 
 # New procedural automotive craft parameters (safe 0.0 defaults)
@@ -272,67 +273,62 @@ output(base_color, "BASE_COLOR")
 # authored metallic value.
 paint_mask = custom(-820, -420, "Automotive paint mask",
                     "return saturate(Flake * 2.0);", 1, Flake=flake_strength)
-output(custom(-380, -440, "Metallic base with lacquer reflection boost", """
-return clamp(Metal + PaintMask * Coat * 0.24, 0.0, 0.95);
-""", 1, Metal=metallic, PaintMask=paint_mask, Coat=coat), "METALLIC")
+output(custom(-380, -440, "Metallic base with lacquer reflection boost & dielectric autoclave carbon", f"""
+float paintMetal = clamp(Metal + PaintMask * Coat * 0.24, 0.0, 0.95);
+return lerp(paintMetal, {vpbr.AUTOCLAVE_CARBON_METALLIC:.2f}, saturate(Carbon));
+""", 1, Metal=metallic, PaintMask=paint_mask, Coat=coat, Carbon=carbon_weave), "METALLIC")
 
-# Clear-coat dielectric specular (urethane IOR ~1.56 on lacquered finishes, low dielectric on rubber/inlets)
-specular = custom(
-    -380, -340, "Clear coat dielectric specular",
-    "return lerp(lerp(0.42, 0.28, Rubber), 0.65, Coat);",
-    1, Coat=coat, Rubber=rubber_grain,
-)
-output(specular, "SPECULAR")
+# Standard dielectric Fresnel law (IOR 1.50 -> F0 = 0.04 -> UE default Specular = 0.50; zero 0.65 boost).
 
-# Kaplanyan-Hill screen-space geometric Specular AA variance (0 on flat body panels & Showroom hero paint)
+# Shared Tokuyoshi-Kaplanyan (2019) screen-space geometric Specular AA variance (kappa=0.50, tau_max=0.18)
 spec_aa_var = custom(
-    -760, -200, "Kaplanyan-Hill geometric Specular AA variance", """
-float3 nNorm = normalize(N);
-float3 dndu = ddx(nNorm);
-float3 dndv = ddy(nNorm);
-float nVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
-return min(nVar * 0.45, 0.16);
-""",
+    -760, -200, "Tokuyoshi-Kaplanyan geometric Specular AA variance",
+    vpbr.GEOMETRIC_SPECULAR_AA_EXPR_HLSL,
     1, N=normal_ws,
 )
 
-# Dual-lobe base roughness + procedural weave/brush/rubber roughness modulation + M2 wetness + Specular AA
+# Dual-lobe base roughness + AutoclaveSatinCarbon + physical water-film wetness + unified Specular AA
 base_rough = custom(
-    -380, -200, "Dual-lobe base roughness + M2 wetness + Specular AA", """
+    -380, -200, "Dual-lobe base roughness + AutoclaveSatinCarbon + M2 wetness + Specular AA", f"""
+float cMask = saturate(Carbon);
 float paintBase = clamp(Rough * (1.0 - 0.62 * PaintMask), 0.055, 0.34);
 float r = lerp(Rough, paintBase, Coat * 0.85 * saturate(1.0 - max(0.0, Metal - 0.72) * 3.5));
 r = clamp(r + Detail.y, 0.04, 0.96);
+r = lerp(r, clamp({vpbr.AUTOCLAVE_CARBON_ROUGHNESS:.2f} + Detail.y, {vpbr.AUTOCLAVE_CARBON_MIN_ROUGHNESS:.2f}, {vpbr.AUTOCLAVE_CARBON_MAX_ROUGHNESS:.2f}), cMask);
 if (Wet.w > 1e-4 && Glow < 0.5)
-{
-    float wetMinR = lerp(lerp(0.14, 0.055, Wet.z), 0.24, saturate(Rubber));
-    r = lerp(r, min(r, wetMinR), Wet.w * 0.70);
-}
+{{
+    float wetCoverage = saturate(Wet.w * (1.0 - cMask * 0.5));
+    float targetWaterR = {vpbr.WATER_FILM_TARGET_ROUGHNESS:.2f};
+    float substrateFloor = max(lerp(targetWaterR, {vpbr.AUTOCLAVE_CARBON_WET_MIN_ROUGHNESS:.2f}, cMask), saturate(Rubber) * 0.24);
+    r = lerp(r, max(substrateFloor, min(r, lerp(0.16, targetWaterR, Wet.z))), wetCoverage);
+}}
 if (Grime > 1e-4 && Glow < 0.5)
-{
+{{
     float lowZone = 1.0 - smoothstep(14.0, 52.0, LP.z);
     float rearWake = smoothstep(-85.0, -185.0, LP.x) * (1.0 - smoothstep(42.0, 74.0, LP.z));
     r = clamp(r + max(lowZone, rearWake * 0.80) * saturate(Grime) * 0.18, 0.04, 0.96);
-}
+}}
 if (Dust > 1e-4 && Brushed > 0.05 && Glow < 0.5)
-{
+{{
     r = clamp(r + saturate(Dust) * 0.14, 0.04, 0.96);
-}
+}}
 if (BlurA > 1e-3 && Brushed > 0.05 && GlowEnable < 0.5 && Glow < 0.5)
-{
+{{
     float rad = length(LP.xz);
     float spokeMask = smoothstep(7.5, 10.5, rad) * (1.0 - smoothstep(23.0, 25.6, rad)) * smoothstep(3.2, 7.2, abs(LP.y));
     r = lerp(r, max(r, 0.80), saturate(BlurA) * spokeMask);
-}
+}}
 return sqrt(saturate(r * r + SpecAA));
 """,
     1, Rough=roughness, Coat=coat, Metal=metallic, PaintMask=paint_mask, Detail=surface_detail, SpecAA=spec_aa_var,
     Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param, LP=local_pos, Grime=stint_grime, Dust=brake_dust, Brushed=brushed_metal,
-    BlurA=blur_alpha, GlowEnable=brake_disc_glow_enable,
+    BlurA=blur_alpha, GlowEnable=brake_disc_glow_enable, Carbon=carbon_weave,
 )
 output(base_rough, "ROUGHNESS")
 
 # Visuals 3.0 Wave 2 Dual-Normal ClearCoat:
 #  - Top coat MP_NORMAL: ultra-smooth urethane clearcoat + subtle micro-orange-peel + tangent-space wet droplets.
+#  - Single-lobe AutoclaveSatinCarbon, brushed metal & rubber route their micro-normal directly onto top layer.
 #  - Bottom coat ClearCoatNormalCustomOutput: 2x2 twill carbon weave + mip-filtered metallic micro-flake + brushed CNC.
 top_coat_normal = custom(
     -380, 280, "Visuals 3.0 Top urethane clearcoat normal + tangent-space wet droplets", """
@@ -345,8 +341,8 @@ if (Flake > 0.01)
     nx += Flake * sin(pPeel.x * 3.4 + cos(pPeel.y * 2.9)) * 0.0012;
     ny += Flake * cos(pPeel.y * 3.7 - sin(pPeel.x * 2.6)) * 0.0012;
 }
-// Non-clearcoat brushed/rubber keep their surface normal directly on top layer
-float noCoat = 1.0 - smoothstep(0.05, 0.35, Coat);
+// Non-clearcoat brushed/rubber & single-lobe AutoclaveSatinCarbon keep their surface normal on top layer
+float noCoat = max(1.0 - smoothstep(0.05, 0.35, Coat), saturate(Carbon));
 nx += Detail.z * noCoat;
 ny += Detail.w * noCoat;
 if (Wet.w > 1e-4 && Rubber < 0.5 && Glow < 0.5)
@@ -356,7 +352,7 @@ if (Wet.w > 1e-4 && Rubber < 0.5 && Glow < 0.5)
 }
 return normalize(float3(nx, ny, 1.0));
 """,
-    3, LP=local_pos, LN=local_normal, Flake=flake_strength, Coat=coat, Detail=surface_detail, Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
+    3, LP=local_pos, LN=local_normal, Flake=flake_strength, Coat=coat, Carbon=carbon_weave, Detail=surface_detail, Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
 )
 output(top_coat_normal, "NORMAL")
 
@@ -369,27 +365,32 @@ return normalize(float3(Detail.z, Detail.w, 1.0));
 vflake.wire_clearcoat_bottom_normal(mat, bottom_coat_normal, -120, 440)
 
 wet_coat = custom(
-    -680, -100, "Clear coat weight + M2 wet water film", """
-if (Wet.w <= 1e-4 || Rubber > 0.5 || Glow > 0.5) return Coat;
-return lerp(Coat, max(Coat, 0.92), Wet.w * 0.85);
+    -680, -100, "Clear coat weight + AutoclaveSatinCarbon + M2 wet water film", f"""
+float cMask = saturate(Carbon);
+float baseCoat = lerp(Coat, {vpbr.AUTOCLAVE_CARBON_CLEAR_COAT:.2f}, cMask);
+if (Wet.w <= 1e-4 || Rubber > 0.5 || Glow > 0.5) return baseCoat;
+float wetCoverage = saturate(Wet.w * (1.0 - cMask * 0.5));
+return lerp(baseCoat, max(baseCoat, 1.0 - cMask), wetCoverage);
 """,
-    1, Coat=coat, Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
+    1, Coat=coat, Carbon=carbon_weave, Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
 )
 output(wet_coat, "CUSTOM_DATA0")
 
-# Crisp glossy clear-coat roughness on paint/piano-black (100% mirror-glossy Lightning Yellow);
-# calm satin clearcoat (~0.19) on woven carbon aero + M2 wet clearcoat gloss + Kaplanyan-Hill Specular AA.
+# Physical automotive clearcoat roughness + AutoclaveSatinCarbon (0.40 > Epic 0.36) + M2 water film + unified Specular AA.
 coat_rough = custom(
-    -380, -20, "Adaptive clear coat roughness + M2 wetness + Specular AA", """
+    -380, -20, "Adaptive clear coat roughness + AutoclaveSatinCarbon + M2 wetness + Specular AA", f"""
+float cMask = saturate(Carbon);
 float baseCoatR = lerp(0.16, CoatRough, smoothstep(0.1, 0.95, Coat));
-float cr = lerp(baseCoatR, clamp(max(baseCoatR, 0.19), 0.18, 0.22), saturate(Carbon));
+float cr = lerp(baseCoatR, {vpbr.AUTOCLAVE_CARBON_ROUGHNESS:.2f}, cMask);
 if (Wet.w > 1e-4 && Rubber < 0.5 && Glow < 0.5)
-{
-    float targetCR = lerp(0.048, 0.016, Wet.z);
-    cr = lerp(cr, min(cr, targetCR), Wet.w * 0.90);
-}
-cr = clamp(cr, 0.010, 0.40);
-return sqrt(saturate(cr * cr + SpecAA * 0.85));
+{{
+    float wetCoverage = saturate(Wet.w * (1.0 - cMask * 0.5));
+    float targetWaterR = {vpbr.WATER_FILM_TARGET_ROUGHNESS:.2f};
+    float substrateFloor = lerp(targetWaterR, {vpbr.AUTOCLAVE_CARBON_WET_MIN_ROUGHNESS:.2f}, cMask);
+    cr = lerp(cr, max(substrateFloor, min(cr, targetWaterR)), wetCoverage);
+}}
+cr = clamp(cr, {vpbr.WATER_FILM_TARGET_ROUGHNESS:.2f}, {vpbr.AUTOCLAVE_CARBON_MAX_ROUGHNESS:.2f});
+return sqrt(saturate(cr * cr + SpecAA));
 """,
     1, CoatRough=coat_rough_param, Coat=coat, Carbon=carbon_weave, SpecAA=spec_aa_var,
     Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,

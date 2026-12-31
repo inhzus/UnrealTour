@@ -30,6 +30,47 @@ namespace TourVehicleRegistry
         Car.StaticFrontShare = Car.RearAxleM / Car.WheelbaseM;
     }
 
+    static FVehiclePaintDescriptor MakePaint(
+        const TCHAR* Id,
+        const TCHAR* Name,
+        const TCHAR* NameZh,
+        ELiveryKind Kind,
+        const FLinearColor& Color,
+        const FLinearColor& AccentColor,
+        float Metallic,
+        float Roughness,
+        ETourPaintFinishClass FinishClass,
+        float FlakeStrength,
+        bool bShowStripe,
+        bool bUniqueOnGrid,
+        uint8 HueBucket,
+        const TCHAR* BodyBaseColorPath = nullptr,
+        const TCHAR* GlassBaseColorPath = nullptr,
+        const FLinearColor& CaliperColor = FLinearColor(-1.f, -1.f, -1.f, 0.f))
+    {
+        const TourVehiclePbr::FTourPaintFinishSpec Finish = TourVehiclePbr::ResolveFinishSpec(FinishClass);
+        FVehiclePaintDescriptor Desc;
+        Desc.Id = Id;
+        Desc.Name = Name;
+        Desc.NameZh = NameZh;
+        Desc.Kind = Kind;
+        Desc.Color = Color;
+        Desc.AccentColor = AccentColor;
+        Desc.Metallic = Metallic;
+        Desc.Roughness = Roughness;
+        Desc.Coat = Finish.Coat;
+        Desc.CoatRoughness = Finish.CoatRoughness;
+        Desc.FlakeStrength = FlakeStrength;
+        Desc.bShowStripe = bShowStripe;
+        Desc.bUniqueOnGrid = bUniqueOnGrid;
+        Desc.HueBucket = HueBucket;
+        Desc.BodyBaseColorPath = BodyBaseColorPath;
+        Desc.GlassBaseColorPath = GlassBaseColorPath;
+        Desc.CaliperColor = CaliperColor;
+        Desc.FinishClass = FinishClass;
+        return Desc;
+    }
+
     static FVehicleEntry MakeSu7Entry()
     {
         FVehicleEntry Su7;
@@ -80,14 +121,14 @@ namespace TourVehicleRegistry
 
         Su7.Aliases = {TEXT("ULTRA"), TEXT("SU7_ULTRA"), TEXT("XIAOMI")};
         Su7.Paints = {
-            // Wave B Option 2: 7 curated Xiaomi SU7 Ultra looks (0 bytes new textures: stripe-delete + custom stripe + curated calipers).
-            {TEXT("lightning-yellow"),   TEXT("Lightning Yellow"),    TEXT("\u95EA\u7535\u9EC4 \u00B7 \u7ECF\u5178\u62C9\u82B1"), ELiveryKind::MinimalistStripe, FLinearColor(1.00f, 0.44f, 0.003f),  FLinearColor(0.11f, 0.115f, 0.125f), 0.36f, 0.16f, 1.00f, 0.016f, 0.62f, true,  false, 3, nullptr, nullptr, FLinearColor(1.00f, 0.47f, 0.016f, 1.f)},
-            {TEXT("verdant-emerald"),    TEXT("Parrot Green"),        TEXT("\u9E66\u9E49\u7EFF \u00B7 \u51C0\u7248"),             ELiveryKind::FactoryPaint,     FLinearColor(0.006f, 0.125f, 0.072f), FLinearColor(0.76f, 0.62f, 0.24f),   0.72f, 0.18f, 1.00f, 0.016f, 0.64f, false, false, 4, nullptr, nullptr, FLinearColor(0.76f, 0.62f, 0.24f, 1.f)},
-            {TEXT("obsidian-gold"),      TEXT("Obsidian Black Gold"), TEXT("\u66DC\u77F3\u9ED1 \u00B7 \u938F\u91D1\u7248"),       ELiveryKind::MinimalistStripe, FLinearColor(0.014f, 0.016f, 0.022f), FLinearColor(0.68f, 0.50f, 0.16f),   0.62f, 0.13f, 1.00f, 0.016f, 0.45f, true,  false, 0, nullptr, nullptr, FLinearColor(0.72f, 0.54f, 0.18f, 1.f)},
-            {TEXT("pearl-white-track"),  TEXT("Pearl White Track"),   TEXT("\u73CD\u73E0\u767D \u00B7 \u8D5B\u9053\u7248"),       ELiveryKind::MinimalistStripe, FLinearColor(0.86f, 0.86f, 0.83f),   FLinearColor(0.022f, 0.024f, 0.028f), 0.22f, 0.17f, 1.00f, 0.016f, 0.42f, true,  false, 0, nullptr, nullptr, FLinearColor(0.68f, 0.016f, 0.012f, 1.f)},
-            {TEXT("space-silver-clean"), TEXT("Space Silver"),        TEXT("\u592A\u7A7A\u94F6 \u00B7 \u51C0\u7248"),             ELiveryKind::FactoryPaint,     FLinearColor(0.44f, 0.47f, 0.52f),   FLinearColor(0.68f, 0.016f, 0.012f), 0.86f, 0.19f, 1.00f, 0.016f, 0.65f, false, false, 0, nullptr, nullptr, FLinearColor(0.68f, 0.016f, 0.012f, 1.f)},
-            {TEXT("rosso-corsa-clean"),  TEXT("Rosso Corsa"),         TEXT("\u7ADE\u901F\u7EA2 \u00B7 \u51C0\u7248"),             ELiveryKind::FactoryPaint,     FLinearColor(0.58f, 0.010f, 0.007f), FLinearColor(1.00f, 0.47f, 0.016f),  0.16f, 0.14f, 1.00f, 0.014f, 0.32f, false, false, 1, nullptr, nullptr, FLinearColor(1.00f, 0.47f, 0.016f, 1.f)},
-            {TEXT("titanium-satin"),     TEXT("Titanium Satin"),      TEXT("\u949B\u91D1\u54D1\u5149"),                           ELiveryKind::FactoryPaint,     FLinearColor(0.17f, 0.18f, 0.21f),   FLinearColor(0.95f, 0.26f, 0.012f),  0.72f, 0.38f, 0.30f, 0.260f, 0.20f, false, false, 0, nullptr, nullptr, FLinearColor(0.95f, 0.26f, 0.012f, 1.f)},
+            // Wave B Option 2 + Item 630 PBR Contract: 7 curated Xiaomi SU7 Ultra looks via ETourPaintFinishClass.
+            MakePaint(TEXT("lightning-yellow"),   TEXT("Lightning Yellow"),    TEXT("\u95EA\u7535\u9EC4 \u00B7 \u7ECF\u5178\u62C9\u82B1"), ELiveryKind::MinimalistStripe, FLinearColor(1.00f, 0.44f, 0.003f),  FLinearColor(0.11f, 0.115f, 0.125f), 0.36f, 0.16f, ETourPaintFinishClass::GlossClearCoat, 0.62f, true,  false, 3, nullptr, nullptr, FLinearColor(1.00f, 0.47f, 0.016f, 1.f)),
+            MakePaint(TEXT("verdant-emerald"),    TEXT("Parrot Green"),        TEXT("\u9E66\u9E49\u7EFF \u00B7 \u51C0\u7248"),             ELiveryKind::FactoryPaint,     FLinearColor(0.006f, 0.125f, 0.072f), FLinearColor(0.76f, 0.62f, 0.24f),   0.72f, 0.18f, ETourPaintFinishClass::GlossClearCoat, 0.64f, false, false, 4, nullptr, nullptr, FLinearColor(0.76f, 0.62f, 0.24f, 1.f)),
+            MakePaint(TEXT("obsidian-gold"),      TEXT("Obsidian Black Gold"), TEXT("\u66DC\u77F3\u9ED1 \u00B7 \u938F\u91D1\u7248"),       ELiveryKind::MinimalistStripe, FLinearColor(0.014f, 0.016f, 0.022f), FLinearColor(0.68f, 0.50f, 0.16f),   0.62f, 0.13f, ETourPaintFinishClass::GlossClearCoat, 0.45f, true,  false, 0, nullptr, nullptr, FLinearColor(0.72f, 0.54f, 0.18f, 1.f)),
+            MakePaint(TEXT("pearl-white-track"),  TEXT("Pearl White Track"),   TEXT("\u73CD\u73E0\u767D \u00B7 \u8D5B\u9053\u7248"),       ELiveryKind::MinimalistStripe, FLinearColor(0.86f, 0.86f, 0.83f),   FLinearColor(0.022f, 0.024f, 0.028f), 0.22f, 0.17f, ETourPaintFinishClass::GlossClearCoat, 0.42f, true,  false, 0, nullptr, nullptr, FLinearColor(0.68f, 0.016f, 0.012f, 1.f)),
+            MakePaint(TEXT("space-silver-clean"), TEXT("Space Silver"),        TEXT("\u592A\u7A7A\u94F6 \u00B7 \u51C0\u7248"),             ELiveryKind::FactoryPaint,     FLinearColor(0.44f, 0.47f, 0.52f),   FLinearColor(0.68f, 0.016f, 0.012f), 0.86f, 0.19f, ETourPaintFinishClass::GlossClearCoat, 0.65f, false, false, 0, nullptr, nullptr, FLinearColor(0.68f, 0.016f, 0.012f, 1.f)),
+            MakePaint(TEXT("rosso-corsa-clean"),  TEXT("Rosso Corsa"),         TEXT("\u7ADE\u901F\u7EA2 \u00B7 \u51C0\u7248"),             ELiveryKind::FactoryPaint,     FLinearColor(0.58f, 0.010f, 0.007f), FLinearColor(1.00f, 0.47f, 0.016f),  0.16f, 0.14f, ETourPaintFinishClass::GlossClearCoat, 0.32f, false, false, 1, nullptr, nullptr, FLinearColor(1.00f, 0.47f, 0.016f, 1.f)),
+            MakePaint(TEXT("titanium-satin"),     TEXT("Titanium Satin"),      TEXT("\u949B\u91D1\u54D1\u5149"),                           ELiveryKind::FactoryPaint,     FLinearColor(0.17f, 0.18f, 0.21f),   FLinearColor(0.95f, 0.26f, 0.012f),  0.72f, 0.38f, ETourPaintFinishClass::SatinMagno,     0.20f, false, false, 0, nullptr, nullptr, FLinearColor(0.95f, 0.26f, 0.012f, 1.f)),
         };
         Su7.PreferredAiPaintOrder = {
             TEXT("verdant-emerald"), TEXT("rosso-corsa-clean"), TEXT("pearl-white-track"),
@@ -192,13 +233,13 @@ namespace TourVehicleRegistry
         Gt3.Aliases = {TEXT("HURACAN"), TEXT("HURACAN_GT3"), TEXT("LAMBORGHINI"),
             TEXT("LAMBO"), TEXT("LAMBORGHINI_HURACAN_GT3")};
         Gt3.Paints = {
-            // Wave B Option 2: Hero Iron Dames #83 + 5 clean UV0 PaintMask Lamborghini finishes (6 looks).
-            {TEXT("iron-dames-83"),    TEXT("Iron Dames #83"),       TEXT("Iron Dames #83"),                                     ELiveryKind::RaceLivery,       FLinearColor(0.86f, 0.14f, 0.42f),   FLinearColor(0.04f, 0.04f, 0.05f),   0.30f, 0.18f, 0.85f, 0.035f, 0.25f, false, true,  6},
-            {TEXT("grigio-titans"),    TEXT("Grigio Titans Matte"),  TEXT("\u6CF0\u5766\u54D1\u5149\u7070"),                     ELiveryKind::FactoryPaint,     FLinearColor(0.16f, 0.165f, 0.18f),  FLinearColor(0.03f, 0.03f, 0.035f),  0.68f, 0.40f, 0.28f, 0.260f, 0.20f, false, false, 0},
-            {TEXT("arancio-borealis"), TEXT("Arancio Borealis"),     TEXT("\u6781\u5149\u6A59"),                                 ELiveryKind::FactoryPaint,     FLinearColor(0.94f, 0.18f, 0.008f),  FLinearColor(0.02f, 0.02f, 0.024f),  0.38f, 0.17f, 0.92f, 0.026f, 0.58f, false, false, 2},
-            {TEXT("bianco-tricolore"), TEXT("Bianco Tricolore"),     TEXT("\u7EAF\u767D \u00B7 \u610F\u5F0F\u4E09\u8272"),       ELiveryKind::MinimalistStripe, FLinearColor(0.84f, 0.85f, 0.82f),   FLinearColor(0.014f, 0.36f, 0.11f),  0.22f, 0.17f, 0.90f, 0.028f, 0.38f, true,  false, 0},
-            {TEXT("blu-cepheus"),      TEXT("Blu Cepheus"),          TEXT("\u4ED9\u738B\u84DD"),                                 ELiveryKind::FactoryPaint,     FLinearColor(0.014f, 0.16f, 0.62f),  FLinearColor(0.02f, 0.02f, 0.025f),  0.58f, 0.18f, 0.92f, 0.026f, 0.60f, false, false, 5},
-            {TEXT("nero-nemesis"),     TEXT("Nero Nemesis Satin"),   TEXT("\u590D\u4EC7\u5973\u795E\u54D1\u5149\u9ED1"),         ELiveryKind::MinimalistStripe, FLinearColor(0.022f, 0.024f, 0.028f), FLinearColor(0.68f, 0.48f, 0.12f),  0.45f, 0.38f, 0.28f, 0.260f, 0.18f, true,  false, 0},
+            // Wave B Option 2 + Item 630 PBR Contract: Hero Iron Dames #83 + 5 clean UV0 PaintMask Lamborghini finishes.
+            MakePaint(TEXT("iron-dames-83"),    TEXT("Iron Dames #83"),       TEXT("Iron Dames #83"),                                     ELiveryKind::RaceLivery,       FLinearColor(0.86f, 0.14f, 0.42f),   FLinearColor(0.04f, 0.04f, 0.05f),   0.30f, 0.18f, ETourPaintFinishClass::RaceVinylGloss, 0.25f, false, true,  6),
+            MakePaint(TEXT("grigio-titans"),    TEXT("Grigio Titans Matte"),  TEXT("\u6CF0\u5766\u54D1\u5149\u7070"),                     ELiveryKind::FactoryPaint,     FLinearColor(0.16f, 0.165f, 0.18f),  FLinearColor(0.03f, 0.03f, 0.035f),  0.68f, 0.40f, ETourPaintFinishClass::SatinMagno,     0.20f, false, false, 0),
+            MakePaint(TEXT("arancio-borealis"), TEXT("Arancio Borealis"),     TEXT("\u6781\u5149\u6A59"),                                 ELiveryKind::FactoryPaint,     FLinearColor(0.94f, 0.18f, 0.008f),  FLinearColor(0.02f, 0.02f, 0.024f),  0.38f, 0.17f, ETourPaintFinishClass::GlossClearCoat, 0.58f, false, false, 2),
+            MakePaint(TEXT("bianco-tricolore"), TEXT("Bianco Tricolore"),     TEXT("\u7EAF\u767D \u00B7 \u610F\u5F0F\u4E09\u8272"),       ELiveryKind::MinimalistStripe, FLinearColor(0.84f, 0.85f, 0.82f),   FLinearColor(0.014f, 0.36f, 0.11f),  0.22f, 0.17f, ETourPaintFinishClass::GlossClearCoat, 0.38f, true,  false, 0),
+            MakePaint(TEXT("blu-cepheus"),      TEXT("Blu Cepheus"),          TEXT("\u4ED9\u738B\u84DD"),                                 ELiveryKind::FactoryPaint,     FLinearColor(0.014f, 0.16f, 0.62f),  FLinearColor(0.02f, 0.02f, 0.025f),  0.58f, 0.18f, ETourPaintFinishClass::GlossClearCoat, 0.60f, false, false, 5),
+            MakePaint(TEXT("nero-nemesis"),     TEXT("Nero Nemesis Satin"),   TEXT("\u590D\u4EC7\u5973\u795E\u54D1\u5149\u9ED1"),         ELiveryKind::MinimalistStripe, FLinearColor(0.022f, 0.024f, 0.028f), FLinearColor(0.68f, 0.48f, 0.12f),  0.45f, 0.38f, ETourPaintFinishClass::SatinMagno,     0.18f, true,  false, 0),
         };
         Gt3.PreferredAiPaintOrder = {
             TEXT("arancio-borealis"), TEXT("blu-cepheus"), TEXT("iron-dames-83"),
@@ -312,12 +353,12 @@ namespace TourVehicleRegistry
             TEXT("992_GT3_R"), TEXT("GT3R"), TEXT("GT3_R"), TEXT("REXY")
         };
         P992.Paints = {
-            // Wave B Option 2: Hero AO Racing #80 Rexy + 4 clean UV0 PaintMask Porsche factory finishes (5 looks).
-            {TEXT("rexy-80"),        TEXT("AO Racing #80 Rexy"),  TEXT("AO Racing #80 Rexy"),                               ELiveryKind::RaceLivery,       FLinearColor(0.02f, 0.48f, 0.14f),   FLinearColor(0.92f, 0.92f, 0.90f),   0.24f, 0.18f, 0.85f, 0.035f, 0.20f, false, true,  4},
-            {TEXT("gt-silver"),      TEXT("GT Silver Metallic"),  TEXT("GT \u94F6"),                                        ELiveryKind::FactoryPaint,     FLinearColor(0.46f, 0.48f, 0.52f),   FLinearColor(0.04f, 0.04f, 0.05f),   0.84f, 0.18f, 0.92f, 0.025f, 0.64f, false, false, 0},
-            {TEXT("guards-red"),     TEXT("Guards Red"),          TEXT("\u536B\u58EB\u7EA2"),                               ELiveryKind::FactoryPaint,     FLinearColor(0.62f, 0.016f, 0.010f), FLinearColor(0.03f, 0.03f, 0.035f),  0.12f, 0.15f, 0.94f, 0.022f, 0.08f, false, false, 1},
-            {TEXT("shark-blue"),     TEXT("Shark Blue"),          TEXT("\u9CA8\u9C7C\u84DD"),                               ELiveryKind::FactoryPaint,     FLinearColor(0.012f, 0.22f, 0.72f),  FLinearColor(0.03f, 0.03f, 0.035f),  0.24f, 0.16f, 0.92f, 0.025f, 0.30f, false, false, 5},
-            {TEXT("chalk-heritage"), TEXT("Chalk Motorsport"),    TEXT("\u54D1\u7070 \u00B7 \u8D5B\u9053\u6761\u7EB9"),     ELiveryKind::MinimalistStripe, FLinearColor(0.56f, 0.55f, 0.51f),   FLinearColor(0.024f, 0.026f, 0.030f), 0.14f, 0.18f, 0.88f, 0.032f, 0.12f, true,  false, 0},
+            // Wave B Option 2 + Item 630 PBR Contract: Hero AO Racing #80 Rexy + 4 clean UV0 PaintMask Porsche finishes.
+            MakePaint(TEXT("rexy-80"),        TEXT("AO Racing #80 Rexy"),  TEXT("AO Racing #80 Rexy"),                               ELiveryKind::RaceLivery,       FLinearColor(0.02f, 0.48f, 0.14f),   FLinearColor(0.92f, 0.92f, 0.90f),   0.24f, 0.18f, ETourPaintFinishClass::RaceVinylGloss, 0.20f, false, true,  4),
+            MakePaint(TEXT("gt-silver"),      TEXT("GT Silver Metallic"),  TEXT("GT \u94F6"),                                        ELiveryKind::FactoryPaint,     FLinearColor(0.46f, 0.48f, 0.52f),   FLinearColor(0.04f, 0.04f, 0.05f),   0.84f, 0.18f, ETourPaintFinishClass::GlossClearCoat, 0.64f, false, false, 0),
+            MakePaint(TEXT("guards-red"),     TEXT("Guards Red"),          TEXT("\u536B\u58EB\u7EA2"),                               ELiveryKind::FactoryPaint,     FLinearColor(0.62f, 0.016f, 0.010f), FLinearColor(0.03f, 0.03f, 0.035f),  0.12f, 0.15f, ETourPaintFinishClass::GlossClearCoat, 0.08f, false, false, 1),
+            MakePaint(TEXT("shark-blue"),     TEXT("Shark Blue"),          TEXT("\u9CA8\u9C7C\u84DD"),                               ELiveryKind::FactoryPaint,     FLinearColor(0.012f, 0.22f, 0.72f),  FLinearColor(0.03f, 0.03f, 0.035f),  0.24f, 0.16f, ETourPaintFinishClass::GlossClearCoat, 0.30f, false, false, 5),
+            MakePaint(TEXT("chalk-heritage"), TEXT("Chalk Motorsport"),    TEXT("\u54D1\u7070 \u00B7 \u8D5B\u9053\u6761\u7EB9"),     ELiveryKind::MinimalistStripe, FLinearColor(0.56f, 0.55f, 0.51f),   FLinearColor(0.024f, 0.026f, 0.030f), 0.14f, 0.18f, ETourPaintFinishClass::GlossClearCoat, 0.12f, true,  false, 0),
         };
         P992.PreferredAiPaintOrder = {
             TEXT("guards-red"), TEXT("shark-blue"), TEXT("gt-silver"),
@@ -433,13 +474,13 @@ namespace TourVehicleRegistry
             TEXT("MERC"), TEXT("REDBULL_AMG")
         };
         Amg.Paints = {
-            // Wave B Option 2: Hero satin-matte Red Bull #3 + 5 clean UV0 PaintMask AMG finishes (6 looks).
-            {TEXT("red-bull-3"),       TEXT("Red Bull #3"),            TEXT("Red Bull #3"),                                     ELiveryKind::RaceLivery,       FLinearColor(0.03f, 0.14f, 0.56f),   FLinearColor(0.86f, 0.08f, 0.14f),   0.28f, 0.24f, 0.28f, 0.250f, 0.10f, false, true,  5},
-            {TEXT("green-hell-magno"), TEXT("Green Hell Magno"),       TEXT("\u7EFF\u5730\u72F1\u54D1\u5149\u7EFF"),            ELiveryKind::FactoryPaint,     FLinearColor(0.018f, 0.38f, 0.095f), FLinearColor(0.02f, 0.02f, 0.025f),  0.54f, 0.36f, 0.30f, 0.250f, 0.35f, false, false, 4},
-            {TEXT("selenite-magno"),   TEXT("Selenite Grey Magno"),    TEXT("\u7852\u94F6\u54D1\u5149\u7070"),                  ELiveryKind::MinimalistStripe, FLinearColor(0.24f, 0.26f, 0.29f),   FLinearColor(0.94f, 0.58f, 0.012f),  0.74f, 0.36f, 0.30f, 0.250f, 0.32f, true,  false, 0},
-            {TEXT("solarbeam-yellow"), TEXT("Solarbeam Yellow"),       TEXT("\u6674\u5149\u9EC4"),                              ELiveryKind::FactoryPaint,     FLinearColor(0.96f, 0.52f, 0.008f),  FLinearColor(0.02f, 0.02f, 0.025f),  0.38f, 0.16f, 0.94f, 0.024f, 0.62f, false, false, 3},
-            {TEXT("polar-white-amg"),  TEXT("Polar White Motorsport"), TEXT("\u6781\u5730\u767D \u00B7 AMG \u6761\u7EB9"),      ELiveryKind::MinimalistStripe, FLinearColor(0.85f, 0.86f, 0.84f),   FLinearColor(0.028f, 0.030f, 0.035f), 0.16f, 0.17f, 0.90f, 0.028f, 0.24f, true,  false, 0},
-            {TEXT("obsidian-carbon"),  TEXT("Obsidian Black"),         TEXT("\u66DC\u77F3\u9ED1"),                              ELiveryKind::FactoryPaint,     FLinearColor(0.015f, 0.017f, 0.022f), FLinearColor(0.02f, 0.02f, 0.025f), 0.62f, 0.14f, 0.94f, 0.022f, 0.45f, false, false, 0},
+            // Wave B Option 2 + Item 630 PBR Contract: Hero satin-matte Red Bull #3 + 5 clean UV0 PaintMask AMG finishes.
+            MakePaint(TEXT("red-bull-3"),       TEXT("Red Bull #3"),            TEXT("Red Bull #3"),                                     ELiveryKind::RaceLivery,       FLinearColor(0.03f, 0.14f, 0.56f),   FLinearColor(0.86f, 0.08f, 0.14f),   0.28f, 0.24f, ETourPaintFinishClass::SatinMagno,     0.10f, false, true,  5),
+            MakePaint(TEXT("green-hell-magno"), TEXT("Green Hell Magno"),       TEXT("\u7EFF\u5730\u72F1\u54D1\u5149\u7EFF"),            ELiveryKind::FactoryPaint,     FLinearColor(0.018f, 0.38f, 0.095f), FLinearColor(0.02f, 0.02f, 0.025f),  0.54f, 0.36f, ETourPaintFinishClass::SatinMagno,     0.35f, false, false, 4),
+            MakePaint(TEXT("selenite-magno"),   TEXT("Selenite Grey Magno"),    TEXT("\u7852\u94F6\u54D1\u5149\u7070"),                  ELiveryKind::MinimalistStripe, FLinearColor(0.24f, 0.26f, 0.29f),   FLinearColor(0.94f, 0.58f, 0.012f),  0.74f, 0.36f, ETourPaintFinishClass::SatinMagno,     0.32f, true,  false, 0),
+            MakePaint(TEXT("solarbeam-yellow"), TEXT("Solarbeam Yellow"),       TEXT("\u6674\u5149\u9EC4"),                              ELiveryKind::FactoryPaint,     FLinearColor(0.96f, 0.52f, 0.008f),  FLinearColor(0.02f, 0.02f, 0.025f),  0.38f, 0.16f, ETourPaintFinishClass::GlossClearCoat, 0.62f, false, false, 3),
+            MakePaint(TEXT("polar-white-amg"),  TEXT("Polar White Motorsport"), TEXT("\u6781\u5730\u767D \u00B7 AMG \u6761\u7EB9"),      ELiveryKind::MinimalistStripe, FLinearColor(0.85f, 0.86f, 0.84f),   FLinearColor(0.028f, 0.030f, 0.035f), 0.16f, 0.17f, ETourPaintFinishClass::GlossClearCoat, 0.24f, true,  false, 0),
+            MakePaint(TEXT("obsidian-carbon"),  TEXT("Obsidian Black"),         TEXT("\u66DC\u77F3\u9ED1"),                              ELiveryKind::FactoryPaint,     FLinearColor(0.015f, 0.017f, 0.022f), FLinearColor(0.02f, 0.02f, 0.025f), 0.62f, 0.14f, ETourPaintFinishClass::GlossClearCoat, 0.45f, false, false, 0),
         };
         Amg.PreferredAiPaintOrder = {
             TEXT("solarbeam-yellow"), TEXT("green-hell-magno"), TEXT("red-bull-3"),
@@ -589,12 +630,12 @@ namespace TourVehicleRegistry
             TEXT("BMW_M4_GT3"), TEXT("WRT"), TEXT("ROSSI"), TEXT("G82_GT3")
         };
         Bmw.Paints = {
-            // Wave B Option 2: Hero satin-matte Team WRT #46 Rossi + 4 clean UV0 PaintMask BMW M finishes (5 looks).
-            {TEXT("wrt-46-rossi"),      TEXT("Team WRT #46 Rossi"),  TEXT("Team WRT #46 Rossi"),                            ELiveryKind::RaceLivery,       FLinearColor(0.05f, 0.055f, 0.065f), FLinearColor(0.92f, 0.94f, 0.06f),   0.24f, 0.26f, 0.25f, 0.280f, 0.10f, false, true,  0},
-            {TEXT("isle-of-man-green"), TEXT("Isle of Man Green"),   TEXT("\u66FC\u5C9B\u7EFF"),                            ELiveryKind::FactoryPaint,     FLinearColor(0.006f, 0.24f, 0.115f), FLinearColor(0.02f, 0.02f, 0.025f),  0.64f, 0.17f, 0.94f, 0.024f, 0.62f, false, false, 4},
-            {TEXT("san-marino-blue"),   TEXT("San Marino Blue"),     TEXT("\u5723\u9A6C\u529B\u8BFA\u84DD"),                ELiveryKind::FactoryPaint,     FLinearColor(0.012f, 0.12f, 0.58f),  FLinearColor(0.02f, 0.02f, 0.025f),  0.62f, 0.17f, 0.94f, 0.024f, 0.60f, false, false, 5},
-            {TEXT("toronto-red"),       TEXT("Toronto Red"),         TEXT("\u591A\u4F26\u591A\u7EA2"),                      ELiveryKind::FactoryPaint,     FLinearColor(0.66f, 0.022f, 0.012f), FLinearColor(0.02f, 0.02f, 0.025f),  0.34f, 0.16f, 0.92f, 0.025f, 0.48f, false, false, 1},
-            {TEXT("frozen-brooklyn"),   TEXT("Brooklyn Grey Satin"), TEXT("\u5E03\u9C81\u514B\u6797\u54D1\u5149\u7070"),    ELiveryKind::MinimalistStripe, FLinearColor(0.36f, 0.39f, 0.43f),   FLinearColor(0.020f, 0.022f, 0.026f), 0.40f, 0.35f, 0.30f, 0.250f, 0.25f, true,  false, 0},
+            // Wave B Option 2 + Item 630 PBR Contract: Hero satin-matte Team WRT #46 Rossi + 4 clean UV0 PaintMask BMW M finishes.
+            MakePaint(TEXT("wrt-46-rossi"),      TEXT("Team WRT #46 Rossi"),  TEXT("Team WRT #46 Rossi"),                            ELiveryKind::RaceLivery,       FLinearColor(0.05f, 0.055f, 0.065f), FLinearColor(0.92f, 0.94f, 0.06f),   0.24f, 0.26f, ETourPaintFinishClass::SatinMagno,     0.10f, false, true,  0),
+            MakePaint(TEXT("isle-of-man-green"), TEXT("Isle of Man Green"),   TEXT("\u66FC\u5C9B\u7EFF"),                            ELiveryKind::FactoryPaint,     FLinearColor(0.006f, 0.24f, 0.115f), FLinearColor(0.02f, 0.02f, 0.025f),  0.64f, 0.17f, ETourPaintFinishClass::GlossClearCoat, 0.62f, false, false, 4),
+            MakePaint(TEXT("san-marino-blue"),   TEXT("San Marino Blue"),     TEXT("\u5723\u9A6C\u529B\u8BFA\u84DD"),                ELiveryKind::FactoryPaint,     FLinearColor(0.012f, 0.12f, 0.58f),  FLinearColor(0.02f, 0.02f, 0.025f),  0.62f, 0.17f, ETourPaintFinishClass::GlossClearCoat, 0.60f, false, false, 5),
+            MakePaint(TEXT("toronto-red"),       TEXT("Toronto Red"),         TEXT("\u591A\u4F26\u591A\u7EA2"),                      ELiveryKind::FactoryPaint,     FLinearColor(0.66f, 0.022f, 0.012f), FLinearColor(0.02f, 0.02f, 0.025f),  0.34f, 0.16f, ETourPaintFinishClass::GlossClearCoat, 0.48f, false, false, 1),
+            MakePaint(TEXT("frozen-brooklyn"),   TEXT("Brooklyn Grey Satin"), TEXT("\u5E03\u9C81\u514B\u6797\u54D1\u5149\u7070"),    ELiveryKind::MinimalistStripe, FLinearColor(0.36f, 0.39f, 0.43f),   FLinearColor(0.020f, 0.022f, 0.026f), 0.40f, 0.35f, ETourPaintFinishClass::SatinMagno,     0.25f, true,  false, 0),
         };
         Bmw.PreferredAiPaintOrder = {
             TEXT("isle-of-man-green"), TEXT("san-marino-blue"), TEXT("toronto-red"),
@@ -755,12 +796,12 @@ namespace TourVehicleRegistry
         static const TCHAR* McLarenCleanGlassPath =
             TEXT("/Game/Vehicle/McLaren720SGT3/T_McLaren720SGT3_GLASS_CleanBaseColor.T_McLaren720SGT3_GLASS_CleanBaseColor");
         Mac.Paints = {
-            // Wave B Option 2: Hero Inception Racing #70 + 4 clean UV0 PaintMask McLaren finishes with clean OEM sunstrip (5 looks).
-            {TEXT("inception-70"),     TEXT("Inception Racing #70"),        TEXT("Inception Racing #70"),                                      ELiveryKind::RaceLivery,       FLinearColor(0.82f, 0.06f, 0.03f),   FLinearColor(0.03f, 0.03f, 0.04f),   0.26f, 0.18f, 0.85f, 0.035f, 0.25f, false, true,  1, nullptr, nullptr},
-            {TEXT("papaya-spark"),     TEXT("Papaya Spark"),                TEXT("\u6728\u74DC\u6A59"),                                        ELiveryKind::FactoryPaint,     FLinearColor(0.98f, 0.25f, 0.008f),  FLinearColor(0.02f, 0.02f, 0.025f),  0.44f, 0.16f, 0.94f, 0.024f, 0.62f, false, false, 2, nullptr, McLarenCleanGlassPath},
-            {TEXT("supernova-silver"), TEXT("Supernova Silver"),            TEXT("\u8D85\u65B0\u661F\u94F6"),                                  ELiveryKind::FactoryPaint,     FLinearColor(0.50f, 0.52f, 0.56f),   FLinearColor(0.02f, 0.02f, 0.025f),  0.86f, 0.17f, 0.92f, 0.024f, 0.65f, false, false, 0, nullptr, McLarenCleanGlassPath},
-            {TEXT("burton-blue"),      TEXT("Burton Blue"),                 TEXT("\u4F2F\u987F\u84DD"),                                        ELiveryKind::FactoryPaint,     FLinearColor(0.010f, 0.20f, 0.68f),  FLinearColor(0.02f, 0.02f, 0.025f),  0.58f, 0.17f, 0.92f, 0.025f, 0.58f, false, false, 5, nullptr, McLarenCleanGlassPath},
-            {TEXT("onyx-papaya"),      TEXT("Onyx Stealth (Papaya Trim)"),  TEXT("\u739B\u7459\u9ED1 \u00B7 \u6728\u74DC\u6A59\u9970\u6761"),  ELiveryKind::MinimalistStripe, FLinearColor(0.016f, 0.018f, 0.024f), FLinearColor(0.98f, 0.25f, 0.008f), 0.58f, 0.15f, 0.92f, 0.024f, 0.42f, true,  false, 0, nullptr, McLarenCleanGlassPath},
+            // Wave B Option 2 + Item 630 PBR Contract: Hero Inception Racing #70 + 4 clean UV0 PaintMask McLaren finishes.
+            MakePaint(TEXT("inception-70"),     TEXT("Inception Racing #70"),        TEXT("Inception Racing #70"),                                      ELiveryKind::RaceLivery,       FLinearColor(0.82f, 0.06f, 0.03f),   FLinearColor(0.03f, 0.03f, 0.04f),   0.26f, 0.18f, ETourPaintFinishClass::RaceVinylGloss, 0.25f, false, true,  1, nullptr, nullptr),
+            MakePaint(TEXT("papaya-spark"),     TEXT("Papaya Spark"),                TEXT("\u6728\u74DC\u6A59"),                                        ELiveryKind::FactoryPaint,     FLinearColor(0.98f, 0.25f, 0.008f),  FLinearColor(0.02f, 0.02f, 0.025f),  0.44f, 0.16f, ETourPaintFinishClass::GlossClearCoat, 0.62f, false, false, 2, nullptr, McLarenCleanGlassPath),
+            MakePaint(TEXT("supernova-silver"), TEXT("Supernova Silver"),            TEXT("\u8D85\u65B0\u661F\u94F6"),                                  ELiveryKind::FactoryPaint,     FLinearColor(0.50f, 0.52f, 0.56f),   FLinearColor(0.02f, 0.02f, 0.025f),  0.86f, 0.17f, ETourPaintFinishClass::GlossClearCoat, 0.65f, false, false, 0, nullptr, McLarenCleanGlassPath),
+            MakePaint(TEXT("burton-blue"),      TEXT("Burton Blue"),                 TEXT("\u4F2F\u987F\u84DD"),                                        ELiveryKind::FactoryPaint,     FLinearColor(0.010f, 0.20f, 0.68f),  FLinearColor(0.02f, 0.02f, 0.025f),  0.58f, 0.17f, ETourPaintFinishClass::GlossClearCoat, 0.58f, false, false, 5, nullptr, McLarenCleanGlassPath),
+            MakePaint(TEXT("onyx-papaya"),      TEXT("Onyx Stealth (Papaya Trim)"),  TEXT("\u739B\u7459\u9ED1 \u00B7 \u6728\u74DC\u6A59\u9970\u6761"),  ELiveryKind::MinimalistStripe, FLinearColor(0.016f, 0.018f, 0.024f), FLinearColor(0.98f, 0.25f, 0.008f), 0.58f, 0.15f, ETourPaintFinishClass::GlossClearCoat, 0.42f, true,  false, 0, nullptr, McLarenCleanGlassPath),
         };
         Mac.PreferredAiPaintOrder = {
             TEXT("papaya-spark"), TEXT("burton-blue"), TEXT("supernova-silver"),

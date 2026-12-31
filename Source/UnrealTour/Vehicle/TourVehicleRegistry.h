@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TourVehiclePbrContract.h"
 #include "TourVehicleTypes.h"
 #include "Physics/TourCollisionModel.h"
 #include "Physics/UltraDrive.h"
@@ -81,8 +82,8 @@ namespace TourVehicleRegistry
         FLinearColor AccentColor = FLinearColor(0.02f, 0.02f, 0.025f, 1.f);
         float Metallic = 0.f;
         float Roughness = 0.20f;
-        float Coat = 0.85f;
-        float CoatRoughness = 0.035f;
+        float Coat = TourVehiclePbr::GlossCoatWeight;
+        float CoatRoughness = TourVehiclePbr::GlossCoatRoughness;
         float FlakeStrength = 0.35f;
         bool bShowStripe = false;
         bool bUniqueOnGrid = false;
@@ -90,6 +91,7 @@ namespace TourVehicleRegistry
         const TCHAR* BodyBaseColorPath = nullptr;
         const TCHAR* GlassBaseColorPath = nullptr;
         FLinearColor CaliperColor = FLinearColor(-1.f, -1.f, -1.f, 0.f); // SU7 curated caliper override (A <= 0 = default)
+        ETourPaintFinishClass FinishClass = ETourPaintFinishClass::GlossClearCoat;
     };
 
     // Visuals 3.2A: Authoritative per-vehicle under-chassis grounding & wet-specular

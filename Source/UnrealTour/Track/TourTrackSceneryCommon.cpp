@@ -131,9 +131,10 @@ UStaticMesh* PublishStaticNaniteISM(
     ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ISM->SetGenerateOverlapEvents(false);
     ISM->SetCanEverAffectNavigation(false);
-    ISM->SetCastShadow(Options.bCastShadow);
+    const bool bIsOverheadOccluder = (Options.RayTracingRole == ETrackStructureRayTracingRole::OverheadTrackOccluder);
+    ISM->SetCastShadow(Options.bCastShadow || bIsOverheadOccluder);
     ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
-    ISM->bVisibleInRayTracing = Options.bRayTracing;
+    ISM->bVisibleInRayTracing = Options.bRayTracing || bIsOverheadOccluder;
     ISM->bAffectDistanceFieldLighting = Options.bAffectDF;
     if (Options.bRayTracingOnly)
     {
@@ -354,9 +355,10 @@ UStaticMesh* PublishStaticCustomDataNaniteISM(
     ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     ISM->SetGenerateOverlapEvents(false);
     ISM->SetCanEverAffectNavigation(false);
-    ISM->SetCastShadow(Options.bCastShadow);
+    const bool bIsOverheadOccluder = (Options.RayTracingRole == ETrackStructureRayTracingRole::OverheadTrackOccluder);
+    ISM->SetCastShadow(Options.bCastShadow || bIsOverheadOccluder);
     ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
-    ISM->bVisibleInRayTracing = Options.bRayTracing;
+    ISM->bVisibleInRayTracing = Options.bRayTracing || bIsOverheadOccluder;
     ISM->bAffectDistanceFieldLighting = Options.bAffectDF;
     ISM->bEvaluateWorldPositionOffset = false;
     ISM->bWorldPositionOffsetWritesVelocity = false;
@@ -655,7 +657,8 @@ void PublishWave3TrackDetails(
     if (!Parent) return;
 
     auto Pub = [&](const TCHAR* AssetPath, const TArray<FTransform>& Xforms,
-                   bool bShadow, int32 StartCull, int32 EndCull, UMaterialInterface* Slot0Mat = nullptr)
+                   bool bShadow, int32 StartCull, int32 EndCull, UMaterialInterface* Slot0Mat = nullptr,
+                   ETrackStructureRayTracingRole Role = ETrackStructureRayTracingRole::GroundOrTracksideProp)
     {
         FStaticISMOptions Opts;
         Opts.bCastShadow = bShadow;
@@ -663,10 +666,18 @@ void PublishWave3TrackDetails(
         Opts.EndCullCm = EndCull;
         Opts.bRayTracing = false;
         Opts.bAffectDF = false;
+        Opts.RayTracingRole = Role;
         Opts.Slot0MatOverride = Slot0Mat;
         Opts.WpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm;
         Opts.LogContext = LogContext;
         PublishStaticNaniteISM(Owner, Parent, AssetPath, Xforms, Opts);
+    };
+
+    auto PubOverhead = [&](const TCHAR* AssetPath, const TArray<FTransform>& Xforms,
+                           int32 StartCull, int32 EndCull)
+    {
+        Pub(AssetPath, Xforms, true, StartCull, EndCull, nullptr,
+            ETrackStructureRayTracingRole::OverheadTrackOccluder);
     };
 
     // 1. FIA Safety & Broadcast Kit (NoCollision, Static VSM cache, Zero WPO)
@@ -783,10 +794,11 @@ void PublishWave3TrackDetails(
         Details.SkylineAirfieldHangars, false, 0, 0);
 
     // 6. Track 3.0 Wave 2: FIA Dusk Floodlights (0 dynamic lights!), Pedestrian Bridges & Hero Landmarks
+    // Item 630 Pillar 2: Track-spanning/cantilevered overhead occluders route through OverheadTrackOccluder (bCastShadow=true, bRayTracing=true).
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_FloodlightMast.SM_ArchKit_FIA_FloodlightMast"),
         Details.FloodlightMasts, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
-    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PedestrianBridge.SM_ArchKit_FIA_PedestrianBridge"),
-        Details.PedestrianBridges, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
+    PubOverhead(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PedestrianBridge.SM_ArchKit_FIA_PedestrianBridge"),
+        Details.PedestrianBridges, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_BRDCClubhouse.SM_ArchKit_Silverstone_BRDCClubhouse"),
         Details.SilverstoneBRDCClubhouse, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_MaggottsStand.SM_ArchKit_Silverstone_MaggottsStand"),
@@ -795,14 +807,14 @@ void PublishWave3TrackDetails(
         Details.SpaEauRougeChalets, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_PaddockTower.SM_ArchKit_Spa_PaddockTower"),
         Details.SpaPaddockTowers, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
-    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_DunlopArch.SM_ArchKit_Suzuka_DunlopArch"),
-        Details.SuzukaDunlopArches, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
+    PubOverhead(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_DunlopArch.SM_ArchKit_Suzuka_DunlopArch"),
+        Details.SuzukaDunlopArches, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_MotopiaCoaster.SM_ArchKit_Suzuka_MotopiaCoaster"),
         Details.SuzukaMotopiaCoasters, false, 0, 0);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_BambooCluster.SM_ArchKit_Suzuka_BambooCluster"),
         Details.SuzukaBambooGroves, false, 75000, 115000);
-    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_Podium.SM_ArchKit_Monza_Podium"),
-        Details.MonzaPodiums, true, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
+    PubOverhead(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_Podium.SM_ArchKit_Monza_Podium"),
+        Details.MonzaPodiums, TrackHeroLandmarkStartCullCm, TrackHeroLandmarkEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_ParkWall.SM_ArchKit_Monza_ParkWall"),
         Details.MonzaParkWalls, false, 95000, 135000);
 

@@ -31,6 +31,7 @@ import unreal as u
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import VehicleMicroFlakeHelper as vflake
+import VehiclePbrConstants as vpbr
 import VehicleWetnessHelper as vwet
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,8 +49,8 @@ CAR_SPECS = [
         "body_mat": "M_GT3Body",
         "body_mi": "MI_GT3_Body",
         "multi_uv": True,  # Huracan GT3: Base=UV0, MR=UV1, Normal=UV2, AO=UV3
-        "hero_clearcoat": 0.85,
-        "hero_coat_roughness": 0.035,
+        "hero_clearcoat": vpbr.RACE_VINYL_COAT_WEIGHT,
+        "hero_coat_roughness": vpbr.RACE_VINYL_COAT_ROUGHNESS,
     },
     {
         "folder": "Porsche992GT3R",
@@ -58,8 +59,8 @@ CAR_SPECS = [
         "body_mat": "M_Porsche992GT3R_Body",
         "body_mi": "MI_Porsche992GT3R_Body",
         "multi_uv": False,
-        "hero_clearcoat": 0.85,
-        "hero_coat_roughness": 0.035,
+        "hero_clearcoat": vpbr.RACE_VINYL_COAT_WEIGHT,
+        "hero_coat_roughness": vpbr.RACE_VINYL_COAT_ROUGHNESS,
     },
     {
         "folder": "MercedesAmgGT3Evo",
@@ -68,8 +69,8 @@ CAR_SPECS = [
         "body_mat": "M_MercedesAmgGT3Evo_Body",
         "body_mi": "MI_MercedesAmgGT3Evo_Body",
         "multi_uv": False,
-        "hero_clearcoat": 0.28,
-        "hero_coat_roughness": 0.25,
+        "hero_clearcoat": vpbr.SATIN_MAGNO_COAT_WEIGHT,
+        "hero_coat_roughness": vpbr.SATIN_MAGNO_COAT_ROUGHNESS,
     },
     {
         "folder": "BmwM4GT3",
@@ -78,8 +79,8 @@ CAR_SPECS = [
         "body_mat": "M_BmwM4GT3_Body",
         "body_mi": "MI_BmwM4GT3_Body",
         "multi_uv": False,
-        "hero_clearcoat": 0.25,
-        "hero_coat_roughness": 0.28,
+        "hero_clearcoat": vpbr.SATIN_MAGNO_COAT_WEIGHT,
+        "hero_coat_roughness": vpbr.SATIN_MAGNO_COAT_ROUGHNESS,
     },
     {
         "folder": "McLaren720SGT3",
@@ -88,8 +89,8 @@ CAR_SPECS = [
         "body_mat": "M_McLaren720SGT3_Body",
         "body_mi": "MI_McLaren720SGT3_Body",
         "multi_uv": False,
-        "hero_clearcoat": 0.85,
-        "hero_coat_roughness": 0.035,
+        "hero_clearcoat": vpbr.RACE_VINYL_COAT_WEIGHT,
+        "hero_coat_roughness": vpbr.RACE_VINYL_COAT_ROUGHNESS,
         "clean_glass": True,
     },
 ]
@@ -208,8 +209,8 @@ def build_wave_b_body_material(spec, paint_mask_tex, clean_base_tex):
     roughness = scalar(mat, "Roughness", 0.22, -960, -900)
     hero_coat = scalar(mat, "ClearCoat", spec["hero_clearcoat"], -960, -800)
     hero_coat_rough = scalar(mat, "CoatRoughness", spec["hero_coat_roughness"], -960, -700)
-    paint_coat = scalar(mat, "PaintCoat", 0.85, -960, -600)
-    paint_coat_rough = scalar(mat, "PaintCoatRoughness", 0.035, -960, -500)
+    paint_coat = scalar(mat, "PaintCoat", vpbr.GLOSS_COAT_WEIGHT, -960, -600)
+    paint_coat_rough = scalar(mat, "PaintCoatRoughness", vpbr.GLOSS_COAT_ROUGHNESS, -960, -500)
     flake_strength = scalar(mat, "FlakeStrength", 0.35, -960, -400)
     opacity_scale = scalar(mat, "OpacityScale", 1.0, -960, -300)
     stint_grime = scalar(mat, "StintGrime01", 0.0, -960, -200)
@@ -390,36 +391,32 @@ return finalRgb;
 
     # Dual-Path PBR scalars packed in one clean custom node:
     # float4(Metallic, Roughness, ClearCoat, ClearCoatRoughness)
-    # Includes Kaplanyan-Hill screen-space geometric Specular AA, satin carbon floor on
-    # PaintMask.g (Repaint == 0 & 1), mirror-chrome clamp, and M2 wet clearcoat gloss response.
+    # Item 630 Unified Physical PBR Contract (VehiclePbrConstants.py):
+    # - Shared Tokuyoshi-Kaplanyan geometric Specular AA (kappa=0.50, tau_max=0.18) on both base & coat
+    # - AutoclaveSatinCarbon (Metallic=0.0, Roughness>=0.38, ClearCoat=0.0) on PaintMask.g for Repaint 0 & 1
+    # - Physical dielectric water-film wetness blend (targetWaterR=0.04, carbon floor>=0.20)
     pbr_pack = custom(
-        mat, -280, -120, "Wave B Dual-Path GT7 PBR Pack + Specular AA + M2 Wetness", """
+        mat, -280, -120, "Wave B Dual-Path GT7 PBR Pack + Specular AA + M2 Wetness", f"""
 float rp = saturate(Repaint);
 float rPaint = saturate(PMask.r);
 float gCarbon = saturate(PMask.g);
 float bAccent = saturate(PMask.b * saturate(AccentStr));
 float aEmblem = saturate(PMaskA);
 
-// Kaplanyan-Hill screen-space geometric Specular AA:
-// On flat/broad body panels & Showroom hero paint, nVar ~= 0 (zero dulling);
-// on thin 2-8px vertical endplate bevels & mirror edges, widens GGX lobe cleanly.
-float3 nNorm = normalize(N);
-float3 dndu = ddx(nNorm);
-float3 dndv = ddy(nNorm);
-float nVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
-float aaR2 = min(nVar * 0.45, 0.16);
+// Shared Tokuyoshi-Kaplanyan (2019) screen-space geometric Specular AA (kappa=0.50, tau_max=0.18)
+{vpbr.GEOMETRIC_SPECULAR_AA_HLSL}
+
+// AutoclaveSatinCarbon physical target (dielectric resin, single-lobe satin strictly > Epic 0.36 clamp)
+float carbonRough = clamp({vpbr.AUTOCLAVE_CARBON_ROUGHNESS:.2f} + Micro.w, {vpbr.AUTOCLAVE_CARBON_MIN_ROUGHNESS:.2f}, {vpbr.AUTOCLAVE_CARBON_MAX_ROUGHNESS:.2f});
 
 // Hero RaceLivery PBR (Repaint == 0):
-// 1) Bare-carbon aero (PaintMask.g) gets physically authentic autoclave satin floor (>= 0.27)
-//    & clearcoat roughness (>= 0.24), cleanly exiting noisy half-res Epic HWRT (<= 0.25).
-// 2) Mirror chrome pixels (e.g. BMW M4 GT3 BODY-slot mirror glass) drop redundant outer
-//    ClearCoat and clamp Roughness >= 0.11 to prevent single-ray Dirac fireflies.
+// 1) Exposed carbon aero (PaintMask.g) uses AutoclaveSatinCarbon (Metallic=0, Roughness>=0.38, Coat=0).
+// 2) Mirror chrome pixels (e.g. legacy BODY-slot mirror glass) drop ClearCoat & clamp Roughness >= 0.11.
 float isMirrorChrome = step(0.85, HeroMR.b) * step(HeroMR.g, 0.06);
-float heroBaseFloor = lerp(0.06, 0.27, gCarbon);
-float hMetal = HeroMR.b;
-float hRough = max(HeroMR.g, lerp(heroBaseFloor, 0.11, isMirrorChrome));
-float hCoat = lerp(HCoat, min(HCoat, 0.28), gCarbon) * (1.0 - isMirrorChrome);
-float hCoatR = max(HCoatRough, lerp(0.035, 0.24, gCarbon));
+float hMetal = lerp(HeroMR.b, {vpbr.AUTOCLAVE_CARBON_METALLIC:.2f}, gCarbon);
+float hRough = lerp(max(HeroMR.g, lerp(0.06, 0.11, isMirrorChrome)), carbonRough, gCarbon);
+float hCoat = lerp(HCoat, {vpbr.AUTOCLAVE_CARBON_CLEAR_COAT:.2f}, gCarbon) * (1.0 - isMirrorChrome);
+float hCoatR = lerp(max(HCoatRough, {vpbr.GLOSS_COAT_ROUGHNESS:.3f}), {vpbr.AUTOCLAVE_CARBON_ROUGHNESS:.2f}, gCarbon);
 
 // Clean FactoryPaint / MinimalistStripe PBR (Repaint == 1)
 float coatW = smoothstep(0.05, 0.56, PCoat);
@@ -431,63 +428,61 @@ float pCoatR = PCoatRough;
 // Dark accent stripes/roofs get a sleek subtle satin-gloss contrast
 float accLuma = dot(AccentCol, float3(0.299, 0.587, 0.114));
 if (bAccent > 0.01 && accLuma < 0.08)
-{
+{{
     pMetal = lerp(pMetal, 0.18, bAccent);
     pRough = lerp(pRough, 0.24, bAccent);
-    pCoat = lerp(pCoat, 0.65, bAccent);
-    pCoatR = lerp(pCoatR, 0.08, bAccent);
-}
+    pCoat = lerp(pCoat, {vpbr.RACE_VINYL_COAT_WEIGHT:.2f}, bAccent);
+    pCoatR = lerp(pCoatR, {vpbr.RACE_VINYL_COAT_ROUGHNESS:.3f}, bAccent);
+}}
 
-// Neutral hardware default -> Paint -> Exposed Carbon -> OEM Emblem
+// Neutral hardware default -> Paint -> AutoclaveSatinCarbon -> OEM Emblem
 float cMetal = lerp(0.55, pMetal, rPaint);
 float cRough = lerp(0.32, pRough, rPaint);
 float cCoat = lerp(0.25, pCoat, rPaint);
 float cCoatR = lerp(0.16, pCoatR, rPaint);
 
-// Satin-clearcoated 2x2 twill carbon aero (physical autoclave satin >= 0.26, coatR 0.24)
-cMetal = lerp(cMetal, 0.14, gCarbon);
-cRough = lerp(cRough, clamp(0.29 + Micro.w, 0.26, 0.52), gCarbon);
-cCoat = lerp(cCoat, 0.28, gCarbon);
-cCoatR = lerp(cCoatR, 0.24, gCarbon);
+// AutoclaveSatinCarbon aero (dielectric epoxy resin, single-lobe satin >= 0.38, ClearCoat=0.0)
+cMetal = lerp(cMetal, {vpbr.AUTOCLAVE_CARBON_METALLIC:.2f}, gCarbon);
+cRough = lerp(cRough, carbonRough, gCarbon);
+cCoat = lerp(cCoat, {vpbr.AUTOCLAVE_CARBON_CLEAR_COAT:.2f}, gCarbon);
+cCoatR = lerp(cCoatR, {vpbr.AUTOCLAVE_CARBON_ROUGHNESS:.2f}, gCarbon);
 
 // OEM manufacturer emblem crest
 cMetal = lerp(cMetal, 0.38, aEmblem);
 cRough = lerp(cRough, 0.18, aEmblem);
-cCoat = lerp(cCoat, 0.85, aEmblem);
-cCoatR = lerp(cCoatR, 0.04, aEmblem);
+cCoat = lerp(cCoat, {vpbr.GLOSS_COAT_WEIGHT:.2f}, aEmblem);
+cCoatR = lerp(cCoatR, {vpbr.GLOSS_COAT_ROUGHNESS:.3f}, aEmblem);
 
 float outMetal = lerp(hMetal, cMetal, rp);
 float outRough = lerp(hRough, cRough, rp);
 float outCoat = lerp(hCoat, cCoat, rp);
 float outCoatR = lerp(hCoatR, cCoatR, rp);
 
-// M2 Wet automotive clearcoat film & droplet/rivulet micro-gloss (0 change when dry/Showroom)
+// M2 Physical dielectric water-film wetness blend (0 change when dry/Showroom):
+// Continuous water film R_water = 0.04 on paint; woven carbon preserves micro-roughness >= 0.20.
 if (Wet.w > 1e-4 && isMirrorChrome < 0.5)
-{
-    float wetFilm = Wet.w;
-    float bead = Wet.z;
-    // Wet surface boosts liquid clearcoat layer & drops coat roughness for rain-soaked automotive gloss;
-    // beaded areas stay crisply wet (0.018) while micro-water film around beads sits at ~0.048.
-    outCoat = lerp(outCoat, max(outCoat, 0.92), wetFilm * 0.85);
-    float targetCoatR = lerp(0.048, 0.016, bead);
-    outCoatR = lerp(outCoatR, min(outCoatR, targetCoatR), wetFilm * 0.90);
-    float targetBaseR = lerp(min(outRough, 0.16), min(outRough, 0.06), bead);
-    outRough = lerp(outRough, targetBaseR, wetFilm * 0.65);
-}
+{{
+    float wetCoverage = saturate(Wet.w * (1.0 - gCarbon * 0.5));
+    float targetWaterR = {vpbr.WATER_FILM_TARGET_ROUGHNESS:.2f};
+    float substrateFloor = lerp(targetWaterR, {vpbr.AUTOCLAVE_CARBON_WET_MIN_ROUGHNESS:.2f}, gCarbon);
+    outCoat = lerp(outCoat, max(outCoat, 1.0 - gCarbon), wetCoverage);
+    outCoatR = lerp(outCoatR, max(substrateFloor, min(outCoatR, targetWaterR)), wetCoverage);
+    outRough = lerp(outRough, max(substrateFloor, min(outRough, lerp(0.16, targetWaterR, Wet.z))), wetCoverage);
+}}
 
 // Visuals 3.0 Wave 4: Progressive lower-sill stint grime subtly raises base & clearcoat roughness (0 in Showroom)
 if (Grime > 1e-4 && isMirrorChrome < 0.5)
-{
+{{
     float lowZone = 1.0 - smoothstep(14.0, 52.0, LP.z);
     float rearWake = smoothstep(-85.0, -185.0, LP.x) * (1.0 - smoothstep(42.0, 74.0, LP.z));
     float grimeMask = saturate(max(lowZone, rearWake * 0.80) * saturate(Grime));
     outRough = clamp(outRough + grimeMask * 0.18, 0.04, 0.94);
-    outCoatR = clamp(outCoatR + grimeMask * 0.10, 0.012, 0.45);
-}
+    outCoatR = clamp(outCoatR + grimeMask * 0.10, {vpbr.WATER_FILM_TARGET_ROUGHNESS:.2f}, {vpbr.AUTOCLAVE_CARBON_MAX_ROUGHNESS:.2f});
+}}
 
-// Apply Kaplanyan-Hill geometric Specular AA variance to final roughness & clearcoat roughness
-outRough = sqrt(saturate(outRough * outRough + aaR2));
-outCoatR = sqrt(saturate(outCoatR * outCoatR + aaR2 * 0.85));
+// Apply unified Tokuyoshi-Kaplanyan geometric Specular AA identically to base & clearcoat roughness
+outRough = sqrt(saturate(outRough * outRough + aaVar));
+outCoatR = sqrt(saturate(outCoatR * outCoatR + aaVar));
 
 return float4(outMetal, outRough, outCoat, outCoatR);
 """,
@@ -527,13 +522,7 @@ return float4(outMetal, outRough, outCoat, outCoatR);
     output(pbr_coat, "CUSTOM_DATA0")
     output(pbr_coatr, "CUSTOM_DATA1")
 
-    # Urethane clear-coat dielectric specular (matching M_Coachwork)
-    spec_node = custom(
-        mat, 140, 80, "Automotive dielectric specular",
-        "return lerp(0.46, 0.62, smoothstep(0.05, 0.65, Coat));",
-        1, Coat=pbr_coat,
-    )
-    output(spec_node, "SPECULAR")
+    # Standard dielectric Fresnel law (IOR 1.50 -> F0 = 0.04 -> UE default Specular = 0.50; zero unphysical 0.62 boost).
     output(ao_node, "AMBIENT_OCCLUSION", "R")
     wet_nrm = vwet.apply_wetness_to_normal(mat, (nrm, "RGB"), veh_wet, x=140, y=220)
     output(wet_nrm, "NORMAL")

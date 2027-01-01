@@ -16,283 +16,9 @@
 #include "Animation/CurveSequence.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#if WITH_DEV_AUTOMATION_TESTS
-#include "HAL/FileManager.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
-#include "UnrealClient.h"
-#endif
 
 namespace TourSlateInternal
 {
-#if WITH_DEV_AUTOMATION_TESTS
-    struct FTourHudCadenceProbe
-    {
-        bool bParsed = false;
-        bool bLogEnabled = false;
-        bool bShotsEnabled = false;
-        bool bGapModeForced = false;
-        bool bFinished = false;
-        bool bWindowStarted = false;
-        FString CsvPath;
-        FString ShotDir;
-        FString ShotPrefix = TEXT("hud");
-        TourUI::EStandingsGapMode ForcedGapMode = TourUI::EStandingsGapMode::GapToLeader;
-        double StartRaceSec = 4.0;
-        double DurationSec = 15.0;
-        double WindowStartWallS = 0.0;
-        double ShotBaseWallS = 0.0;
-        double ShotStepSec = 0.25;
-        int32 ShotCount = 0;
-        int32 ShotsTaken = 0;
-        double LastShotWallS = -1.0;
-
-        struct FSampleRow
-        {
-            uint64 Frame = 0;
-            double WallRelS = 0.0;
-            double RaceElapsedS = 0.0;
-            int32 PerfOverlayMode = 0;
-            int32 GapMode = 0;
-            int32 StandingsCount = 0;
-            int32 bSlowInvalidated = 0;
-            int32 bDiscreteDirty = 0;
-            int32 bContinuousDirty = 0;
-            int32 bSafetyRefresh = 0;
-            int32 SlowPaintCount = 0;
-            double SlowPaintUs = 0.0;
-            double FastPaintUs = 0.0;
-            double P2GapRawS = 0.0;
-            double P3GapRawS = 0.0;
-            double P3IntRawS = 0.0;
-            uint64 LiveDispSig = 0;
-            uint64 PaintedDispSig = 0;
-            FString P2Disp;
-            FString P3Disp;
-        };
-
-        TArray<FSampleRow> Rows;
-        int32 TotalSlowPaints = 0;
-        int32 PendingRowIndex = INDEX_NONE;
-        double LastSlowPaintUs = 0.0;
-        uint64 LastPaintedDispSig = 0;
-        double LastFastPaintUs = 0.0;
-
-        static uint64 HashFormattedStandings(
-            const TArray<TourRace::FCarStanding>& Standings,
-            TourUI::EStandingsGapMode Mode,
-            bool bGridHold)
-        {
-            uint64 H = 14695981039346656037ULL;
-            for (int32 I = 0; I < Standings.Num(); ++I)
-            {
-                const FString S = TourUI::FormatStandingsRowGapOrInt(Standings, I, Mode, bGridHold);
-                for (TCHAR Ch : S)
-                {
-                    H ^= uint64(Ch);
-                    H *= 1099511628211ULL;
-                }
-                H ^= uint64(Standings[I].CarIndex) | (uint64(Standings[I].Rank) << 8);
-                H *= 1099511628211ULL;
-            }
-            return H;
-        }
-
-        void EnsureParsed()
-        {
-            if (bParsed) return;
-            bParsed = true;
-            if (GIsEditor) return;
-            const TCHAR* Cmd = FCommandLine::Get();
-            if (FParse::Value(Cmd, TEXT("TourHudCadenceLog="), CsvPath, false) && !CsvPath.IsEmpty())
-            {
-                bLogEnabled = true;
-                if (FPaths::IsRelative(CsvPath)) CsvPath = FPaths::ProjectDir() / CsvPath;
-            }
-            if (FParse::Value(Cmd, TEXT("TourHudCadenceShotDir="), ShotDir, false) && !ShotDir.IsEmpty())
-            {
-                bShotsEnabled = true;
-                if (FPaths::IsRelative(ShotDir)) ShotDir = FPaths::ProjectDir() / ShotDir;
-                ShotCount = 6;
-                FParse::Value(Cmd, TEXT("TourHudCadenceShotCount="), ShotCount);
-                FParse::Value(Cmd, TEXT("TourHudCadenceShotStep="), ShotStepSec);
-                FParse::Value(Cmd, TEXT("TourHudCadenceShotPrefix="), ShotPrefix, false);
-            }
-            if (!bLogEnabled && !bShotsEnabled) return;
-
-            FParse::Value(Cmd, TEXT("TourHudCadenceStartRaceSec="), StartRaceSec);
-            FParse::Value(Cmd, TEXT("TourHudCadenceDurationSec="), DurationSec);
-            FString ModeStr;
-            if (FParse::Value(Cmd, TEXT("TourHudCadenceGapMode="), ModeStr, false))
-            {
-                if (ModeStr.Equals(TEXT("int"), ESearchCase::IgnoreCase)
-                    || ModeStr.Equals(TEXT("interval"), ESearchCase::IgnoreCase))
-                {
-                    bGapModeForced = true;
-                    ForcedGapMode = TourUI::EStandingsGapMode::IntervalToAhead;
-                }
-                else if (ModeStr.Equals(TEXT("gap"), ESearchCase::IgnoreCase))
-                {
-                    bGapModeForced = true;
-                    ForcedGapMode = TourUI::EStandingsGapMode::GapToLeader;
-                }
-            }
-            Rows.Reserve(4096);
-        }
-
-        void OnSyncFrame(
-            ATourDriver& Driver,
-            double NowS,
-            bool bSlowInvalidated,
-            bool bDiscreteDirty,
-            bool bContinuousDirty,
-            bool bSafetyRefresh)
-        {
-            EnsureParsed();
-            if ((!bLogEnabled && !bShotsEnabled) || bFinished) return;
-
-            if (bGapModeForced && Driver.GetHudRuntimeState().GetStandingsGapMode() != ForcedGapMode)
-            {
-                Driver.GetHudRuntimeState().SetStandingsGapMode(ForcedGapMode);
-            }
-
-            const double RaceS = Driver.GetRaceElapsedSeconds();
-            if (RaceS < StartRaceSec)
-            {
-                PendingRowIndex = INDEX_NONE;
-                return;
-            }
-
-            if (!bWindowStarted)
-            {
-                bWindowStarted = true;
-                WindowStartWallS = NowS;
-                ShotBaseWallS = NowS;
-            }
-            const double RelWallS = NowS - WindowStartWallS;
-
-            if (bShotsEnabled)
-            {
-                if (ShotsTaken < ShotCount && NowS >= ShotBaseWallS + double(ShotsTaken) * ShotStepSec)
-                {
-                    IFileManager::Get().MakeDirectory(*ShotDir, true);
-                    const FString Path = ShotDir / FString::Printf(TEXT("%s_%02d.png"), *ShotPrefix, ShotsTaken);
-                    FScreenshotRequest::RequestScreenshot(Path, /*bInShowUI=*/true, /*bAddUniqueSuffix=*/false);
-                    UE_LOG(LogTemp, Display, TEXT("TOUR HUD CADENCE SHOT %s wall=%.3f race=%.3f mode=%d"),
-                        *Path, RelWallS, RaceS, int32(Driver.GetHudRuntimeState().GetStandingsGapMode()));
-                    LastShotWallS = NowS;
-                    ++ShotsTaken;
-                }
-                if (!bLogEnabled && ShotsTaken >= ShotCount && LastShotWallS > 0.0 && (NowS - LastShotWallS) >= 0.75)
-                {
-                    bFinished = true;
-                    FPlatformMisc::RequestExit(false);
-                }
-            }
-
-            if (!bLogEnabled) return;
-
-            const auto& Standings = Driver.GetStandings();
-            const TourUI::EStandingsGapMode Mode = Driver.GetHudRuntimeState().GetStandingsGapMode();
-            const bool bGridHold = Driver.IsStartHoldActive() && RaceS <= 0.01;
-            FSampleRow Row;
-            Row.Frame = GFrameCounter;
-            Row.WallRelS = RelWallS;
-            Row.RaceElapsedS = RaceS;
-            Row.PerfOverlayMode = int32(Driver.Settings.PerfOverlay);
-            Row.GapMode = int32(Mode);
-            Row.StandingsCount = Standings.Num();
-            Row.bSlowInvalidated = bSlowInvalidated ? 1 : 0;
-            Row.bDiscreteDirty = bDiscreteDirty ? 1 : 0;
-            Row.bContinuousDirty = bContinuousDirty ? 1 : 0;
-            Row.bSafetyRefresh = bSafetyRefresh ? 1 : 0;
-            Row.SlowPaintCount = TotalSlowPaints;
-            Row.SlowPaintUs = 0.0;
-            Row.FastPaintUs = LastFastPaintUs;
-            if (Standings.Num() > 1)
-            {
-                Row.P2GapRawS = Standings[1].GapToLeaderS;
-                Row.P2Disp = TourUI::FormatStandingsRowGapOrInt(Standings, 1, Mode, bGridHold);
-            }
-            if (Standings.Num() > 2)
-            {
-                Row.P3GapRawS = Standings[2].GapToLeaderS;
-                Row.P3IntRawS = FMath::Max(0.0, Standings[2].GapToLeaderS - Standings[1].GapToLeaderS);
-                Row.P3Disp = TourUI::FormatStandingsRowGapOrInt(Standings, 2, Mode, bGridHold);
-            }
-            Row.LiveDispSig = HashFormattedStandings(Standings, Mode, bGridHold);
-            Row.PaintedDispSig = LastPaintedDispSig;
-            PendingRowIndex = Rows.Add(MoveTemp(Row));
-
-            if (RelWallS >= DurationSec && (!bShotsEnabled || ShotsTaken >= ShotCount))
-            {
-                FlushAndExit();
-            }
-        }
-
-        void OnSlowPaint(const ATourDriver* Car, double PaintUs)
-        {
-            if (!bLogEnabled || bFinished) return;
-            ++TotalSlowPaints;
-            LastSlowPaintUs = PaintUs;
-            if (Car)
-            {
-                const auto& Standings = Car->GetStandings();
-                const TourUI::EStandingsGapMode Mode = Car->GetHudRuntimeState().GetStandingsGapMode();
-                const bool bGridHold = Car->IsStartHoldActive() && Car->GetRaceElapsedSeconds() <= 0.01;
-                LastPaintedDispSig = HashFormattedStandings(Standings, Mode, bGridHold);
-            }
-            if (Rows.IsValidIndex(PendingRowIndex))
-            {
-                Rows[PendingRowIndex].SlowPaintCount = TotalSlowPaints;
-                Rows[PendingRowIndex].SlowPaintUs = PaintUs;
-                Rows[PendingRowIndex].PaintedDispSig = LastPaintedDispSig;
-            }
-        }
-
-        void OnFastPaint(double PaintUs)
-        {
-            if (!bLogEnabled || bFinished) return;
-            LastFastPaintUs = PaintUs;
-            if (Rows.IsValidIndex(PendingRowIndex))
-            {
-                Rows[PendingRowIndex].FastPaintUs = PaintUs;
-            }
-        }
-
-        void FlushAndExit()
-        {
-            bFinished = true;
-            IFileManager::Get().MakeDirectory(*FPaths::GetPath(CsvPath), true);
-            FString Out;
-            Out.Reserve(Rows.Num() * 140);
-            Out += TEXT("frame,wall_rel_s,race_elapsed_s,perf_overlay_mode,gap_mode,standings_count,slow_invalidated,discrete_dirty,continuous_dirty,safety_refresh,slow_paint_count,slow_paint_us,fast_paint_us,p2_gap_raw_s,p3_gap_raw_s,p3_int_raw_s,live_disp_sig,painted_disp_sig,p2_disp,p3_disp\n");
-            for (const FSampleRow& R : Rows)
-            {
-                Out += FString::Printf(
-                    TEXT("%llu,%.6f,%.6f,%d,%d,%d,%d,%d,%d,%d,%d,%.2f,%.2f,%.6f,%.6f,%.6f,%llu,%llu,%s,%s\n"),
-                    static_cast<unsigned long long>(R.Frame),
-                    R.WallRelS, R.RaceElapsedS, R.PerfOverlayMode, R.GapMode, R.StandingsCount,
-                    R.bSlowInvalidated, R.bDiscreteDirty, R.bContinuousDirty, R.bSafetyRefresh,
-                    R.SlowPaintCount, R.SlowPaintUs, R.FastPaintUs,
-                    R.P2GapRawS, R.P3GapRawS, R.P3IntRawS,
-                    static_cast<unsigned long long>(R.LiveDispSig),
-                    static_cast<unsigned long long>(R.PaintedDispSig),
-                    *R.P2Disp, *R.P3Disp);
-            }
-            const bool bSaved = FFileHelper::SaveStringToFile(Out, *CsvPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
-            UE_LOG(LogTemp, Display, TEXT("TOUR HUD CADENCE LOG saved=%d rows=%d slowPaints=%d path=%s"),
-                bSaved ? 1 : 0, Rows.Num(), TotalSlowPaints, *CsvPath);
-            FPlatformMisc::RequestExit(false);
-        }
-    };
-
-    inline FTourHudCadenceProbe& GetHudCadenceProbe()
-    {
-        static FTourHudCadenceProbe Probe;
-        return Probe;
-    }
-#endif
     inline bool AreasEqual(const TourUI::FArea& A, const TourUI::FArea& B)
     {
         return A.X == B.X && A.Y == B.Y && A.W == B.W && A.H == B.H;
@@ -909,40 +635,22 @@ public:
             LastContinuousHash = ContinuousHash;
             Invalidate(EInvalidateWidgetReason::Paint);
         }
-#if WITH_DEV_AUTOMATION_TESTS
-        TourSlateInternal::GetHudCadenceProbe().OnSyncFrame(
-            Driver,
-            NowS,
-            Decision.bShouldRepaint,
-            Decision.bDiscreteTrigger,
-            Decision.bContinuousTrigger,
-            Decision.bSafetyHeartbeatTrigger);
-#endif
     }
 
     virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Clip,
         FSlateWindowElementList& List, int32 Z, const FWidgetStyle& Style, bool Enabled) const override
     {
-#if WITH_DEV_AUTOMATION_TESTS
-        const double PaintStartS = FPlatformTime::Seconds();
-#endif
         Z = SCompoundWidget::OnPaint(Args, Geo, Clip, List, Z, Style, Enabled) + 1;
-        const ATourDriver* PaintedCar = nullptr;
         if (bActive && DrivingAlpha > 0.01f)
         {
             if (const ATourDriver* Car = Owner.Get())
             {
-                PaintedCar = Car;
                 const ATourDriver* View = Car->GetFocusedCar();
                 if (!View) View = Car;
                 const TourUI::FPanel HudP = TourUI::FPanel{Geo, List, Z}.WithHudLayout(ActiveHudLayout);
                 HudP.WithOpacityOffset(DrivingAlpha).DrawSlowRailHud(*Car, View, bUseBroadcastHud);
             }
         }
-#if WITH_DEV_AUTOMATION_TESTS
-        TourSlateInternal::GetHudCadenceProbe().OnSlowPaint(
-            PaintedCar, (FPlatformTime::Seconds() - PaintStartS) * 1.0e6);
-#endif
         // Return a constant layer span so the sibling FastDynamic STourInvalidationPanel
         // always receives a stable IncomingLayerId and never triggers spurious recaches.
         return Z + TourSlateInvalidation::DualHudSlowRailLayerSpan;
@@ -1119,9 +827,6 @@ public:
     virtual int32 OnPaint(const FPaintArgs& Args,const FGeometry& Geo,const FSlateRect& Clip,
         FSlateWindowElementList& List,int32 Z,const FWidgetStyle& Style,bool Enabled) const override
     {
-#if WITH_DEV_AUTOMATION_TESTS
-        const double FastPaintStartS = FPlatformTime::Seconds();
-#endif
         Z=SCompoundWidget::OnPaint(Args,Geo,Clip,List,Z,Style,Enabled)+1;
         const auto* Car=Owner.Get();
         if (!Car) return Z;
@@ -1187,9 +892,6 @@ public:
         if (Page<4 && Sequence.IsPlaying())
             FSlateDrawElement::MakeBox(List,Z+4,Geo.ToPaintGeometry(),FCoreStyle::Get().GetBrush("WhiteBrush"),
                 ESlateDrawEffect::None,TourUI::RGB(0x050c16,.35f*(1.f-Reveal.GetLerp())));
-#if WITH_DEV_AUTOMATION_TESTS
-        TourSlateInternal::GetHudCadenceProbe().OnFastPaint((FPlatformTime::Seconds() - FastPaintStartS) * 1.0e6);
-#endif
         return Z+24;
     }
 private:

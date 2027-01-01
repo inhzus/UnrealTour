@@ -341,37 +341,36 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.ShortRangeAO"), ShortRangeAO));
 		TestEqual(TEXT("Item 274: r.Lumen.ScreenProbeGather.ShortRangeAO == 0"), ShortRangeAO, 0);
 
-		TestTrue(TEXT("Item 274: FastUpdateModeUseNeighborhoodClamp present"),
+		TestTrue(TEXT("Item 653: FastUpdateModeUseNeighborhoodClamp present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.FastUpdateModeUseNeighborhoodClamp"), FastClamp));
-		TestEqual(TEXT("Item 274: FastUpdateModeUseNeighborhoodClamp == 1"), FastClamp, 1);
+		TestEqual(TEXT("Item 653: FastUpdateModeUseNeighborhoodClamp == 0"), FastClamp, 0);
 
-		TestTrue(TEXT("Item 274: ScreenProbeGather MaxFramesAccumulated present"),
+		TestTrue(TEXT("Item 653: ScreenProbeGather MaxFramesAccumulated present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated"), MaxFrames));
-		TestEqual(TEXT("Item 274: ScreenProbeGather MaxFramesAccumulated == 2"), MaxFrames, 2);
+		TestEqual(TEXT("Item 653: ScreenProbeGather MaxFramesAccumulated == 8"), MaxFrames, 8);
 
-		TestTrue(TEXT("Item 274: ScreenProbeGather RejectBasedOnNormal present"),
+		TestTrue(TEXT("Item 653: ScreenProbeGather RejectBasedOnNormal present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.RejectBasedOnNormal"), RejectNormal));
-		TestEqual(TEXT("Item 274: ScreenProbeGather RejectBasedOnNormal == 1"), RejectNormal, 1);
+		TestEqual(TEXT("Item 653: ScreenProbeGather RejectBasedOnNormal == 0"), RejectNormal, 0);
 
-		TestTrue(TEXT("Item 274: ScreenProbeGather MaxFastUpdateModeAmount present"),
+		TestTrue(TEXT("Item 653: ScreenProbeGather MaxFastUpdateModeAmount present"),
 			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.MaxFastUpdateModeAmount"), MaxFastUpdate));
-		TestTrue(TEXT("Item 274: ScreenProbeGather MaxFastUpdateModeAmount == 1.0"),
-			FMath::IsNearlyEqual(MaxFastUpdate, 1.0f, 1.e-4f));
+		TestTrue(TEXT("Item 653: ScreenProbeGather MaxFastUpdateModeAmount == 0.9"),
+			FMath::IsNearlyEqual(MaxFastUpdate, 0.9f, 1.e-4f));
 
-		TestTrue(TEXT("Item 274: ScreenProbeGather FractionOfLightingMovingForFastUpdateMode present"),
+		TestTrue(TEXT("Item 653: ScreenProbeGather FractionOfLightingMovingForFastUpdateMode present"),
 			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.FractionOfLightingMovingForFastUpdateMode"), FracMoving));
-		TestTrue(TEXT("Item 274: ScreenProbeGather FractionOfLightingMovingForFastUpdateMode == 0.02"),
-			FMath::IsNearlyEqual(FracMoving, 0.02f, 1.e-4f));
+		TestTrue(TEXT("Item 653: ScreenProbeGather FractionOfLightingMovingForFastUpdateMode == 0.1"),
+			FMath::IsNearlyEqual(FracMoving, 0.1f, 1.e-4f));
 
 		TestTrue(TEXT("Item 274: r.Streamline.DilateMotionVectors present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Streamline.DilateMotionVectors"), DilateMV));
 		TestEqual(TEXT("Item 274: r.Streamline.DilateMotionVectors == 1"), DilateMV, 1);
 
-		// Keep ScreenTraces=1 and TemporalFilterProbes=1 intact (never forced to 0).
-		if (EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), ScreenTraces))
-		{
-			TestEqual(TEXT("Item 274: ScreenProbeGather.ScreenTraces remains enabled (1)"), ScreenTraces, 1);
-		}
+		// Item 653: ScreenProbeGather.ScreenTraces must be tier-aware in DefaultScalability.ini,
+		// not globally overridden in DefaultEngine.ini; TemporalFilterProbes remains enabled.
+		TestFalse(TEXT("Item 653: DefaultEngine.ini does not hard-override ScreenProbeGather.ScreenTraces"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), ScreenTraces));
 		if (EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.TemporalFilterProbes"), TemporalFilterProbes))
 		{
 			TestEqual(TEXT("Item 274: ScreenProbeGather.TemporalFilterProbes remains enabled (1)"), TemporalFilterProbes, 1);
@@ -384,6 +383,7 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		int32 EpicSpgDown = 0, CineSpgDown = 0, EpicRadCache = 0, EpicProbesBudget = 0;
 		int32 EpicIrrFmt = -1, EpicStoch = -1, EpicFoliageBackface = -1, EpicTransVolGrid = 0, EpicTraceVol = -1;
 		int32 EpicHitLight = -1, HighHitLight = -1;
+		int32 MedSpgScreenTraces = -1, HighSpgScreenTraces = -1, EpicSpgScreenTraces = -1, CineSpgScreenTraces = -1;
 		int32 EpicTsrR11 = -1, EpicTsrHistPct = -1, EpicTsrFlicker = -1, CineTsrHistPct = -1, CineTsrFlicker = -1;
 		int32 EpicTsrUpd = -1, EpicTsrRej = -1, EpicSceneFmt = 0, EpicLightShaft = -1;
 		int32 EpicTexPool = 0, EpicTexAmortize = 0;
@@ -412,6 +412,15 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@2"), TEXT("r.Lumen.HardwareRayTracing.HitLighting.Allowed"), HighHitLight) && HighHitLight == 0);
 		TestTrue(TEXT("Item 295 (T3.1): Ultra (@Cine) preserves ScreenProbeGather.DownsampleFactor == 16"),
 			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@Cine"), TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), CineSpgDown) && CineSpgDown == 16);
+		// Item 653: Tier-aware ScreenProbeGather.ScreenTraces (0 on HWRT Epic/Ultra, 1 on non-HWRT Medium/High).
+		TestTrue(TEXT("Item 653: Medium (@1) keeps ScreenProbeGather.ScreenTraces == 1 (no HWRT)"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@1"), TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), MedSpgScreenTraces) && MedSpgScreenTraces == 1);
+		TestTrue(TEXT("Item 653: High (@2) keeps ScreenProbeGather.ScreenTraces == 1 (no HWRT)"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@2"), TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), HighSpgScreenTraces) && HighSpgScreenTraces == 1);
+		TestTrue(TEXT("Item 653: Epic (@3) disables ScreenProbeGather.ScreenTraces == 0 (HWRT active)"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@3"), TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), EpicSpgScreenTraces) && EpicSpgScreenTraces == 0);
+		TestTrue(TEXT("Item 653: Ultra (@Cine) disables ScreenProbeGather.ScreenTraces == 0 (HWRT active)"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@Cine"), TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), CineSpgScreenTraces) && CineSpgScreenTraces == 0);
 
 		// Item 295 (T2.2) + Visuals 3.0 Wave 2: ReflectionQuality@3 (Optimized Epic) & @Cine (Ultra)
 		TestTrue(TEXT("Epic Reflection DownsampleFactor == 2"),

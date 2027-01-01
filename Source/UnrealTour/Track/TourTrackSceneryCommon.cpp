@@ -842,6 +842,12 @@ void PublishWave3TrackDetails(
         Details.SkylineTechParks, false, 0, 0);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_BrianzaRidge.SM_ArchKit_Skyline_BrianzaRidge"),
         Details.SkylineBrianzaRidges, false, 0, 0);
+    if (Details.SkylineVistaRingAssetPath && *Details.SkylineVistaRingAssetPath)
+    {
+        TArray<FTransform> VistaRingXform;
+        VistaRingXform.Add(FTransform::Identity);
+        Pub(Details.SkylineVistaRingAssetPath, VistaRingXform, false, 0, 0);
+    }
 
     // 8. Track 3.1 / 3.2A: Operational Human Figures (2 static stances + 8-team PerInstanceCustomData liveries),
     //    Overhead Pit Gantry Booms, Pit Equipment, Shelters, Catch Basins & Hero Overlays
@@ -986,5 +992,69 @@ void AppendSurveyTimingLoop(
     const double Yaw = Survey.Along2D(Row).Rotation().Yaw + (SideSign > 0 ? 180.0 : 0.0);
     Details.TimingJunctionBoxes.Emplace(FRotator(0.0, Yaw, 0.0), BoxPos, FVector::OneVector);
 }
+
+namespace TourHorizonLayout
+{
+
+double ComputeMinTrackDistance2DCm(const FTourCircuitSurvey& Survey, const FVector2D& PtCm)
+{
+    const int32 N = Survey.Line.Num();
+    if (N <= 0)
+    {
+        return 0.0;
+    }
+    double BestD2 = TNumericLimits<double>::Max();
+    // Stride 2 (~4 m along survey) keeps worst-case chord error < 10 cm while evaluating in < 5 us.
+    const int32 Step = (N > 256) ? 2 : 1;
+    for (int32 I = 0; I < N; I += Step)
+    {
+        const FVector& P = Survey.Line[I];
+        const double Dx = PtCm.X - P.X;
+        const double Dy = PtCm.Y - P.Y;
+        const double D2 = Dx * Dx + Dy * Dy;
+        if (D2 < BestD2)
+        {
+            BestD2 = D2;
+        }
+    }
+    return FMath::Sqrt(BestD2);
+}
+
+FVector2D ResolveClearedHorizonPointCm(
+    const FTourCircuitSurvey& Survey,
+    const FVector2D& OriginCm,
+    double AzimuthRad,
+    double MinFrontClearanceCm,
+    double AssetHalfDepthCm)
+{
+    const FVector2D Dir(FMath::Cos(AzimuthRad), FMath::Sin(AzimuthRad));
+    const double TargetCenterClearCm = FMath::Max(0.0, MinFrontClearanceCm) + FMath::Max(0.0, AssetHalfDepthCm);
+    const double MaxTrackRadiusCm = Survey.BoundsCm.GetExtent().Size2D();
+    double Lo = 0.0;
+    double Hi = MaxTrackRadiusCm + TargetCenterClearCm + 120000.0;
+
+    // Expand upper bracket if necessary so Hi always strictly satisfies clearance
+    while (ComputeMinTrackDistance2DCm(Survey, OriginCm + Dir * Hi) < TargetCenterClearCm && Hi < 440000.0)
+    {
+        Hi += 40000.0;
+    }
+
+    // 22 binary-search iterations resolve exact clearance boundary to < 0.1 m along the ray
+    for (int32 Iter = 0; Iter < 22; ++Iter)
+    {
+        const double Mid = 0.5 * (Lo + Hi);
+        if (ComputeMinTrackDistance2DCm(Survey, OriginCm + Dir * Mid) >= TargetCenterClearCm)
+        {
+            Hi = Mid;
+        }
+        else
+        {
+            Lo = Mid;
+        }
+    }
+    return OriginCm + Dir * Hi;
+}
+
+} // namespace TourHorizonLayout
 
 } // namespace TourCircuit

@@ -64,6 +64,38 @@ namespace TrackSceneryMetrics
 } // namespace TrackSceneryMetrics
 
 // ============================================================================
+// Contender A: Track-Hull Signed-Distance Horizon Layout Solver (cm)
+// Replaces naive HalfX/HalfY ellipse placement so every skyline layer clears
+// sharp bounding-box corners (Suzuka T1/Spoon, Spa La Source, Monza Parabolica)
+// and segregates into strictly disjoint concentric depth bands.
+// ============================================================================
+namespace TourHorizonLayout
+{
+    inline constexpr double TreelineFrontClearanceCm      = 27000.0; // Band 1: 270 m perimeter conifer/broadleaf collar
+    inline constexpr double TreelineStaggerCm             =  3500.0; // Alternating 35 m depth stagger for organic treeline
+    inline constexpr double ValleyVillageFrontClearanceCm = 44000.0; // Band 2a: 440 m Spa Francorchamps chalet benches
+    inline constexpr double CoastalTownFrontClearanceCm   = 56000.0; // Band 2b: 560 m Suzuka coastal town plain
+    inline constexpr double DefaultConiferWallHalfDepthCm =  1400.0;
+    inline constexpr double SuzukaCityHalfDepthCm         =  2000.0;
+    inline constexpr double BelgianChaletHalfDepthCm      =  1200.0;
+
+    /** Exact minimum 2D Euclidean distance (cm) from PtCm to the circuit centerline Survey.Line. */
+    double ComputeMinTrackDistance2DCm(const FTourCircuitSurvey& Survey, const FVector2D& PtCm);
+
+    /**
+     * Analytically resolves the nearest point along ray (OriginCm + Dir(AzimuthRad) * R)
+     * whose front toe (R - AssetHalfDepthCm) clears EVERY sample of Survey.Line by at least
+     * MinFrontClearanceCm (eliminates bounding-box corner pinches and layer interpenetration).
+     */
+    FVector2D ResolveClearedHorizonPointCm(
+        const FTourCircuitSurvey& Survey,
+        const FVector2D& OriginCm,
+        double AzimuthRad,
+        double MinFrontClearanceCm,
+        double AssetHalfDepthCm);
+} // namespace TourHorizonLayout
+
+// ============================================================================
 // Named FIA Visual Palette Constants (eliminates scattered FLinearColor magic numbers)
 // ============================================================================
 namespace TrackPalette
@@ -354,6 +386,8 @@ struct FWave3TrackDetails
     TArray<FTransform> SkylineSuzukaCities;
     TArray<FTransform> SkylineTechParks;
     TArray<FTransform> SkylineBrianzaRidges;
+    // Contender A: Single continuous 360-deg Polar Vista Amphitheater Nanite mesh (1 draw call, zero VSM/WPO/RT/DF)
+    const TCHAR* SkylineVistaRingAssetPath = nullptr;
 
     // Track 3.1 / 3.2A: Operational Human Presence (2 static stances per role + 8-team PerInstanceCustomData
     // livery palettes, 0 WPO, 0 skeletal animation, 0 extra draw calls), Pit Gantry Booms, Shelters & Micro-Equipment

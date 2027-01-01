@@ -1148,25 +1148,23 @@ void BuildSuzukaScenery(
             }
         }
 
-        // Track 1.1 Wave 1: Opaque Low-Poly Mie Prefecture Distant Hills & Ferris Wheel Motopia Park Pavilions
-        // Strictly NoCollision, bCastShadow=false, bVisibleInRayTracing=false, bAffectDistanceFieldLighting=false!
+        // Contender A: Continuous 360-deg Polar Vista Amphitheater + Track-SDF Segregated Coastal Skyline!
+        // Retires corner-pinched discrete MieHill / SuzukaMountain cards (which pinched T1 at 154 m and Spoon
+        // at 107 m with 3-layer city/treeline interpenetration) in favor of:
+        //   - Band 1 (Front >= 270 m): 360-deg perimeter conifer treeline collar (zero hill overlap)
+        //   - Band 2 (Front >= 560 m, East coastal sector): Rebuilt low-rise 5-20 m coastal Suzuka City
+        //   - Band 3 (East): Wide shimmering Ise Bay coastal ocean horizon
+        //   - Band 4 (Front >= 958 m, West/NW/SW): Single welded 360-deg VistaRing_Suzuka Nanite amphitheater
+        //     with 2048x512 eroded DEM atlas & live 8-step pixel-shader heightfield shadow raymarching!
         {
             const FBox B = Survey.BoundsCm;
             const FVector2D Ctr = FVector2D(B.GetCenter().X, B.GetCenter().Y);
-            constexpr int32 NumHills = 14;
-            for (int32 Hi = 0; Hi < NumHills; ++Hi)
-            {
-                const double Ang = double(Hi) * (UE_DOUBLE_TWO_PI / double(NumHills));
-                const double RadX = 0.5 * (B.Max.X - B.Min.X) + 42000.0 + double(Hi % 2) * 14000.0;
-                const double RadY = 0.5 * (B.Max.Y - B.Min.Y) + 42000.0 + double((Hi + 1) % 2) * 14000.0;
-                const double HX = Ctr.X + FMath::Cos(Ang) * RadX;
-                const double HY = Ctr.Y + FMath::Sin(Ang) * RadY;
-                const double HZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, HX, HY, 0.0) - 320.0;
-                const double HYaw = FMath::RadiansToDegrees(Ang) + 90.0;
-                const double HSxy = 1.05 + 0.25 * double(Hi % 3);
-                const double HSz  = 0.85 + 0.22 * double((Hi + 1) % 3);
-                Wave3.SkylineMieHills.Emplace(FRotator(0.0, HYaw, 0.0), FVector(HX, HY, HZ), FVector(HSxy, HSxy, HSz));
-            }
+            const double HalfX = 0.5 * (B.Max.X - B.Min.X);
+
+            // Single continuous 360-deg welded Nanite Vista Amphitheater (1 draw call, zero VSM/WPO/RT/DF)
+            Wave3.SkylineVistaRingAssetPath =
+                TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_VistaRing_Suzuka.SM_ArchKit_Skyline_VistaRing_Suzuka");
+
             // Motopia amusement park low-poly pavilion silhouettes framing the Suzuka Ferris Wheel at (92500, 17500)
             struct FParkSpec { double X, Y, Yaw, Scale; };
             static constexpr FParkSpec ParkSpecs[] = {
@@ -1181,47 +1179,40 @@ void BuildSuzukaScenery(
                 Wave3.SkylineParkPavilions.Emplace(FRotator(0.0, P.Yaw, 0.0), FVector(P.X, P.Y, PZ), FVector(P.Scale));
             }
 
-            // Track 3.0 Wave 3: West Mt. Gozaisho Mountain Range, East Ise Bay Coastal Water + Suzuka City Skyline,
-            // and 360-deg Mie Perimeter Tree Wall Ring (eliminates distant Suzuka horizon cutoffs!)
-            const double HalfX = 0.5 * (B.Max.X - B.Min.X);
-            const double HalfY = 0.5 * (B.Max.Y - B.Min.Y);
-            // West semicircle (-X = west toward Suzuka Mountains / Mt. Gozaisho)
-            for (int32 Mi = 0; Mi < 10; ++Mi)
+            // Band 2: Low-rise coastal Suzuka City along East/NE/SE coastal plain (strictly cleared >= 560 m from track!)
+            constexpr int32 NumCoastalTownClusters = 7;
+            for (int32 Ci = 0; Ci < NumCoastalTownClusters; ++Ci)
             {
-                const double Ang = FMath::DegreesToRadians(105.0 + double(Mi) * 16.5);
-                const double MX = Ctr.X + FMath::Cos(Ang) * (HalfX + 68000.0);
-                const double MY = Ctr.Y + FMath::Sin(Ang) * (HalfY + 68000.0);
-                const double MZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, MX, MY, 0.0) - 950.0;
-                Wave3.SkylineSuzukaMountains.Emplace(
-                    FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
-                    FVector(MX, MY, MZ), FVector(1.25, 1.20, 1.05 + 0.25 * double(Mi % 3)));
-            }
-            // East semicircle (+X = east toward Suzuka City & Ise Bay)
-            for (int32 Ci = 0; Ci < 8; ++Ci)
-            {
-                const double Ang = FMath::DegreesToRadians(-68.0 + double(Ci) * 19.5);
-                const double UX = Ctr.X + FMath::Cos(Ang) * (HalfX + 52000.0);
-                const double UY = Ctr.Y + FMath::Sin(Ang) * (HalfY + 52000.0);
-                const double UZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, UX, UY, 0.0) - 180.0;
+                const double Ang = FMath::DegreesToRadians(-54.0 + double(Ci) * 18.0);
+                const FVector2D Pt = TourHorizonLayout::ResolveClearedHorizonPointCm(
+                    Survey, Ctr, Ang,
+                    TourHorizonLayout::CoastalTownFrontClearanceCm + double(Ci % 2) * 5500.0,
+                    TourHorizonLayout::SuzukaCityHalfDepthCm);
+                const double UZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, Pt.X, Pt.Y, 0.0) - 220.0;
                 Wave3.SkylineSuzukaCities.Emplace(
                     FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
-                    FVector(UX, UY, UZ), FVector(1.25));
+                    FVector(Pt.X, Pt.Y, UZ), FVector(1.0, 1.0, 1.0));
             }
+
+            // Band 3: Wide Ise Bay coastal water horizon east of Turn 1 & Main Straight (extending out to Chita headland)
             Wave3.SkylineIseBayWaters.Emplace(
                 FRotator(0.0, 90.0, 0.0),
-                FVector(Ctr.X + HalfX + 125000.0, Ctr.Y, -620.0),
-                FVector::OneVector);
-            // Complete 360-deg Mie hillside perimeter treeline ring
-            constexpr int32 NumSuzWalls = 48;
+                FVector(Ctr.X + HalfX + 155000.0, Ctr.Y, -780.0),
+                FVector(1.65, 1.85, 1.0));
+
+            // Band 1: Complete 360-deg Mie hillside perimeter treeline collar strictly cleared >= 270 m from track!
+            constexpr int32 NumSuzWalls = 52;
             for (int32 Wi = 0; Wi < NumSuzWalls; ++Wi)
             {
                 const double Ang = double(Wi) * (UE_DOUBLE_TWO_PI / double(NumSuzWalls));
-                const double WX = Ctr.X + FMath::Cos(Ang) * (HalfX + 36000.0 + double(Wi % 2) * 5000.0);
-                const double WY = Ctr.Y + FMath::Sin(Ang) * (HalfY + 36000.0 + double((Wi + 1) % 2) * 5000.0);
-                const double WZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, WX, WY, 0.0) - 140.0;
+                const FVector2D Pt = TourHorizonLayout::ResolveClearedHorizonPointCm(
+                    Survey, Ctr, Ang,
+                    TourHorizonLayout::TreelineFrontClearanceCm + double(Wi % 2) * TourHorizonLayout::TreelineStaggerCm,
+                    TourHorizonLayout::DefaultConiferWallHalfDepthCm);
+                const double WZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, Pt.X, Pt.Y, 0.0) - 140.0;
                 HybridConiferSkylineWalls.Emplace(
                     FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
-                    FVector(WX, WY, WZ), FVector(1.42, 1.18, 1.32));
+                    FVector(Pt.X, Pt.Y, WZ), FVector(1.42, 1.18, 1.32));
             }
             Wave3.SkylineFarTreeWallStartCullCm = 200000;
             Wave3.SkylineFarTreeWallEndCullCm = 265000;

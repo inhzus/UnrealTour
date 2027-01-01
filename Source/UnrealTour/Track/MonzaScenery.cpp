@@ -1238,22 +1238,12 @@ void BuildMonzaScenery(
                         FVector(ScXY, 1.05, ScZ));
                 }
             }
-            // Track 3.0 Wave 3: Distant Brianza / Lombardy Prealps foothills silhouette north of Parco di Monza
-            {
-                const FVector2D MCtr(Bounds.GetCenter().X, Bounds.GetCenter().Y);
-                const double HalfX = 0.5 * (Bounds.Max.X - Bounds.Min.X);
-                const double HalfY = 0.5 * (Bounds.Max.Y - Bounds.Min.Y);
-                for (int32 Bi = 0; Bi < 9; ++Bi)
-                {
-                    const double Ang = FMath::DegreesToRadians(20.0 + double(Bi) * 17.5);
-                    const double BX = MCtr.X + FMath::Cos(Ang) * (HalfX + 78000.0);
-                    const double BY = MCtr.Y + FMath::Sin(Ang) * (HalfY + 78000.0);
-                    const double BZ = EvalMonzaTerrainZCm(Survey, TerrainEval, BX, BY, 0.0) - 420.0;
-                    Wave3.SkylineBrianzaRidges.Emplace(
-                        FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
-                        FVector(BX, BY, BZ), FVector(1.25, 1.15, 0.95 + 0.25 * double(Bi % 3)));
-                }
-            }
+            // Contender A: Continuous 360-deg Monza Polar Vista Amphitheater:
+            //   - Clears misplaced 337 m South (+Y) BrianzaRidge rock cards behind Parabolica (true flat Po Valley!)
+            //   - Stages geographically authentic distant Brianza foothills (1.3-2.2 km) + jagged dolomitic
+            //     Lombardy Prealps (Grigne / Monte Resegone, 2.5-4.3 km) along the North (-Y) semicircle!
+            Wave3.SkylineVistaRingAssetPath =
+                TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_VistaRing_Monza.SM_ArchKit_Skyline_VistaRing_Monza");
             // Track 2.0-C Wave 1: Calibrated far-distance culling for Monza SkylineFarTreeWalls
             // (keeps full 1.12 km Main Straight, Curva Grande, Serraglio & Parabolica horizons 100% solid
             // while culling opposite-end woodland walls beyond 1.35-1.75 km).

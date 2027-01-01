@@ -1346,51 +1346,45 @@ void BuildSpaScenery(
                     }
                 }
             }
-            // Track 3.0 Wave 3: Full 360-degree Ardennes Mountain Ridge Massifs, Francorchamps Village
-            // Silhouettes & Complete Perimeter Tree-Wall Ring -> eliminates +102 m elevation horizon cutoffs!
+            // Contender A: Continuous 360-deg Ardennes Polar Vista Amphitheater (Front >= 927 m, completely curing
+            // La Source ~10 m ArdennesRidge[11] intrusion!) + Track-SDF Segregated Village & Perimeter Treeline Bands!
             const FBox SB = Survey.BoundsCm;
             const FVector2D SCtr(SB.GetCenter().X, SB.GetCenter().Y);
-            const double HalfX = 0.5 * (SB.Max.X - SB.Min.X);
-            const double HalfY = 0.5 * (SB.Max.Y - SB.Min.Y);
-            constexpr int32 NumRidges = 18;
-            for (int32 Ri = 0; Ri < NumRidges; ++Ri)
+
+            Wave3.SkylineVistaRingAssetPath =
+                TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_VistaRing_Spa.SM_ArchKit_Skyline_VistaRing_Spa");
+
+            // Band 2: Francorchamps Belgian chalet village silhouettes cleanly seated at >= 440 m from track
+            constexpr int32 NumVillageClusters = 10;
+            for (int32 Vi = 0; Vi < NumVillageClusters; ++Vi)
             {
-                const double Ang = double(Ri) * (UE_DOUBLE_TWO_PI / double(NumRidges));
-                const double RadX = HalfX + 54000.0 + double(Ri % 2) * 14000.0;
-                const double RadY = HalfY + 54000.0 + double((Ri + 1) % 2) * 14000.0;
-                const double RX = SCtr.X + FMath::Cos(Ang) * RadX;
-                const double RY = SCtr.Y + FMath::Sin(Ang) * RadY;
-                const double RZ = EvalTerrainZCm(Survey, TerrainEval, RX, RY, 0.0) - 900.0;
-                const double RYaw = FMath::RadiansToDegrees(Ang) + 90.0;
-                const double Sxy = 1.15 + 0.25 * double(Ri % 3);
-                const double Sz = 0.95 + 0.28 * double((Ri + 1) % 3);
-                Wave3.SkylineArdennesRidges.Emplace(
-                    FRotator(0.0, RYaw, 0.0), FVector(RX, RY, RZ), FVector(Sxy, Sxy, Sz));
-                if (Ri % 2 == 0)
-                {
-                    const double VX = SCtr.X + FMath::Cos(Ang + 0.14) * (HalfX + 34000.0);
-                    const double VY = SCtr.Y + FMath::Sin(Ang + 0.14) * (HalfY + 34000.0);
-                    const double VZ = EvalTerrainZCm(Survey, TerrainEval, VX, VY, 0.0) - 40.0;
-                    Wave3.SkylineBelgianChalets.Emplace(
-                        FRotator(0.0, RYaw + 18.0, 0.0), FVector(VX, VY, VZ), FVector(1.05));
-                }
+                const double Ang = double(Vi) * (UE_DOUBLE_TWO_PI / double(NumVillageClusters)) + 0.14;
+                const FVector2D Pt = TourHorizonLayout::ResolveClearedHorizonPointCm(
+                    Survey, SCtr, Ang,
+                    TourHorizonLayout::ValleyVillageFrontClearanceCm + double(Vi % 2) * 5000.0,
+                    TourHorizonLayout::BelgianChaletHalfDepthCm);
+                const double VZ = EvalTerrainZCm(Survey, TerrainEval, Pt.X, Pt.Y, 0.0) - 40.0;
+                Wave3.SkylineBelgianChalets.Emplace(
+                    FRotator(0.0, FMath::RadiansToDegrees(Ang) + 108.0, 0.0),
+                    FVector(Pt.X, Pt.Y, VZ), FVector(1.05));
             }
-            // Complete 360-deg perimeter treeline ring sealing valley horizons outside 420 m terrain fallback
+
+            // Band 1: Complete 360-deg perimeter Ardennes conifer treeline strictly cleared >= 270 m from track
             constexpr int32 NumRingWalls = 56;
             for (int32 Wi = 0; Wi < NumRingWalls; ++Wi)
             {
                 const double Ang = double(Wi) * (UE_DOUBLE_TWO_PI / double(NumRingWalls));
-                const double RadX = HalfX + 38000.0 + double(Wi % 2) * 5500.0;
-                const double RadY = HalfY + 38000.0 + double((Wi + 1) % 2) * 5500.0;
-                const double WX = SCtr.X + FMath::Cos(Ang) * RadX;
-                const double WY = SCtr.Y + FMath::Sin(Ang) * RadY;
-                const double WZ = EvalTerrainZCm(Survey, TerrainEval, WX, WY, 0.0) - 160.0;
+                const FVector2D Pt = TourHorizonLayout::ResolveClearedHorizonPointCm(
+                    Survey, SCtr, Ang,
+                    TourHorizonLayout::TreelineFrontClearanceCm + double(Wi % 2) * TourHorizonLayout::TreelineStaggerCm,
+                    TourHorizonLayout::DefaultConiferWallHalfDepthCm);
+                const double WZ = EvalTerrainZCm(Survey, TerrainEval, Pt.X, Pt.Y, 0.0) - 160.0;
                 HybridConiferSkylineWalls.Emplace(
                     FRotator(0.0, FMath::RadiansToDegrees(Ang) + 90.0, 0.0),
-                    FVector(WX, WY, WZ), FVector(1.48, 1.22, 1.42));
+                    FVector(Pt.X, Pt.Y, WZ), FVector(1.48, 1.22, 1.42));
             }
             // Keep SkylineFarTreeWall cull within TourSpaTests <=180000 cm gate while uncapped
-            // SkylineArdennesRidges & SkylineBelgianChalets seal the full 360-deg distant horizon!
+            // VistaRing_Spa & SkylineBelgianChalets seal the full 360-deg distant Ardennes horizon!
             Wave3.SkylineFarTreeWallStartCullCm = 120000;
             Wave3.SkylineFarTreeWallEndCullCm = 160000;
         }

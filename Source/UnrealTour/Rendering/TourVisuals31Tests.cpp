@@ -21,6 +21,8 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/Scene.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialInstanceConstant.h"
@@ -578,6 +580,163 @@ bool FTourVisuals31BTest::RunTest(const FString&)
 				TestFalse(TEXT("Visuals31B: Lit SkidmarkMesh uploads road normals (bUnlitCompactVertexUpdate=false)"),
 					SkComp->IsUnlitCompactVertexUpdate());
 			}
+		}
+	}
+
+	return !HasAnyErrors();
+}
+
+// =========================================================================
+// Contender A (visuals-mtn-a): Continuous 360-deg Polar Vista Amphitheater,
+// 2048x512 DEM Atlas, Live Heightfield Shadow Raymarching & Track-SDF Layout
+// =========================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourVistaPanoramaTest, "UnrealTour.Rendering.VistaPanorama",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourVistaPanoramaTest::RunTest(const FString&)
+{
+	using namespace TourCircuit;
+	using TourTrackRegistry::ETourCircuitId;
+
+	// 1. Master material M_TrackVistaPanorama contract (Opaque, DefaultLit, WorldNormal, Zero-WPO, live raymarch)
+	UMaterial* VistaMaster = LoadObject<UMaterial>(
+		nullptr, TEXT("/Game/Track/ArchKit/Materials/M_TrackVistaPanorama.M_TrackVistaPanorama"));
+	if (TestNotNull(TEXT("VistaPanorama: M_TrackVistaPanorama loads cleanly"), VistaMaster))
+	{
+		TestEqual(TEXT("VistaPanorama: M_TrackVistaPanorama is BLEND_Opaque"),
+			int32(VistaMaster->GetBlendMode()), int32(BLEND_Opaque));
+		TestTrue(TEXT("VistaPanorama: M_TrackVistaPanorama uses MSM_DefaultLit"),
+			VistaMaster->GetShadingModels().HasShadingModel(MSM_DefaultLit));
+		TestFalse(TEXT("VistaPanorama: M_TrackVistaPanorama uses world-space normals (bTangentSpaceNormal=false)"),
+			VistaMaster->bTangentSpaceNormal != 0);
+
+		bool bHasRaymarch = false;
+		for (const UMaterialExpression* Expr : VistaMaster->GetExpressions())
+		{
+			if (const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expr))
+			{
+				if (Custom->Code.Contains(TEXT("HeightNormalTex.SampleLevel")) &&
+					Custom->Code.Contains(TEXT("shadowVis")))
+				{
+					bHasRaymarch = true;
+					break;
+				}
+			}
+		}
+		TestTrue(TEXT("VistaPanorama: M_TrackVistaPanorama embeds live 8-step heightfield shadow raymarch"), bHasRaymarch);
+	}
+
+	// 2. Per-circuit MI, 2048x512 DEM textures, and welded Nanite VistaRing StaticMeshes (Suzuka, Spa, Monza)
+	struct FCircuitVistaAssetCheck
+	{
+		const TCHAR* Name;
+		const TCHAR* MiPath;
+		const TCHAR* HnTexPath;
+		const TCHAR* BsTexPath;
+		const TCHAR* MeshPath;
+	};
+	static constexpr FCircuitVistaAssetCheck AssetChecks[] = {
+		{
+			TEXT("Suzuka"),
+			TEXT("/Game/Track/ArchKit/Materials/MI_Vista_Suzuka.MI_Vista_Suzuka"),
+			TEXT("/Game/Track/ArchKit/Textures/T_Vista_Suzuka_HeightNormal.T_Vista_Suzuka_HeightNormal"),
+			TEXT("/Game/Track/ArchKit/Textures/T_Vista_Suzuka_BiomeSplat.T_Vista_Suzuka_BiomeSplat"),
+			TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_VistaRing_Suzuka.SM_ArchKit_Skyline_VistaRing_Suzuka"),
+		},
+		{
+			TEXT("Spa"),
+			TEXT("/Game/Track/ArchKit/Materials/MI_Vista_Spa.MI_Vista_Spa"),
+			TEXT("/Game/Track/ArchKit/Textures/T_Vista_Spa_HeightNormal.T_Vista_Spa_HeightNormal"),
+			TEXT("/Game/Track/ArchKit/Textures/T_Vista_Spa_BiomeSplat.T_Vista_Spa_BiomeSplat"),
+			TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_VistaRing_Spa.SM_ArchKit_Skyline_VistaRing_Spa"),
+		},
+		{
+			TEXT("Monza"),
+			TEXT("/Game/Track/ArchKit/Materials/MI_Vista_Monza.MI_Vista_Monza"),
+			TEXT("/Game/Track/ArchKit/Textures/T_Vista_Monza_HeightNormal.T_Vista_Monza_HeightNormal"),
+			TEXT("/Game/Track/ArchKit/Textures/T_Vista_Monza_BiomeSplat.T_Vista_Monza_BiomeSplat"),
+			TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_VistaRing_Monza.SM_ArchKit_Skyline_VistaRing_Monza"),
+		},
+	};
+
+	for (const FCircuitVistaAssetCheck& C : AssetChecks)
+	{
+		UMaterialInstanceConstant* MI = LoadObject<UMaterialInstanceConstant>(nullptr, C.MiPath);
+		TestTrue(FString::Printf(TEXT("VistaPanorama: %s MI parents to M_TrackVistaPanorama"), C.Name),
+			MI != nullptr && VistaMaster != nullptr && MI->Parent == VistaMaster);
+
+		UTexture2D* HnTex = LoadObject<UTexture2D>(nullptr, C.HnTexPath);
+		if (TestNotNull(FString::Printf(TEXT("VistaPanorama: %s HeightNormal texture loads"), C.Name), HnTex))
+		{
+			const FIntPoint HnSize = HnTex->GetImportedSize();
+			TestEqual(FString::Printf(TEXT("VistaPanorama: %s HeightNormal width == 2048"), C.Name), HnSize.X, 2048);
+			TestEqual(FString::Printf(TEXT("VistaPanorama: %s HeightNormal height == 512"), C.Name), HnSize.Y, 512);
+			TestFalse(FString::Printf(TEXT("VistaPanorama: %s HeightNormal is Linear (SRGB=false)"), C.Name), HnTex->SRGB != 0);
+			TestEqual(FString::Printf(TEXT("VistaPanorama: %s HeightNormal wraps seamlessly in X"), C.Name),
+				int32(HnTex->AddressX), int32(TA_Wrap));
+			TestEqual(FString::Printf(TEXT("VistaPanorama: %s HeightNormal clamps in Y"), C.Name),
+				int32(HnTex->AddressY), int32(TA_Clamp));
+		}
+
+		UTexture2D* BsTex = LoadObject<UTexture2D>(nullptr, C.BsTexPath);
+		if (TestNotNull(FString::Printf(TEXT("VistaPanorama: %s BiomeSplat texture loads"), C.Name), BsTex))
+		{
+			const FIntPoint BsSize = BsTex->GetImportedSize();
+			TestEqual(FString::Printf(TEXT("VistaPanorama: %s BiomeSplat width == 2048"), C.Name), BsSize.X, 2048);
+			TestEqual(FString::Printf(TEXT("VistaPanorama: %s BiomeSplat height == 512"), C.Name), BsSize.Y, 512);
+			TestTrue(FString::Printf(TEXT("VistaPanorama: %s BiomeSplat is sRGB"), C.Name), BsTex->SRGB != 0);
+			TestEqual(FString::Printf(TEXT("VistaPanorama: %s BiomeSplat wraps seamlessly in X"), C.Name),
+				int32(BsTex->AddressX), int32(TA_Wrap));
+		}
+
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, C.MeshPath);
+		if (TestNotNull(FString::Printf(TEXT("VistaPanorama: %s VistaRing mesh loads"), C.Name), Mesh))
+		{
+			TestTrue(FString::Printf(TEXT("VistaPanorama: %s VistaRing has Nanite enabled"), C.Name),
+				Mesh->IsNaniteEnabled());
+			TestFalse(FString::Printf(TEXT("VistaPanorama: %s VistaRing disables MeshDistanceField"), C.Name),
+				Mesh->bGenerateMeshDistanceField != 0);
+			TestFalse(FString::Printf(TEXT("VistaPanorama: %s VistaRing disables SupportRayTracing"), C.Name),
+				Mesh->bSupportRayTracing != 0);
+			const FBoxSphereBounds Bounds = Mesh->GetBounds();
+			TestTrue(FString::Printf(TEXT("VistaPanorama: %s VistaRing spans >= 4.0 km radius"), C.Name),
+				Bounds.BoxExtent.X >= 400000.0 && Bounds.BoxExtent.Y >= 400000.0);
+		}
+	}
+
+	// 3. Upgraded low-rise coastal SuzukaCity height cap (<= 22 m, retiring 33 m blank grey boxes)
+	if (UStaticMesh* CityMesh = LoadObject<UStaticMesh>(
+		nullptr, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_SuzukaCity.SM_ArchKit_Skyline_SuzukaCity")))
+	{
+		const FBox Box = CityMesh->GetBoundingBox();
+		TestTrue(FString::Printf(TEXT("VistaPanorama: Upgraded SuzukaCity max height <= 2200 cm (got %.0f cm)"), Box.Max.Z),
+			Box.Max.Z <= 2200.0 && Box.Max.Z >= 1200.0);
+	}
+
+	// 4. Analytical Track-Hull SDF Clearance Solver invariant across Suzuka, Spa, and Monza corners
+	for (const ETourCircuitId Cid : { ETourCircuitId::SuzukaGP, ETourCircuitId::SpaFrancorchamps, ETourCircuitId::MonzaGP })
+	{
+		const TSharedRef<const FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(Cid);
+		const FVector2D Ctr(Survey->BoundsCm.GetCenter().X, Survey->BoundsCm.GetCenter().Y);
+		constexpr int32 NumRays = 36;
+		for (int32 Ri = 0; Ri < NumRays; ++Ri)
+		{
+			const double Ang = double(Ri) * (UE_DOUBLE_TWO_PI / double(NumRays));
+			const FVector2D TreePt = TourHorizonLayout::ResolveClearedHorizonPointCm(
+				*Survey, Ctr, Ang,
+				TourHorizonLayout::TreelineFrontClearanceCm,
+				TourHorizonLayout::DefaultConiferWallHalfDepthCm);
+			const double TreeDistCm = TourHorizonLayout::ComputeMinTrackDistance2DCm(*Survey, TreePt);
+			TestTrue(TEXT("VistaPanorama: Track-SDF Treeline ray clears >= 270 m + half-depth around corners"),
+				TreeDistCm >= TourHorizonLayout::TreelineFrontClearanceCm + TourHorizonLayout::DefaultConiferWallHalfDepthCm - 50.0);
+
+			const FVector2D TownPt = TourHorizonLayout::ResolveClearedHorizonPointCm(
+				*Survey, Ctr, Ang,
+				TourHorizonLayout::CoastalTownFrontClearanceCm,
+				TourHorizonLayout::SuzukaCityHalfDepthCm);
+			const double TownDistCm = TourHorizonLayout::ComputeMinTrackDistance2DCm(*Survey, TownPt);
+			TestTrue(TEXT("VistaPanorama: Track-SDF Town ray clears >= 560 m + half-depth around corners"),
+				TownDistCm >= TourHorizonLayout::CoastalTownFrontClearanceCm + TourHorizonLayout::SuzukaCityHalfDepthCm - 50.0);
 		}
 	}
 

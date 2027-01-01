@@ -71,7 +71,7 @@ WET_ASTRO_TINT_MIN_G = 0.08              # Vertex green threshold identifying as
 WET_ASTRO_TINT_MAX_R = 0.08              # Vertex red ceiling identifying astroturf
 WET_DRY_LINE_WET_REDUCTION = 0.84        # Visuals 3.1A: sharpened dry-line groove wetness reduction (0.72 -> 0.84; 0 dry change)
 WET_DRY_LINE_PUDDLE_REDUCTION = 0.92     # Dry-line groove puddle suppression factor
-WET_ASPHALT_DARK_TARGET = 0.40           # M1: deep porous soaked wet tarmac albedo darkening
+WET_ASPHALT_DARK_TARGET = 0.30           # M1 + Item 666 polish: deep porous soaked wet charcoal tarmac albedo darkening (0 dry change)
 WET_PAINT_DARK_TARGET = 0.70             # Wet white-line/kerb albedo darkening multiplier
 WET_ASTRO_DARK_TARGET = 0.68             # Wet astroturf albedo darkening multiplier
 WET_ASPHALT_SPEC = 0.29                  # Q1 Ultra: true-water Fresnel F0=0.0232 wet SMA asphalt (physical [0.26..0.32])
@@ -81,7 +81,7 @@ WET_SPEC_MIN = 0.14                      # Lower clamp for wet dielectric specul
 WET_SPEC_MAX = 0.34                      # Upper clamp for wet dielectric specular (kills 2.43x fake chrome F0)
 WET_FILM_MIN_ROUGH = 0.140               # Q1 Ultra: aggregate-valley damp sheen floor (bridges straight/corner transition)
 WET_FILM_VALLEY_ROUGH = 0.148            # Wet SMA micro-valley glossy target roughness
-WET_FILM_PEAK_ROUGH = 0.295              # Exposed aggregate stone crown roughness (kills obsidian ice-rink)
+WET_FILM_PEAK_ROUGH = 0.345              # Exposed aggregate stone crown roughness (sharper puddle-vs-stone separation, zero plastic sheen)
 WET_FILM_DRY_LINE_ROUGH = 0.63           # Visuals 3.1A: crisp matte driven dry-line / tire wake roughness (0.58 -> 0.63)
 WET_PUDDLE_FREQ_X = 0.0014               # rad/cm, macro basin domain-warped X frequency (~45 m)
 WET_PUDDLE_FREQ_Y1 = 0.0021              # rad/cm, macro basin domain-warp Y frequency
@@ -93,7 +93,7 @@ WET_PUDDLE_VAR_GATE_LO = 0.015           # Minimum puddleBase before organic bre
 WET_PUDDLE_VAR_GATE_HI = 0.085           # Full organic puddle perturbation threshold
 WET_PUDDLE_ALBEDO_LO = 0.205             # Q1 Ultra: puddle albedo darkening ramp start (~2.46 mm)
 WET_PUDDLE_ALBEDO_HI = 0.315             # Q1 Ultra: puddle albedo darkening ramp end (~3.78 mm)
-WET_PUDDLE_ALBEDO_TINT = 0.85            # Deep standing puddle cool-slate albedo multiplier
+WET_PUDDLE_ALBEDO_TINT = 0.78            # Deep standing puddle cool-charcoal albedo multiplier (sharper puddle-vs-stone separation)
 WET_PUDDLE_MASK_LO = 0.205               # Q1 Ultra: calibrated for 25-38% corner puddle coverage (~2.46 mm)
 WET_PUDDLE_MASK_HI = 0.310               # Q1 Ultra: standing puddle mask ramp end (~3.72 mm)
 WET_PUDDLE_AGG_INTERLOCK = 0.048         # 2K aggregate height-lerp puddle border interlock
@@ -1114,11 +1114,11 @@ float camDistCm = WetEval.w;
 float distFade = 1.0 - smoothstep({WET_PUDDLE_DIST_RAMP_START_CM}, {WET_PUDDLE_DIST_RAMP_END_CM}, camDistCm);
 if (distFade <= 0.005) return 0.0;
 float aggValley = 1.0 - smoothstep(0.24, 0.78, saturate(AggH));
-// Standing puddle lenses (starts at 0.115 for organic straight-line micro-puddles) get full mirror clearcoat;
-// wet asphalt valleys get partial glossy water film while stone crowns stay porous matte!
-float puddleLens = smoothstep(0.115, 0.255, WetEval.z);
-float filmCoat = saturate(effWet * effWet * (0.20 + 0.52 * aggValley));
-float coat = saturate(max(puddleLens * 0.96, filmCoat)) * (1.0 - isAstro) * distFade;
+// Standing puddle lenses get full mirror clearcoat; non-puddle wet stone stays rich dark porous charcoal
+// with restrained clearcoat only in deep aggregate valleys (sharper puddle-vs-stone tonal separation, zero grey glaze).
+float puddleLens = smoothstep(0.125, 0.265, WetEval.z);
+float filmCoat = saturate(effWet * effWet * (0.04 + 0.24 * aggValley * aggValley));
+float coat = saturate(max(puddleLens * 0.94, filmCoat)) * (1.0 - isAstro) * distFade;
 return coat;
 """,
             1,
@@ -1129,17 +1129,17 @@ return coat;
         wet_clearcoat_rough = self.shader(
             860,
             1020,
-            "Contender A Dual-Layer Wet Road ClearCoat Roughness (0.022..0.065 mirror water top-lobe)",
+            "Contender A Dual-Layer Wet Road ClearCoat Roughness (0.016..0.028 puddles vs 0.105..0.138 wet film)",
             f"""
 if (WetEval.z < 0.0) return 0.05;
-float puddleLens = smoothstep(0.115, 0.255, WetEval.z);
+float puddleLens = smoothstep(0.125, 0.265, WetEval.z);
 float rInt = saturate(RainInt);
-float calmPuddleR = lerp(0.038, 0.016, puddleLens);
-float stormPuddleR = lerp(0.056, 0.028, puddleLens);
+float calmPuddleR = lerp(0.105, 0.016, puddleLens);
+float stormPuddleR = lerp(0.138, 0.028, puddleLens);
 float coatR = lerp(calmPuddleR, stormPuddleR, rInt);
 // Smooth gentle tire-track roughness perturbation without periodic stripe banding
 coatR = saturate(coatR + WaveEval.z * 0.06 + WaveEval.w * 0.018);
-return clamp(coatR, 0.015, 0.14);
+return clamp(coatR, 0.015, 0.175);
 """,
             1,
             WetEval=wet_eval,
@@ -2270,8 +2270,8 @@ return float4(effWet, fieldPuddle, farFade, 1.0 - max(Rim.x, Rim.y));
 float3 col = DryB;
 float w = WE.x;
 float p = WE.y;
-col *= lerp(1.0, 0.40, w);
-col *= lerp(1.0, 0.84, p);
+col *= lerp(1.0, 0.31, w);
+col *= lerp(1.0, 0.80, p);
 return max(col, 0.0);
 """,
         3,

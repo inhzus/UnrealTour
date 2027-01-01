@@ -617,8 +617,8 @@ return float4(effWet, fieldPuddle, farFade, 1.0 - max(Rim.x, Rim.y));
 float3 col = DryB;
 float w = WE.x;
 float p = WE.y;
-col *= lerp(1.0, 0.48, w);
-col *= lerp(1.0, 0.85, p);
+col *= lerp(1.0, 0.34, w);
+col *= lerp(1.0, 0.80, p);
 return max(col, 0.0);
 """,
         3, DryB=color, WE=runoff_wet_eval,

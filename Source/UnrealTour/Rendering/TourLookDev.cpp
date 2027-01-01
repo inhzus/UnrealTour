@@ -709,8 +709,8 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			case ETourResolvedWeatherState::Clear:     TableBase = 1.18f; break;
 			case ETourResolvedWeatherState::Cloudy:    TableBase = 1.65f; break;
 			case ETourResolvedWeatherState::Overcast:  TableBase = 1.88f; break;
-			case ETourResolvedWeatherState::LightRain: TableBase = 2.10f; break;
-			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.30f; break; // rebalanced now that M_TourStormStratus sky is luminous slate
+			case ETourResolvedWeatherState::LightRain: TableBase = 1.96f; break;
+			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.02f; break; // balanced against luminous M_TourStormStratus sky for punchy sky-to-road contrast
 			default:                                   TableBase = 1.18f; break;
 			}
 			break;
@@ -1016,18 +1016,25 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.StormRayleighColor = FLinearColor(0.60f, 0.66f, 0.74f);
 		R.StormMieColor = FLinearColor(0.86f, 0.89f, 0.92f);
 		R.StormMieExpDist = 5.5f;
-		R.AerialStartDepthKm = 0.048f;
-		R.AerialViewDistanceScale = FMath::Clamp(R.AerialViewDistanceScale * 1.55f, 1.20f, 1.85f);
-		R.FogDensity = FMath::Clamp(R.FogDensity * 2.10f, 0.0044f, 0.0068f);
-		R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm + 1200.0f, R.FogStartDistanceCm * 0.42f);
-		R.FogMaxOpacity = 0.46f;
-		// Native SecondFogData: soft valley & midfield rain mist (boosted on mountainous circuits like Spa)
-		R.SecondFogDensity = (P.FogBaseHeightCm > 500.0f) ? 0.0062f : 0.0036f;
-		R.SecondFogHeightFalloff = (P.FogBaseHeightCm > 500.0f) ? 0.068f : 0.115f;
-		R.SecondFogHeightOffsetCm = (P.FogBaseHeightCm > 500.0f) ? 1000.0f : 0.0f;
+		R.AerialStartDepthKm = 0.155f;
+		{
+			const bool bValleyCircuit = (P.FogBaseHeightCm > 500.0f);
+			R.AerialViewDistanceScale = bValleyCircuit
+				? FMath::Clamp(R.AerialViewDistanceScale * 1.15f, 1.05f, 1.35f)
+				: FMath::Clamp(R.AerialViewDistanceScale * 1.05f, 0.90f, 1.15f);
+			R.FogDensity = bValleyCircuit
+				? FMath::Clamp(R.FogDensity * 1.90f, 0.0036f, 0.0052f)
+				: FMath::Clamp(R.FogDensity * 1.35f, 0.0032f, 0.0044f);
+			R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm + 4500.0f, R.FogStartDistanceCm * (bValleyCircuit ? 0.58f : 0.65f));
+			R.FogMaxOpacity = bValleyCircuit ? 0.46f : 0.36f;
+			// Native SecondFogData: preserve valley mist on mountainous circuits like Spa, keep flat circuits crisp in 0-150 m
+			R.SecondFogDensity = bValleyCircuit ? 0.0058f : 0.0010f;
+			R.SecondFogHeightFalloff = bValleyCircuit ? 0.068f : 0.150f;
+			R.SecondFogHeightOffsetCm = bValleyCircuit ? 1000.0f : 0.0f;
+		}
 		R.SaturationScale = 0.95f;
-		R.ContrastScale = 1.035f;
-		R.ShadowGammaTint = FLinearColor(1.015f, 1.020f, 1.028f);
+		R.ContrastScale = 1.050f;
+		R.ShadowGammaTint = FLinearColor(0.996f, 0.998f, 1.005f);
 		if (TimeOfDay == ETourResolvedTimeOfDay::Morning)
 		{
 			R.SunColor = FLinearColor(0.94f, 0.95f, 0.97f);
@@ -1054,7 +1061,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.SkyLightColor = FLinearColor(0.95f, 0.97f, 1.00f);
 			R.SkyLuminanceFactor = FLinearColor(0.86f, 0.89f, 0.93f);
 			R.CloudAlbedoColor = FLinearColor(0.86f, 0.88f, 0.91f, 0.97f);
-			R.OnTrackExposureBiasDelta += 0.14f;
+			R.OnTrackExposureBiasDelta -= 0.02f;
 			R.AmbientTempC = 17.0f;
 			R.TrackTempC = 19.0f;
 		}
@@ -1076,8 +1083,10 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudLayerHeightKm = 2.6f;
 		R.CloudTracingMaxDistanceKm = RainCloudTracingMaxDistanceKm;
 		R.SunIntensityLux = BaseSunLux * TourRadiometry::HeavyRainCloudTransmittance;
-		// Lift crushed near-black automotive diffusers/undercarriages gently in HeavyRain (0.82 -> 0.72)
-		R.LocalExposureShadowContrast = FMath::Min(R.LocalExposureShadowContrast, 0.72f);
+		// Preserve deep wet charcoal tarmac contrast at Noon (0.86) while retaining diffuser legibility at Dusk (0.72)
+		R.LocalExposureShadowContrast = FMath::Min(
+			R.LocalExposureShadowContrast,
+			(TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 0.72f : 0.86f);
 		R.SunSourceAngleDeg = HeavyRainSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.04f;
 		R.CloudAOStrength = 0.30f;
@@ -1100,18 +1109,25 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.StormRayleighColor = FLinearColor(0.66f, 0.70f, 0.75f);
 		R.StormMieColor = FLinearColor(0.84f, 0.87f, 0.90f);
 		R.StormMieExpDist = 6.8f;
-		R.AerialStartDepthKm = 0.032f;
-		R.AerialViewDistanceScale = FMath::Clamp(R.AerialViewDistanceScale * 2.00f, 1.65f, 2.25f);
-		R.FogDensity = FMath::Clamp(R.FogDensity * 2.55f, 0.0056f, 0.0080f);
-		R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm, R.FogStartDistanceCm * 0.25f);
-		R.FogMaxOpacity = 0.54f;
-		// Native UE5 SecondFogData ground-hugging valley mist & Ardennes storm cloud inversion
-		R.SecondFogDensity = (P.FogBaseHeightCm > 500.0f) ? 0.0125f : 0.0078f;
-		R.SecondFogHeightFalloff = (P.FogBaseHeightCm > 500.0f) ? 0.044f : 0.082f;
-		R.SecondFogHeightOffsetCm = (P.FogBaseHeightCm > 500.0f) ? 1400.0f : 0.0f;
+		R.AerialStartDepthKm = 0.135f;
+		{
+			const bool bValleyCircuit = (P.FogBaseHeightCm > 500.0f);
+			R.AerialViewDistanceScale = bValleyCircuit
+				? FMath::Clamp(R.AerialViewDistanceScale * 1.28f, 1.20f, 1.48f)
+				: FMath::Clamp(R.AerialViewDistanceScale * 1.08f, 0.95f, 1.20f);
+			R.FogDensity = bValleyCircuit
+				? FMath::Clamp(R.FogDensity * 2.35f, 0.0046f, 0.0066f)
+				: FMath::Clamp(R.FogDensity * 1.55f, 0.0038f, 0.0052f);
+			R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm, R.FogStartDistanceCm * (bValleyCircuit ? 0.48f : 0.56f));
+			R.FogMaxOpacity = bValleyCircuit ? 0.54f : 0.42f;
+			// Native UE5 SecondFogData: preserve layered distant Ardennes valley mist on Spa, clear milky near-field washout on flat circuits
+			R.SecondFogDensity = bValleyCircuit ? 0.0115f : 0.0016f;
+			R.SecondFogHeightFalloff = bValleyCircuit ? 0.044f : 0.140f;
+			R.SecondFogHeightOffsetCm = bValleyCircuit ? 1400.0f : 0.0f;
+		}
 		R.SaturationScale = 0.94f;
-		R.ContrastScale = 1.040f;
-		R.ShadowGammaTint = FLinearColor(1.022f, 1.026f, 1.032f);
+		R.ContrastScale = 1.058f;
+		R.ShadowGammaTint = FLinearColor(0.992f, 0.996f, 1.005f);
 		if (TimeOfDay == ETourResolvedTimeOfDay::Morning)
 		{
 			R.SunColor = FLinearColor(0.92f, 0.94f, 0.97f);
@@ -1132,8 +1148,8 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.StormRayleighColor = FLinearColor(0.46f, 0.54f, 0.68f);
 			R.StormMieColor = FLinearColor(0.58f, 0.64f, 0.76f);
 			R.FogMaxOpacity = 0.44f;
-			R.SecondFogDensity = (P.FogBaseHeightCm > 500.0f) ? 0.0085f : 0.0052f;
-			R.AerialViewDistanceScale = 1.25f;
+			R.SecondFogDensity = (P.FogBaseHeightCm > 500.0f) ? 0.0085f : 0.0014f;
+			R.AerialViewDistanceScale = (P.FogBaseHeightCm > 500.0f) ? 1.25f : 1.05f;
 			R.CloudAlbedoColor = FLinearColor(0.48f, 0.53f, 0.64f, 0.99f);
 			// Cap Dusk+HeavyRain OnTrackExposureBiasDelta <= +0.24 EV.
 			R.OnTrackExposureBiasDelta = 0.12f;
@@ -1146,7 +1162,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.SkyLightColor = FLinearColor(0.94f, 0.96f, 0.99f);
 			R.SkyLuminanceFactor = FLinearColor(0.82f, 0.85f, 0.89f);
 			R.CloudAlbedoColor = FLinearColor(0.78f, 0.81f, 0.85f, 0.99f);
-			R.OnTrackExposureBiasDelta += 0.02f;
+			R.OnTrackExposureBiasDelta -= 0.18f;
 			R.AmbientTempC = 15.0f;
 			R.TrackTempC = 16.0f;
 		}
@@ -1371,13 +1387,14 @@ void FTourLookDev::ApplyRainVolumetricFog(
 	if (Fog)
 	{
 		// Contender A P1-4: Stronger forward-anisotropic Mie Tyndall scattering (g=0.84)
-		// so GT3 IES headlight cones carve vivid 3D volumetric shafts through rain mist.
-		const float TargetExtinction = bHeavy ? 2.90f : 1.70f;
+		// so GT3 IES headlight cones carve vivid 3D volumetric shafts through rain mist
+		// while keeping 0-55 m near-field foreground crisp without milky ambient haze.
+		const float TargetExtinction = bHeavy ? 2.10f : 1.35f;
 		const float TargetDistribution = 0.84f;
 		const FColor TargetAlbedo(204, 214, 224, 255);
 		const bool bChanged = !Fog->bEnableVolumetricFog
 			|| !FMath::IsNearlyEqual(Fog->VolumetricFogDistance, TargetViewDistCm, 1.0f)
-			|| !FMath::IsNearlyEqual(Fog->VolumetricFogStartDistance, 120.0f, 1.0f)
+			|| !FMath::IsNearlyEqual(Fog->VolumetricFogStartDistance, 350.0f, 1.0f)
 			|| !FMath::IsNearlyEqual(Fog->VolumetricFogScatteringDistribution, TargetDistribution, 0.01f)
 			|| !FMath::IsNearlyEqual(Fog->VolumetricFogExtinctionScale, TargetExtinction, 0.05f)
 			|| Fog->VolumetricFogAlbedo != TargetAlbedo;
@@ -1385,7 +1402,7 @@ void FTourLookDev::ApplyRainVolumetricFog(
 		{
 			Fog->SetVolumetricFog(true);
 			Fog->SetVolumetricFogDistance(TargetViewDistCm);
-			Fog->SetVolumetricFogStartDistance(120.0f);
+			Fog->SetVolumetricFogStartDistance(350.0f);
 			Fog->SetVolumetricFogScatteringDistribution(TargetDistribution);
 			Fog->SetVolumetricFogExtinctionScale(TargetExtinction);
 			Fog->SetVolumetricFogAlbedo(TargetAlbedo);

@@ -396,4 +396,164 @@ bool FTourSuzukaCasioShortcutTest::RunTest(const FString&)
     TestEqual(TEXT("Casio cut increments SevereCutCount to 1"), Steward.GetLedger().SevereCutCount, 1);
     return !HasAnyErrors();
 }
+
+// ===========================================================================
+// 3. Deterministic Zero-Floating / Zero-Buried / Zero-Overlap Barrier Gate:
+//    Verifies all 3 layers (survey corridor separation & bow-tie clamp,
+//    shoulder-locked two-leg terrain evaluator, and terrain-conforming
+//    barrier foundation skirt) across every non-overpass Suzuka barrier column.
+// ===========================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSuzukaBarrierGroundingTest, "UnrealTour.Track.SuzukaBarrierGrounding",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourSuzukaBarrierGroundingTest::RunTest(const FString&)
+{
+    using namespace TourCircuit;
+    using namespace TourTrackRegistry;
+
+    const TSharedRef<const FTourCircuitSurvey> Survey = FTourTrackRegistry::GetSurvey(ETourCircuitId::SuzukaGP);
+    const int32 N = Survey->NumSamples();
+
+    FSuzukaBuildGeometry Geo;
+    FSuzukaGroundMask Mask;
+    FSuzukaTerrainEvaluator Eval;
+    BuildSuzukaGeometry(*Survey, Geo, &Mask, &Eval, false);
+
+    constexpr double WallThickCm = 48.0;
+    constexpr int32 NonAdjRingGap = 22;
+    const auto IsOverpassBridge = [](double StM) -> bool
+    {
+        return StM >= (SuzukaMeta::OverpassStartM - 7.0) && StM <= (SuzukaMeta::OverpassEndM + 6.0);
+    };
+    const auto IsOverpassSpan = [](double StM) -> bool
+    {
+        return StM >= (SuzukaMeta::OverpassStartM - 20.0) && StM <= (SuzukaMeta::OverpassEndM + 20.0);
+    };
+    const auto IsUnderpassSpan = [](double StM) -> bool
+    {
+        return StM >= (SuzukaMeta::UnderpassStartM - 20.0) && StM <= (SuzukaMeta::UnderpassEndM + 20.0);
+    };
+
+    // 1. Zero inverted / bow-tie barrier quads and zero non-adjacent 2D wall overlap
+    int32 InvertedQuads = 0;
+    int32 WallOverlapHits = 0;
+    double MinWallToWallClearM = 1e9;
+
+    // 2. Zero floating & zero buried barriers (checking both evaluator shoulder and built Geo.Guardrails bottom vertices)
+    int32 FloatingSkirtHits = 0;
+    int32 UndercutShoulderHits = 0;
+    int32 BuriedWallHits = 0;
+    double MaxFloatingGapCm = -1e9;
+    double MaxBuriedCm = -1e9;
+
+    TestEqual(TEXT("Suzuka Guardrails vertex count matches 2 * N * 16 closed-loop wall quads"),
+        Geo.Guardrails.Points.Num(), 2 * N * 16);
+
+    for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+    {
+        const double SideSign = (SideIdx == 0) ? -1.0 : 1.0;
+        for (int32 I = 0; I < N; ++I)
+        {
+            const int32 J = (I + 1) % N;
+            const double StI = Survey->StationsCm[I] * 0.01;
+            const FVector FwdI = Survey->Along2D(I);
+            const FVector RightI(-FwdI.Y, FwdI.X, 0.0);
+            const FVector FwdJ = Survey->Along2D(J);
+            const FVector RightJ(-FwdJ.Y, FwdJ.X, 0.0);
+
+            const double WallI = Survey->Wall(I, SideIdx);
+            const double WallJ = Survey->Wall(J, SideIdx);
+            const FVector OutI = Survey->Line[I] + RightI * (SideSign * (WallI + WallThickCm));
+            const FVector OutJ = Survey->Line[J] + RightJ * (SideSign * (WallJ + WallThickCm));
+            if (((OutJ - OutI) | FwdI) <= 0.0)
+            {
+                ++InvertedQuads;
+            }
+
+            // Pairwise non-adjacent 2D barrier separation check (excluding ONLY Figure-8 crossover)
+            const bool bOverI = IsOverpassSpan(StI);
+            const bool bUnderI = IsUnderpassSpan(StI);
+            for (int32 K = 0; K < N; ++K)
+            {
+                const int32 RawGap = FMath::Abs(I - K);
+                const int32 RingGap = FMath::Min(RawGap, N - RawGap);
+                if (RingGap <= NonAdjRingGap) continue;
+                const double StK = Survey->StationsCm[K] * 0.01;
+                if ((bOverI && IsUnderpassSpan(StK)) || (bUnderI && IsOverpassSpan(StK))) continue;
+
+                const double Dx = OutI.X - Survey->Line[K].X;
+                const double Dy = OutI.Y - Survey->Line[K].Y;
+                const double D2 = Dx * Dx + Dy * Dy;
+                if (D2 > FMath::Square(6000.0)) continue;
+
+                const FVector FwdK = Survey->Along2D(K);
+                const double LatK = Dx * (-FwdK.Y) + Dy * FwdK.X;
+                const int32 SideK = (LatK >= 0.0) ? 1 : 0;
+                const double ClearM = (FMath::Sqrt(D2) - (Survey->Wall(K, SideK) + WallThickCm)) * 0.01;
+                MinWallToWallClearM = FMath::Min(MinWallToWallClearM, ClearM);
+                if (ClearM < 0.0)
+                {
+                    ++WallOverlapHits;
+                }
+            }
+
+            if (IsOverpassBridge(StI)) continue;
+
+            const FVector BaseIn = SuzukaRoadOffsetSurface(*Survey, I, SideSign * WallI, 0.0);
+            const FVector BaseOut = SuzukaRoadOffsetSurface(*Survey, I, SideSign * (WallI + WallThickCm), 0.0);
+            const double TerInZ = Eval.EvalZCm(BaseIn.X, BaseIn.Y);
+            const double TerOutZ = Eval.EvalZCm(BaseOut.X, BaseOut.Y);
+
+            const double BuriedInCm = TerInZ - BaseIn.Z;
+            const double BuriedOutCm = TerOutZ - BaseOut.Z;
+            MaxBuriedCm = FMath::Max(MaxBuriedCm, FMath::Max(BuriedInCm, BuriedOutCm));
+            if (BuriedInCm > 5.0 || BuriedOutCm > 25.0)
+            {
+                ++BuriedWallHits;
+            }
+
+            // Shoulder-locked terrain seating outside overpass terrain-exclusion zone & tight downhill Casio inner apexes
+            const bool bInOverpassTerrainExcl = (StI >= SuzukaMeta::OverpassTerrainExclStartM && StI <= SuzukaMeta::OverpassTerrainExclEndM);
+            const bool bTightDownhillCasioInner = (StI >= 5140.0 && StI <= 5220.0);
+            const double RawShoulderGapCm = (BaseOut.Z - 35.0) - TerOutZ;
+            if (!bInOverpassTerrainExcl && !bTightDownhillCasioInner && RawShoulderGapCm > 5.0)
+            {
+                ++UndercutShoulderHits;
+            }
+            else if (!bInOverpassTerrainExcl && RawShoulderGapCm > 100.0)
+            {
+                ++UndercutShoulderHits;
+            }
+
+            // Actual built Geo.Guardrails bottom vertices for column I must sit strictly below local terrain
+            const int32 BaseVert = (SideIdx * N + I) * 16;
+            if (BaseVert + 11 < Geo.Guardrails.Points.Num())
+            {
+                const FVector& BotA = Geo.Guardrails.Points[BaseVert + 0];
+                const FVector& BotB = Geo.Guardrails.Points[BaseVert + 11];
+                const double GapA = BotA.Z - Eval.EvalZCm(BotA.X, BotA.Y);
+                const double GapB = BotB.Z - Eval.EvalZCm(BotB.X, BotB.Y);
+                const double MaxGap = FMath::Max(GapA, GapB);
+                MaxFloatingGapCm = FMath::Max(MaxFloatingGapCm, MaxGap);
+                if (MaxGap > -25.0)
+                {
+                    ++FloatingSkirtHits;
+                }
+            }
+        }
+    }
+
+    AddInfo(FString::Printf(
+        TEXT("Suzuka barrier audit: minWallClear=%.2f m, maxFloatingGap=%.1f cm (<= -25 cm req), maxBuried=%.1f cm, invQuads=%d"),
+        MinWallToWallClearM, MaxFloatingGapCm, MaxBuriedCm, InvertedQuads));
+
+    TestEqual(TEXT("Zero inverted/bow-tie Suzuka barrier quads"), InvertedQuads, 0);
+    TestEqual(TEXT("Zero non-adjacent 2D Suzuka barrier overlaps"), WallOverlapHits, 0);
+    TestTrue(FString::Printf(TEXT("Min non-adjacent barrier clearance >= 3.50 m (got %.2f m)"), MinWallToWallClearM),
+        MinWallToWallClearM >= 3.50);
+    TestEqual(TEXT("Zero buried Suzuka barrier faces"), BuriedWallHits, 0);
+    TestEqual(TEXT("Zero undercut Suzuka barrier shoulders"), UndercutShoulderHits, 0);
+    TestEqual(TEXT("Zero floating Suzuka guardrail foundation skirts (all <= TerZ - 25 cm)"), FloatingSkirtHits, 0);
+    return !HasAnyErrors();
+}
 #endif

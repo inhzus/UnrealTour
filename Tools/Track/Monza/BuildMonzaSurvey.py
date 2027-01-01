@@ -53,6 +53,11 @@ SOPRAELEVATA_END_M = 3332.0
 SOPRAELEVATA_DECK_THICK_M = 0.90     # >= 0.60 m solid closed Nanite concrete box girder
 SOPRAELEVATA_SOFFIT_CLEAR_M = 6.80   # >= 6.50 m net soffit clearance above Serraglio tarmac
 SOPRAELEVATA_PIER_CLEAR_M = 3.80     # Pier setback outside Serraglio barriers
+BARRIER_THICK_M = 0.48               # Perimeter barrier thickness (m)
+BARRIER_SHOULDER_M = 1.25            # Flat barrier shoulder width (m)
+MIN_BASE_BANK_GAP_M = 4.0            # Minimum non-adjacent wall-to-wall separation (m)
+MAX_EARTH_SLOPE_DEG = 35.0           # Maximum stable vegetated earth-slope angle (deg)
+NONADJ_WALL_RING_GAP = 22            # Minimum ring gap (~44 m) for non-adjacent wall pairs
 
 # 1.12 km Main Straight concrete pit wall acoustic corridor (right side = +1)
 PIT_WALL_START_M = 5200.0
@@ -399,8 +404,17 @@ def build_elevation_profile(stations_m: np.ndarray) -> tuple[np.ndarray, np.ndar
     return z, grade, kv
 
 
+def _required_embankment_width_m(dz_m: float) -> float:
+    tan_slope = math.tan(math.radians(MAX_EARTH_SLOPE_DEG))
+    return max(
+        MIN_BASE_BANK_GAP_M + 2.0 * BARRIER_THICK_M,
+        2.0 * (BARRIER_THICK_M + BARRIER_SHOULDER_M) + abs(dz_m) / tan_slope,
+    )
+
+
 def build_width_walls_camber(
     xy_m: np.ndarray,
+    z_m: np.ndarray,
     stations_m: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Compute FIA Monza widths, true pit/barrier walls with strict zero bow-tie invariant, and camber."""
@@ -489,8 +503,84 @@ def build_width_walls_camber(
     right_wall = np.minimum(gaussian_filter1d(right_wall, sigma=4.0 / ds, mode="wrap"), 0.70 * r_right_inner)
 
     # Preserve minimum >= 2.3 m outside white line everywhere (pit wall ~2.6 m, inner chicane ~4.5 m)
-    left_wall = np.maximum(left_wall, half_w + 2.3)
-    right_wall = np.maximum(right_wall, half_w + 2.3)
+    floor_wall = half_w + 2.3
+    left_wall = np.maximum(left_wall, floor_wall)
+    right_wall = np.maximum(right_wall, floor_wall)
+
+    # GENERAL PAIRWISE NON-ADJACENT CORRIDOR SEPARATION CLAMP:
+    # Prevents 2D wall-to-corridor overlap across tight chicanes (e.g. T1-T2 Rettifilo).
+    fwd = np.roll(xy_m, -1, axis=0) - np.roll(xy_m, 1, axis=0)
+    fwd /= np.linalg.norm(fwd, axis=1, keepdims=True)
+    right = np.column_stack([-fwd[:, 1], fwd[:, 0]])
+    tree = cKDTree(xy_m)
+    filtered_pairs: list[tuple[int, int, int, int, float, float, float, float]] = []
+    for i, j in tree.query_pairs(r=95.0):
+        ring_gap = min(abs(i - j), n - abs(i - j))
+        if ring_gap <= NONADJ_WALL_RING_GAP:
+            continue
+        v = xy_m[j] - xy_m[i]
+        dist_cl = float(np.linalg.norm(v))
+        if dist_cl < 1e-6:
+            continue
+        v_hat = v / dist_cl
+        dot_i = float(np.dot(right[i], v_hat))
+        dot_j = float(np.dot(right[j], -v_hat))
+        c_i, c_j = abs(dot_i), abs(dot_j)
+        if c_i < 0.15 and c_j < 0.15:
+            continue
+        side_i = 1 if dot_i >= 0.0 else 0
+        side_j = 1 if dot_j >= 0.0 else 0
+        min_bank = _required_embankment_width_m(float(z_m[i] - z_m[j]))
+        filtered_pairs.append((i, j, side_i, side_j, c_i, c_j, dist_cl, min_bank))
+
+    base_walls = [left_wall.copy(), right_wall.copy()]
+    walls = [left_wall.copy(), right_wall.copy()]
+    for it in range(4):
+        req = [walls[0].copy(), walls[1].copy()]
+        for i, j, side_i, side_j, c_i, c_j, dist_cl, min_bank in filtered_pairs:
+            wi = req[side_i][i]
+            wj = req[side_j][j]
+            excess = (c_i * wi + c_j * wj) - (dist_cl - min_bank)
+            if excess > 0.0:
+                avail_i = max(0.0, wi - floor_wall[i])
+                avail_j = max(0.0, wj - floor_wall[j])
+                denom = c_i * avail_i + c_j * avail_j
+                if denom > 1e-6:
+                    frac = min(1.0, excess / denom)
+                    req[side_i][i] = wi - frac * avail_i
+                    req[side_j][j] = wj - frac * avail_j
+        for side_idx in (0, 1):
+            ss = -1.0 if side_idx == 0 else 1.0
+            wpts = xy_m + right * (ss * req[side_idx])[:, None]
+            for i, js in enumerate(tree.query_ball_point(wpts, r=55.0)):
+                for j in js:
+                    ring_gap = min(abs(i - j), n - abs(i - j))
+                    if ring_gap <= NONADJ_WALL_RING_GAP:
+                        continue
+                    rel = wpts[i] - xy_m[j]
+                    dist_w = float(np.linalg.norm(rel))
+                    lat_j = float(np.dot(rel, right[j]))
+                    side_j = 1 if lat_j >= 0.0 else 0
+                    min_bank = _required_embankment_width_m(float(z_m[i] - z_m[j]))
+                    wj = req[side_j][j]
+                    if dist_w < wj + min_bank:
+                        excess = (wj + min_bank) - dist_w
+                        avail_i = max(0.0, req[side_idx][i] - floor_wall[i])
+                        avail_j = max(0.0, wj - floor_wall[j])
+                        denom = avail_i + avail_j
+                        if denom > 1e-6:
+                            frac = min(1.0, excess / denom)
+                            req[side_idx][i] -= frac * avail_i
+                            req[side_j][j] -= frac * avail_j
+                            wpts[i] = xy_m[i] + right[i] * (ss * req[side_idx][i])
+        walls = req
+        if it < 3:
+            # Smooth ONLY the negative clamp delta so unaffected Monza sections stay bit-for-bit identical
+            d0 = gaussian_filter1d(walls[0] - base_walls[0], sigma=6.0 / ds, mode="wrap")
+            d1 = gaussian_filter1d(walls[1] - base_walls[1], sigma=6.0 / ds, mode="wrap")
+            walls[0] = np.maximum(np.minimum(base_walls[0] + d0, 0.70 * r_left_inner), floor_wall)
+            walls[1] = np.maximum(np.minimum(base_walls[1] + d1, 0.70 * r_right_inner), floor_wall)
+    left_wall, right_wall = walls[0], walls[1]
 
     # Transverse camber (-0.028..+0.028 rad), zero on Main Straight grid & chicanes
     camber_rad = np.zeros(n, dtype=np.float64)
@@ -770,6 +860,27 @@ def verify_all_invariants(
         if float(np.dot(p_lj - p_li, fwd2[i])) <= 0.0 or float(np.dot(p_rj - p_ri, fwd2[i])) <= 0.0:
             inverted_quads += 1
 
+    # Zero non-adjacent barrier/corridor overlap gate
+    tree_wall = cKDTree(xy_m)
+    min_wall_to_wall_clear_m = 1e9
+    max_wall_overlap_m = 0.0
+    for side_idx, side_arr in ((0, left_w_m), (1, right_w_m)):
+        ss = -1.0 if side_idx == 0 else 1.0
+        wpts = xy_m + right2 * (ss * (side_arr + BARRIER_THICK_M))[:, None]
+        for i, js in enumerate(tree_wall.query_ball_point(wpts, r=55.0)):
+            for j in js:
+                ring_gap = min(abs(i - j), n - abs(i - j))
+                if ring_gap <= NONADJ_WALL_RING_GAP:
+                    continue
+                rel = wpts[i] - xy_m[j]
+                dist_w = float(np.linalg.norm(rel))
+                lat_j = float(np.dot(rel, right2[j]))
+                wj = float(right_w_m[j] if lat_j >= 0.0 else left_w_m[j])
+                clear_m = dist_w - (wj + BARRIER_THICK_M)
+                min_wall_to_wall_clear_m = min(min_wall_to_wall_clear_m, clear_m)
+                if clear_m < 0.0:
+                    max_wall_overlap_m = max(max_wall_overlap_m, -clear_m)
+
     # Elevation smoothness
     relief_m = float(z_m.max() - z_m.min())
     max_grade = float(np.abs(grade).max())
@@ -849,6 +960,8 @@ def verify_all_invariants(
         ("min_bend_arc_22m", min_arc_m >= 22.0, f"{min_arc_m:.1f} m (req >= 22.0 m)"),
         ("zero_bowtie_invariant", max_inner_ratio <= 0.72 and inverted_quads == 0,
          f"max W_inner/R={max_inner_ratio:.4f} (req <= 0.72), inverted_quads={inverted_quads}"),
+        ("zero_nonadjacent_wall_overlap", max_wall_overlap_m <= 0.0 and min_wall_to_wall_clear_m >= 3.5,
+         f"max_overlap={max_wall_overlap_m:.3f} m, min_wall_to_wall_clear={min_wall_to_wall_clear_m:.2f} m (req >= 3.50 m)"),
         ("sf_to_t1_apex_490_530m", 490.0 <= CORNER_SPECS[0].apex_m <= 530.0, f"T1 apex={CORNER_SPECS[0].apex_m:.1f} m"),
         ("grid_p1_p20_straight", grid_max_k < 0.001, f"max|k| on grid={grid_max_k:.6f} m^-1"),
         ("asphalt_widths", sf_width_min_m >= 13.5 and float(2.0 * half_w_m.min()) >= 12.0 and 13.0 <= parabolica_w_min and parabolica_w_max <= 15.0,
@@ -1077,7 +1190,7 @@ def main() -> None:
 
     xy_m, stations_m, rms_xy = build_periodic_c2_planform()
     z_m, grade, kv = build_elevation_profile(stations_m)
-    half_w_m, left_w_m, right_w_m, camber_rad = build_width_walls_camber(xy_m, stations_m)
+    half_w_m, left_w_m, right_w_m, camber_rad = build_width_walls_camber(xy_m, z_m, stations_m)
     crane_pockets, structures, bridge_meta = compute_crane_pockets_and_structures(
         xy_m, z_m, stations_m, left_w_m, right_w_m
     )

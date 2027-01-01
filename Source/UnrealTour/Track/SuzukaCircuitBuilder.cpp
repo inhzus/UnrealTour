@@ -29,6 +29,10 @@ constexpr double SuzukaCrossoverGravelClearM    = 80.0;   // [Real] Zero gravel 
 constexpr double SuzukaParapetHeightCm          = 135.0;  // [Real] 1.35 m solid continuous concrete Jersey parapet wall
 constexpr double SuzukaWallThickCm              = 48.0;   // [Real] Perimeter barrier thickness (cm)
 constexpr double SuzukaDefaultWallEmbedCm       = -35.0;  // [Real] Regular Armco terrain embed (cm)
+constexpr double SuzukaBarrierShoulderM         = 1.25;   // [Real] Flat barrier shoulder bench before inter-leg slope transition (m)
+constexpr double SuzukaWallTerrainEmbedCm       = 40.0;   // [Real] Minimum non-overpass barrier skirt embed below local terrain (cm)
+constexpr double SuzukaMaxWallSkirtDepthCm      = 250.0;  // [Real] Maximum non-overpass barrier foundation skirt depth below road surface (cm)
+constexpr double SuzukaWallToeProbeCm           = 150.0;  // [Real] Outer terrain toe probe outside barrier outer face for facet conformity (cm)
 constexpr double SuzukaBridgeDeckTopDropCm      = 8.0;    // [Tuned] Clearance below road tarmac to prevent Z-fighting (cm)
 constexpr double SuzukaAbutmentTerrainEmbedCm   = 150.0;  // [Real] -1.5 m bridge abutment & retaining wall terrain embed (cm)
 constexpr double SuzukaUnderpassWallClearCm     = 58.0;   // [Real] Retaining wall setback strictly outside underpass barrier (cm)
@@ -496,26 +500,30 @@ double FSuzukaTerrainEvaluator::EvalZCm(double X, double Y, double* OutAbsDistCm
     {
         const FSegProj Leg2 = ProjectLeg(SecondIdx);
         MinClearWallM = FMath::Min(Leg1.ClearWallM, Leg2.ClearWallM);
-        if (Leg1.ClearWallM <= 0.35 && Leg2.ClearWallM <= 0.35)
+        if (Leg1.ClearWallM <= SuzukaBarrierShoulderM && Leg2.ClearWallM <= SuzukaBarrierShoulderM)
         {
-            // Inside BOTH corridors (e.g. tight hairpin/chicane overlap): stay strictly below BOTH!
+            // Inside BOTH barrier shoulders (defensive fallback): stay strictly below BOTH!
             CorridorRoadZCm = FMath::Min(Leg1.RoadZCm, Leg2.RoadZCm);
         }
-        else if (Leg1.ClearWallM <= 0.35)
+        else if (Leg1.ClearWallM <= SuzukaBarrierShoulderM)
         {
-            // Strictly inside Leg1's road/runoff/gravel: never pull up toward a higher adjacent Leg2!
+            // Strictly inside Leg1's corridor or flat barrier shoulder: lock to Leg1 so opposing legs never undercut or bury it.
             CorridorRoadZCm = Leg1.RoadZCm;
         }
-        else if (Leg2.ClearWallM <= 0.35)
+        else if (Leg2.ClearWallM <= SuzukaBarrierShoulderM)
         {
+            // Strictly inside Leg2's corridor or flat barrier shoulder: lock to Leg2.
             CorridorRoadZCm = Leg2.RoadZCm;
         }
         else
         {
-            // Open grass island between two walls: smooth C2 inverse-distance blend.
-            const double W1 = 1.0 / FMath::Square(FMath::Max(Leg1.ClearWallM, 0.0) + 1.25);
-            const double W2 = 1.0 / FMath::Square(FMath::Max(Leg2.ClearWallM, 0.0) + 1.25);
-            CorridorRoadZCm = (W1 * Leg1.RoadZCm + W2 * Leg2.RoadZCm) / (W1 + W2);
+            // Open embankment strictly between the two flat barrier shoulders: C1 shoulder-locked smoothstep transition.
+            const double D1 = Leg1.ClearWallM - SuzukaBarrierShoulderM;
+            const double D2 = Leg2.ClearWallM - SuzukaBarrierShoulderM;
+            const double BlendFrac = D1 / FMath::Max(D1 + D2, 1e-6);
+            const double SmoothT = FMath::SmoothStep(0.0, 1.0, BlendFrac);
+            const double Leg2RangeFade = 1.0 - FMath::SmoothStep(3800.0, 4750.0, Leg2.AbsDistCm);
+            CorridorRoadZCm = FMath::Lerp(Leg1.RoadZCm, Leg2.RoadZCm, SmoothT * Leg2RangeFade);
         }
         TwoLegFade = FMath::SmoothStep(4.5, 19.0, Leg2.ClearWallM);
     }
@@ -526,7 +534,8 @@ double FSuzukaTerrainEvaluator::EvalZCm(double X, double Y, double* OutAbsDistCm
     // 1. Watertight non-overpass corridor & Armco barrier seating:
     //    - Inside road/kerbs/runoff/gravel/underpass (ClearWallM <= 0.35 m): strictly -38 cm below tarmac
     //    - Across 48 cm barrier base (0.35..1.15 m): rises cleanly to RoadZ - 12 cm
-    //    - Outside barrier (1.5..15.0 m): blends cleanly into overpass-excluded TerrainFallback.bin
+    //    - Outside barrier (1.5..19.0 m): blends cleanly into overpass-excluded TerrainFallback.bin
+    //      (gated by TwoLegFade so inter-wall embankments stay smooth with zero Voronoi fallback step)
     if (MinClearWallM <= 0.35)
     {
         return CorridorRoadZCm - 38.0;
@@ -538,9 +547,9 @@ double FSuzukaTerrainEvaluator::EvalZCm(double X, double Y, double* OutAbsDistCm
         const double T = FMath::SmoothStep(0.35, 1.15, MinClearWallM);
         return FMath::Lerp(CorridorRoadZCm - 38.0, CorridorRoadZCm - 12.0, T);
     }
-    else if (MinClearWallM < 15.0)
+    else if (MinClearWallM < 19.0)
     {
-        const double T = FMath::SmoothStep(1.5, 15.0, MinClearWallM);
+        const double T = FMath::SmoothStep(1.5, 15.0, MinClearWallM) * TwoLegFade;
         BaseZCm = FMath::Lerp(CorridorRoadZCm - 12.0, FallbackZCm, T);
     }
 
@@ -1039,6 +1048,11 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
         const FLinearColor ParapetConcrete(0.58f, 0.59f, 0.60f);
         const FLinearColor ArmcoTop(0.58f, 0.60f, 0.62f);
 
+        // Survey-only evaluator (no GroundMask needed inside ClearWallM <= 2.0 m) so non-overpass
+        // barrier foundation skirts conform strictly below local terrain across steep hillside facets.
+        FSuzukaTerrainEvaluator BarrierEval;
+        BarrierEval.Initialize(Survey, nullptr);
+
         for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
         {
             const int32 SideSign = (SideIdx == 0) ? -1 : +1;
@@ -1050,16 +1064,33 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
             {
                 const double StM = Survey.StationsCm[I] * 0.01;
                 const bool bBridge = IsOverpassStationM(StM, SuzukaBridgeSpanPadStartM, SuzukaBridgeSpanPadEndM);
-                const double EmbedCm = bBridge ? -SuzukaMeta::BridgeDeckThicknessCm : SuzukaDefaultWallEmbedCm;
                 const double InnerOff = double(SideSign) * Survey.Wall(I, SideIdx);
                 const double OuterOff = double(SideSign) * (Survey.Wall(I, SideIdx) + SuzukaWallThickCm);
                 const FVector BaseIn = SuzukaRoadOffsetSurface(Survey, I, InnerOff, 0.0);
                 const FVector BaseOut = SuzukaRoadOffsetSurface(Survey, I, OuterOff, 0.0);
 
-                InBot.Add(BaseIn + FVector(0.0, 0.0, EmbedCm));
+                double BotInZ = BaseIn.Z + (bBridge ? -SuzukaMeta::BridgeDeckThicknessCm : SuzukaDefaultWallEmbedCm);
+                double BotOutZ = BaseOut.Z + (bBridge ? -SuzukaMeta::BridgeDeckThicknessCm : SuzukaDefaultWallEmbedCm);
+                if (!bBridge && BarrierEval.IsValid())
+                {
+                    const double TerInZ = BarrierEval.EvalZCm(BaseIn.X, BaseIn.Y);
+                    const double TerOutZ = BarrierEval.EvalZCm(BaseOut.X, BaseOut.Y);
+                    const FVector BaseToe = SuzukaRoadOffsetSurface(
+                        Survey, I, double(SideSign) * (Survey.Wall(I, SideIdx) + SuzukaWallThickCm + SuzukaWallToeProbeCm), 0.0);
+                    const double TerToeZ = BarrierEval.EvalZCm(BaseToe.X, BaseToe.Y);
+                    const double MinLocalTerZ = FMath::Min3(TerInZ, TerOutZ, TerToeZ);
+                    BotInZ = FMath::Clamp(
+                        FMath::Min(BaseIn.Z + SuzukaDefaultWallEmbedCm, MinLocalTerZ - SuzukaWallTerrainEmbedCm),
+                        BaseIn.Z - SuzukaMaxWallSkirtDepthCm, BaseIn.Z + SuzukaDefaultWallEmbedCm);
+                    BotOutZ = FMath::Clamp(
+                        FMath::Min(BaseOut.Z + SuzukaDefaultWallEmbedCm, MinLocalTerZ - SuzukaWallTerrainEmbedCm),
+                        BaseOut.Z - SuzukaMaxWallSkirtDepthCm, BaseOut.Z + SuzukaDefaultWallEmbedCm);
+                }
+
+                InBot.Add(FVector(BaseIn.X, BaseIn.Y, BotInZ));
                 InTop.Add(BaseIn + FVector(0.0, 0.0, SuzukaParapetHeightCm));
                 OutTop.Add(BaseOut + FVector(0.0, 0.0, SuzukaParapetHeightCm));
-                OutBot.Add(BaseOut + FVector(0.0, 0.0, EmbedCm));
+                OutBot.Add(FVector(BaseOut.X, BaseOut.Y, BotOutZ));
                 FaceCols.Add(bBridge ? ParapetConcrete : ArmcoSteel);
             }
             if (SideSign < 0)

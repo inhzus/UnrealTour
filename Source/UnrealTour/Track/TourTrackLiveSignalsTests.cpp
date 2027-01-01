@@ -179,7 +179,7 @@ bool FTourTrackLiveSignalsFourCircuitsTest::RunTest(const FString&)
     static constexpr FCircuitExpectation Circuits[] = {
         { TourTrackRegistry::ETourCircuitId::SilverstoneGP,    TEXT("Silverstone"), 18, 5 },
         { TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, TEXT("Spa"),         25, 5 },
-        { TourTrackRegistry::ETourCircuitId::SuzukaGP,         TEXT("Suzuka"),      23, 4 }, // 18 bends + 5 extra; 1 of 5 windsock specs masked by SuzukaMask
+        { TourTrackRegistry::ETourCircuitId::SuzukaGP,         TEXT("Suzuka"),      23, 5 }, // 18 bends + 5 extra; all 5 windsock specs clear after 130R/Dunlop corridor separation
         { TourTrackRegistry::ETourCircuitId::MonzaGP,          TEXT("Monza"),       24, 5 },
     };
 
@@ -392,7 +392,7 @@ bool FTourTrackLiveSignalsFourCircuitsTest::RunTest(const FString&)
     }
 
     TestEqual(TEXT("Total FIA marshal LED panels across 4 circuits == 90"), TotalPanels, 90);
-    TestEqual(TEXT("Total split FIA windsocks across 4 circuits == 19"), TotalWindsocks, 19);
+    TestEqual(TEXT("Total split FIA windsocks across 4 circuits == 20"), TotalWindsocks, 20);
     return true;
 }
 

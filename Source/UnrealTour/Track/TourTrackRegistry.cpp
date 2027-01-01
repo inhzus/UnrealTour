@@ -715,6 +715,12 @@ namespace
             {TEXT("07-casio-ferris-wheel"),   5165.0,  20.0, 10.0,  3800.0, 68.f, false},
             {TEXT("08-pit-rear-paddock"),     5690.0, -62.0, 18.0,  9600.0, 68.f, false},
             {TEXT("09-overview"),                0.0,   0.0, 74.0, 185000.0, 76.f, true},
+            {TEXT("10-back-straight-1m45"),   4160.0,  -4.0,  6.0,  1100.0, 66.f, false},
+            {TEXT("11-back-straight-1m47"),   4265.0,  -5.0,  6.5,  1100.0, 66.f, false},
+            {TEXT("12-200r-embankment"),      3180.0, -16.0, 15.0,  3200.0, 68.f, false},
+            {TEXT("13-130r-dunlop-bank"),     4935.0,  14.0, 16.0,  3600.0, 68.f, false},
+            {TEXT("14-dunlop-tyrewall"),      1890.0,  16.0, 14.0,  3200.0, 68.f, false},
+            {TEXT("15-casio-exit-bank"),      5212.0,  12.0, 14.0,  3000.0, 68.f, false},
         };
 
         D.BuildSurvey = []() { return TourCircuit::BuildSuzukaSurvey(); };

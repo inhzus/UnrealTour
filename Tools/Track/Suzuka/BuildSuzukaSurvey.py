@@ -44,6 +44,11 @@ TARGET_RELIEF_M = 40.4
 BRIDGE_DECK_THICKNESS_M = 1.00
 MIN_BRIDGE_SEPARATION_M = 7.20
 MIN_SOFFIT_CLEARANCE_M = 6.20
+BARRIER_THICK_M = 0.48
+BARRIER_SHOULDER_M = 1.25
+MIN_BASE_BANK_GAP_M = 4.0
+MAX_EARTH_SLOPE_DEG = 35.0
+NONADJ_WALL_RING_GAP = 22
 
 # ---------------------------------------------------------------------------
 # 1. Embedded Verified Real-World GPS & GSI 5 m LiDAR DEM Reference Data
@@ -427,7 +432,142 @@ def build_elevation_from_gsi(
 # ---------------------------------------------------------------------------
 # 4. FIA Widths, Wall Clearances & Transverse Superelevation / Camber
 # ---------------------------------------------------------------------------
+def _required_embankment_width_m(dz_m: float) -> float:
+    """Physical wall-to-wall separation (inner-to-inner) for two flat barrier shoulders + <= MAX_EARTH_SLOPE_DEG bank."""
+    tan_slope = math.tan(math.radians(MAX_EARTH_SLOPE_DEG))
+    return max(
+        MIN_BASE_BANK_GAP_M + 2.0 * BARRIER_THICK_M,
+        2.0 * (BARRIER_THICK_M + BARRIER_SHOULDER_M) + abs(dz_m) / tan_slope,
+    )
+
+
+def enforce_corridor_separation_and_bowtie_clamp(
+    xy_m: np.ndarray,
+    z_m: np.ndarray,
+    stations_m: np.ndarray,
+    left_wall: np.ndarray,
+    right_wall: np.ndarray,
+    floor_wall: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Enforce local curvature bow-tie clamping (W_inner <= 0.70 * R_local) and general
+    pairwise non-adjacent corridor separation (excluding only the single Figure-8 crossover span)."""
+    n = len(xy_m)
+    ds = TARGET_LENGTH_M / n
+
+    # 1. Local curvature bow-tie clamp (dilated +/- 3 samples = +/- 6 m for smooth transitions)
+    dxy = (np.roll(xy_m, -1, axis=0) - np.roll(xy_m, 1, axis=0)) / (2.0 * ds)
+    ddxy = (np.roll(xy_m, -1, axis=0) - 2.0 * xy_m + np.roll(xy_m, 1, axis=0)) / (ds * ds)
+    kappa = (dxy[:, 0] * ddxy[:, 1] - dxy[:, 1] * ddxy[:, 0]) / np.power(dxy[:, 0] ** 2 + dxy[:, 1] ** 2, 1.5)
+
+    k_pos_env = np.maximum(0.0, kappa)
+    k_neg_env = np.maximum(0.0, -kappa)
+    for shift in (-3, -2, -1, 1, 2, 3):
+        k_pos_env = np.maximum(k_pos_env, np.roll(np.maximum(0.0, kappa), shift))
+        k_neg_env = np.maximum(k_neg_env, np.roll(np.maximum(0.0, -kappa), shift))
+
+    r_right_inner = np.where(k_pos_env > 1e-5, 1.0 / np.maximum(k_pos_env, 1e-5), 1e6)
+    r_left_inner = np.where(k_neg_env > 1e-5, 1.0 / np.maximum(k_neg_env, 1e-5), 1e6)
+
+    lw_orig = left_wall.copy()
+    rw_orig = right_wall.copy()
+    lw = np.minimum(lw_orig, 0.68 * r_left_inner)
+    rw = np.minimum(rw_orig, 0.68 * r_right_inner)
+    # Smooth only the bow-tie clamp delta so unaffected walls stay bit-for-bit identical
+    lw = lw_orig + gaussian_filter1d(lw - lw_orig, sigma=4.0 / ds, mode="wrap")
+    rw = rw_orig + gaussian_filter1d(rw - rw_orig, sigma=4.0 / ds, mode="wrap")
+    lw = np.maximum(np.minimum(lw, 0.70 * r_left_inner), floor_wall)
+    rw = np.maximum(np.minimum(rw, 0.70 * r_right_inner), floor_wall)
+
+    # 2. General pairwise non-adjacent corridor separation clamp (excluding ONLY the Figure-8 crossover span)
+    fwd = np.roll(xy_m, -1, axis=0) - np.roll(xy_m, 1, axis=0)
+    fwd /= np.linalg.norm(fwd, axis=1, keepdims=True)
+    right = np.column_stack([-fwd[:, 1], fwd[:, 0]])
+
+    is_over = (stations_m >= OVERPASS_START_M - 20.0) & (stations_m <= OVERPASS_END_M + 20.0)
+    is_under = (stations_m >= UNDERPASS_START_M - 20.0) & (stations_m <= UNDERPASS_END_M + 20.0)
+
+    tree = cKDTree(xy_m)
+    filtered_pairs: list[tuple[int, int, int, int, float, float, float, float]] = []
+    for i, j in tree.query_pairs(r=95.0):
+        ring_gap = min(abs(i - j), n - abs(i - j))
+        if ring_gap <= NONADJ_WALL_RING_GAP:
+            continue
+        if (is_over[i] and is_under[j]) or (is_under[i] and is_over[j]):
+            continue
+        v = xy_m[j] - xy_m[i]
+        dist_cl = float(np.linalg.norm(v))
+        if dist_cl < 1e-6:
+            continue
+        v_hat = v / dist_cl
+        dot_i = float(np.dot(right[i], v_hat))
+        dot_j = float(np.dot(right[j], -v_hat))
+        c_i, c_j = abs(dot_i), abs(dot_j)
+        if c_i < 0.15 and c_j < 0.15:
+            continue
+        side_i = 1 if dot_i >= 0.0 else 0
+        side_j = 1 if dot_j >= 0.0 else 0
+        min_bank = _required_embankment_width_m(float(z_m[i] - z_m[j]))
+        filtered_pairs.append((i, j, side_i, side_j, c_i, c_j, dist_cl, min_bank))
+
+    base_walls = [lw.copy(), rw.copy()]
+    walls = [lw.copy(), rw.copy()]
+    for it in range(4):
+        req = [walls[0].copy(), walls[1].copy()]
+        # Pass A: opposing centerline projection constraint
+        for i, j, side_i, side_j, c_i, c_j, dist_cl, min_bank in filtered_pairs:
+            wi = req[side_i][i]
+            wj = req[side_j][j]
+            excess = (c_i * wi + c_j * wj) - (dist_cl - min_bank)
+            if excess > 0.0:
+                avail_i = max(0.0, wi - floor_wall[i])
+                avail_j = max(0.0, wj - floor_wall[j])
+                denom = c_i * avail_i + c_j * avail_j
+                if denom > 1e-6:
+                    frac = min(1.0, excess / denom)
+                    req[side_i][i] = wi - frac * avail_i
+                    req[side_j][j] = wj - frac * avail_j
+        # Pass B: exact barrier-point-to-nonadjacent-corridor distance constraint
+        for side_idx in (0, 1):
+            ss = -1.0 if side_idx == 0 else 1.0
+            wpts = xy_m + right * (ss * req[side_idx])[:, None]
+            neighbors = tree.query_ball_point(wpts, r=55.0)
+            for i, js in enumerate(neighbors):
+                for j in js:
+                    ring_gap = min(abs(i - j), n - abs(i - j))
+                    if ring_gap <= NONADJ_WALL_RING_GAP:
+                        continue
+                    if (is_over[i] and is_under[j]) or (is_under[i] and is_over[j]):
+                        continue
+                    rel = wpts[i] - xy_m[j]
+                    dist_w = float(np.linalg.norm(rel))
+                    lat_j = float(np.dot(rel, right[j]))
+                    side_j = 1 if lat_j >= 0.0 else 0
+                    min_bank = _required_embankment_width_m(float(z_m[i] - z_m[j]))
+                    wj = req[side_j][j]
+                    if dist_w < wj + min_bank:
+                        excess = (wj + min_bank) - dist_w
+                        avail_i = max(0.0, req[side_idx][i] - floor_wall[i])
+                        avail_j = max(0.0, wj - floor_wall[j])
+                        denom = avail_i + avail_j
+                        if denom > 1e-6:
+                            frac = min(1.0, excess / denom)
+                            req[side_idx][i] -= frac * avail_i
+                            req[side_j][j] -= frac * avail_j
+                            wpts[i] = xy_m[i] + right[i] * (ss * req[side_idx][i])
+        walls = req
+        if it < 3:
+            # Smooth ONLY the negative clamp delta so untouched track sections stay bit-for-bit identical
+            d0 = gaussian_filter1d(walls[0] - base_walls[0], sigma=6.0 / ds, mode="wrap")
+            d1 = gaussian_filter1d(walls[1] - base_walls[1], sigma=6.0 / ds, mode="wrap")
+            walls[0] = np.maximum(np.minimum(base_walls[0] + d0, 0.70 * r_left_inner), floor_wall)
+            walls[1] = np.maximum(np.minimum(base_walls[1] + d1, 0.70 * r_right_inner), floor_wall)
+
+    return walls[0], walls[1]
+
+
 def build_width_walls_camber(
+    xy_m: np.ndarray,
+    z_m: np.ndarray,
     stations_m: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Compute smooth per-sample half-width (m), left/right wall distances (m), and camber (rad)."""
@@ -500,8 +640,14 @@ def build_width_walls_camber(
     min_margin = np.full(n, 4.0, dtype=np.float64)
     min_margin = min_margin * (1.0 - bridge_wall_env) + 1.1 * bridge_wall_env
     min_margin = min_margin * (1.0 - under_wall_env) + 2.2 * under_wall_env
-    left_wall = np.maximum(left_wall, half_w + min_margin)
-    right_wall = np.maximum(right_wall, half_w + min_margin)
+    floor_wall = half_w + min_margin
+    left_wall = np.maximum(left_wall, floor_wall)
+    right_wall = np.maximum(right_wall, floor_wall)
+
+    # Enforce local bow-tie clamping & physical pairwise non-adjacent corridor separation
+    left_wall, right_wall = enforce_corridor_separation_and_bowtie_clamp(
+        xy_m, z_m, stations_m, left_wall, right_wall, floor_wall
+    )
 
     # Transverse camber (-0.032..+0.032 rad), strictly zero on Main Straight grid and Overpass Bridge deck!
     camber_rad = np.zeros(n, dtype=np.float64)
@@ -802,6 +948,48 @@ def verify_all_invariants(
             d_xy = float(np.linalg.norm(xy_m[i] - xy_m[j]))
             min_noncross_xy_m = min(min_noncross_xy_m, d_xy)
 
+    # 10. Zero bow-tie & zero non-adjacent barrier/corridor overlap gate (excluding ONLY crossover span)
+    fwd2 = np.roll(xy_m, -1, axis=0) - np.roll(xy_m, 1, axis=0)
+    fwd2 /= np.linalg.norm(fwd2, axis=1, keepdims=True)
+    right2 = np.column_stack([-fwd2[:, 1], fwd2[:, 0]])
+    max_inner_wall_ratio = 0.0
+    inverted_wall_quads = 0
+    for i in range(n):
+        j = (i + 1) % n
+        if kappa[i] > 1e-5:
+            max_inner_wall_ratio = max(max_inner_wall_ratio, float(right_w_m[i] * kappa[i]))
+        elif kappa[i] < -1e-5:
+            max_inner_wall_ratio = max(max_inner_wall_ratio, float(left_w_m[i] * (-kappa[i])))
+        p_li = xy_m[i] - right2[i] * (left_w_m[i] + BARRIER_THICK_M)
+        p_lj = xy_m[j] - right2[j] * (left_w_m[j] + BARRIER_THICK_M)
+        p_ri = xy_m[i] + right2[i] * (right_w_m[i] + BARRIER_THICK_M)
+        p_rj = xy_m[j] + right2[j] * (right_w_m[j] + BARRIER_THICK_M)
+        if float(np.dot(p_lj - p_li, fwd2[i])) <= 0.0 or float(np.dot(p_rj - p_ri, fwd2[i])) <= 0.0:
+            inverted_wall_quads += 1
+
+    is_over = (stations_m >= OVERPASS_START_M - 20.0) & (stations_m <= OVERPASS_END_M + 20.0)
+    is_under = (stations_m >= UNDERPASS_START_M - 20.0) & (stations_m <= UNDERPASS_END_M + 20.0)
+    min_wall_to_wall_clear_m = 1e9
+    max_wall_overlap_m = 0.0
+    for side_idx, side_arr in ((0, left_w_m), (1, right_w_m)):
+        ss = -1.0 if side_idx == 0 else 1.0
+        wpts = xy_m + right2 * (ss * (side_arr + BARRIER_THICK_M))[:, None]
+        for i, js in enumerate(tree.query_ball_point(wpts, r=55.0)):
+            for j in js:
+                ring_gap = min(abs(i - j), n - abs(i - j))
+                if ring_gap <= NONADJ_WALL_RING_GAP:
+                    continue
+                if (is_over[i] and is_under[j]) or (is_under[i] and is_over[j]):
+                    continue
+                rel = wpts[i] - xy_m[j]
+                dist_w = float(np.linalg.norm(rel))
+                lat_j = float(np.dot(rel, right2[j]))
+                wj = float(right_w_m[j] if lat_j >= 0.0 else left_w_m[j])
+                clear_m = dist_w - (wj + BARRIER_THICK_M)
+                min_wall_to_wall_clear_m = min(min_wall_to_wall_clear_m, clear_m)
+                if clear_m < 0.0:
+                    max_wall_overlap_m = max(max_wall_overlap_m, -clear_m)
+
     # Per-corner measured geometry summary (CurvSpan=4 matching C++ TourCircuitSurvey)
     corner_audit: list[dict] = []
     for c in CORNER_SPECS:
@@ -874,6 +1062,10 @@ def verify_all_invariants(
          f"center FB={fb_center_z_m:.3f} m vs Z_under={z_under_center_m:.3f} m (max corridor delta={max_underpass_fb_minus_road_m:+.3f} m <= -0.10 m)"),
         ("gravel_clear_of_crossover_80m", min_gravel_cross_dist_m >= 80.0,
          f"min gravel distance to crossover={min_gravel_cross_dist_m:.1f} m (req >= 80 m)"),
+        ("zero_bowtie_invariant", max_inner_wall_ratio <= 0.72 and inverted_wall_quads == 0,
+         f"max W_inner/R={max_inner_wall_ratio:.4f} (req <= 0.72), inverted_quads={inverted_wall_quads}"),
+        ("zero_nonadjacent_wall_overlap", max_wall_overlap_m <= 0.0 and min_wall_to_wall_clear_m >= 3.5,
+         f"max_overlap={max_wall_overlap_m:.3f} m, min_wall_to_wall_clear={min_wall_to_wall_clear_m:.2f} m (req >= 3.50 m)"),
     ]
 
     all_passed = all(ok for _, ok, _ in checks)
@@ -1644,7 +1836,7 @@ def main() -> None:
     s_under_m = crossings[0]["s_under_m"]
     s_over_m = crossings[0]["s_over_m"]
     z_m, grade, kv, z_raw_norm, rms_z_dem_m = build_elevation_from_gsi(stations_m, s_under_m, s_over_m)
-    half_w_m, left_w_m, right_w_m, camber_rad = build_width_walls_camber(stations_m)
+    half_w_m, left_w_m, right_w_m, camber_rad = build_width_walls_camber(xy_m, z_m, stations_m)
 
     fb_path = None if args.no_write else (ROOT / "Content" / "Suzuka" / "TerrainFallback.bin")
     fb = build_terrain_fallback(xy_m, z_m, stations_m, half_w_m, camber_rad, fb_path)

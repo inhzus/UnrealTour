@@ -219,7 +219,8 @@ bool FTourVisuals30Wave34Test::RunTest(const FString&)
 			TestTrue(TEXT("Wave4: MPC_TourWeather exposes FocusHeadlightDir"), bHasHeadDir);
 		}
 
-		// Verify both M_TireWetSpray and M_TireSmokePlume use shadowed volumetric translucency + headlight scatter
+		// Verify M_TireSmokePlume uses shadowed volumetric translucency and M_TireWetSpray uses Contender A
+		// MSM_Unlit analytical two-term illumination (both preserve HG headlight forward scatter & zero translucent velocity).
 		for (const TCHAR* MatPath : {
 			TourTireEffects::Constants::WetSprayMaterialPath,
 			TourTireEffects::Constants::SmokeMaterialPath })
@@ -227,10 +228,19 @@ bool FTourVisuals30Wave34Test::RunTest(const FString&)
 			UMaterial* VolMat = LoadObject<UMaterial>(nullptr, MatPath);
 			if (TestNotNull(FString::Printf(TEXT("Wave4: %s loads cleanly"), MatPath), VolMat))
 			{
-				TestTrue(FString::Printf(TEXT("Wave4: %s uses MSM_DefaultLit"), MatPath),
-					VolMat->GetShadingModels().HasShadingModel(MSM_DefaultLit));
-				TestEqual(FString::Printf(TEXT("Wave4: %s uses TLM_VolumetricPerVertexDirectional"), MatPath),
-					int32(VolMat->TranslucencyLightingMode), int32(TLM_VolumetricPerVertexDirectional));
+				const bool bIsWetSpray = (FCString::Strcmp(MatPath, TourTireEffects::Constants::WetSprayMaterialPath) == 0);
+				if (bIsWetSpray)
+				{
+					TestTrue(TEXT("Contender A: M_TireWetSpray uses MSM_Unlit analytical two-term illumination"),
+						VolMat->GetShadingModels().HasShadingModel(MSM_Unlit));
+				}
+				else
+				{
+					TestTrue(FString::Printf(TEXT("Wave4: %s uses MSM_DefaultLit"), MatPath),
+						VolMat->GetShadingModels().HasShadingModel(MSM_DefaultLit));
+					TestEqual(FString::Printf(TEXT("Wave4: %s uses TLM_VolumetricPerVertexDirectional"), MatPath),
+						int32(VolMat->TranslucencyLightingMode), int32(TLM_VolumetricPerVertexDirectional));
+				}
 				TestFalse(FString::Printf(TEXT("Wave4: %s disables OutputTranslucentVelocity"), MatPath),
 					VolMat->bOutputTranslucentVelocity != 0);
 				bool bHasHeadlightScatter = false;

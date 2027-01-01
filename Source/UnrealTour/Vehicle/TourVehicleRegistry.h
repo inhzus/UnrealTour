@@ -127,6 +127,7 @@ namespace TourVehicleRegistry
         float ParkAngleDeg = -56.0f;                       // Parked lower-cowl angle in Dry/Showroom/Stability (deg)
         float SweepMinDeg = -56.0f;                        // Left-side sweep limit (deg from windscreen centerline)
         float SweepMaxDeg = 56.0f;                         // Right-side sweep limit (deg from windscreen centerline)
+        bool bHasBakedStaticWiper = false;                 // Contender A P0-5: true when SM_*_Shell already bakes a static blade (prevents double-wiper!)
     };
 
     // Data-driven visual, asset-mounting, wheel-layout, collision, and lighting geometry spec.

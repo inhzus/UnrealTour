@@ -216,10 +216,8 @@ bool FTourPerf13GuardrailTest::RunTest(const FString&)
 		{
 			TestEqual(TEXT("P1.3-A3: M_TireWetSpray keeps BLEND_Translucent"),
 				int32(SprayMat->GetBlendMode()), int32(BLEND_Translucent));
-			TestTrue(TEXT("Visuals 3.0 Wave 4: M_TireWetSpray uses MSM_DefaultLit volumetric shading"),
-				SprayMat->GetShadingModels().HasShadingModel(MSM_DefaultLit));
-			TestEqual(TEXT("Visuals 3.0 Wave 4: M_TireWetSpray uses TLM_VolumetricPerVertexDirectional"),
-				int32(SprayMat->TranslucencyLightingMode), int32(TLM_VolumetricPerVertexDirectional));
+			TestTrue(TEXT("Contender A: M_TireWetSpray uses MSM_Unlit analytical two-term illumination"),
+				SprayMat->GetShadingModels().HasShadingModel(MSM_Unlit));
 			TestFalse(TEXT("P1.3-A3: M_TireWetSpray keeps OutputTranslucentVelocity == false"),
 				SprayMat->bOutputTranslucentVelocity != 0);
 

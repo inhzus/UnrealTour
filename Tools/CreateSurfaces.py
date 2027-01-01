@@ -126,13 +126,23 @@ if (CardType > 0.5)
     return Col * master * glare;
 }
 
-// Low-profile wet asphalt ground light pool ahead of rival car nose (strictly 0 on dry asphalt).
+// Contender A P1-4: Physical oncoming grazing Fresnel wet-road headlight reflection ribbon (~17.5 m)
+// Bright elongated specular reflection column toward oncoming cameras (TV / mirrors), while
+// rear/chase cameras see only a restrained short forward road pool (ZERO 17 m additive stripes under cars ahead, ZERO sin*cos grid!).
 float along = saturate(UV0.x);
 float across = abs(UV0.y - 0.5) * 2.0;
-float lon = smoothstep(0.0, 0.14, along) * pow(1.0 - smoothstep(0.06, 1.0, along), 1.85);
-float lat = exp(-across * across * 3.6) * (1.0 - smoothstep(0.72, 1.0, across));
-float wetScale = smoothstep(0.08, 0.35, saturate(GlobalWet)) * 0.16;
-return Col * master * lon * lat * wetScale;
+float3 toCam = normalize(CamPos - WPos);
+float facing = saturate(dot(normalize(CarFwdWS), toCam));
+float grazing = pow(1.0 - saturate(abs(toCam.z)), 2.0);
+// Oncoming reflection streak reaches full 17.5 m; rear/side diffuse ground pool decays smoothly within ~4.5 m
+float lonOncoming = smoothstep(0.0, 0.16, along) * exp(-along * 2.15) * (1.0 - smoothstep(0.76, 1.0, along));
+float lonRearPool = smoothstep(0.0, 0.08, along) * exp(-along * 7.8) * (1.0 - smoothstep(0.28, 0.42, along));
+float latWidth = lerp(5.2, 2.4, along);
+float lat = exp(-across * across * latWidth) * (1.0 - smoothstep(0.74, 1.0, across));
+float wetMask = smoothstep(0.08, 0.35, saturate(GlobalWet));
+float oncomingStreak = lonOncoming * facing * (0.14 + 0.34 * grazing);
+float rearPool = lonRearPool * 0.085;
+return Col * master * lat * wetMask * (oncomingStreak + rearPool);
 """, 3, Col=(h_vc, ""), CardType=(h_vc, "A"), UV0=h_uv0, WPos=h_wpos, CamPos=h_cpos,
         CarFwdWS=h_vnorm, Intensity=h_int, Showroom=h_show, GlobalWet=h_wet, DepthFadeVal=h_df)
     output(h_em, "EMISSIVE_COLOR")

@@ -311,14 +311,17 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
         FTourLookDev::ApplyCameraOpticalProfile(Camera->PostProcessSettings, ChaseProfile, ChaseBaseBloom);
         if (ChaseWxSub)
         {
+            const bool bIsOnboard = (Chase.View == FTourChaseCamera::EView::Onboard);
             const bool bMountedLensView = (Chase.View == FTourChaseCamera::EView::Hood
                 || Chase.View == FTourChaseCamera::EView::Roof
-                || Chase.View == FTourChaseCamera::EView::Bumper);
+                || Chase.View == FTourChaseCamera::EView::Bumper
+                || bIsOnboard);
             ChaseWxSub->NotifyCameraFrame(
                 CamWorldPos, ChaseFov, Chase.bGlanceCut,
                 /*bInShowroom=*/false, /*bInCircuitShowcase=*/false, /*bTopDownShowcase=*/false,
                 /*bIsHoodView=*/bMountedLensView,
-                /*bIsTvBroadcast=*/false, /*bTvNearLowRig=*/false);
+                /*bIsTvBroadcast=*/false, /*bTvNearLowRig=*/false,
+                /*bIsOnboardView=*/bIsOnboard);
         }
     }
     else

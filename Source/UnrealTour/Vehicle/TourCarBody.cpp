@@ -1695,6 +1695,7 @@ void ATourCarBody::BeginPlay()
 			SetBrakeIntensity(0.f);
 			InitializeWheelBlurDiscs();
 			InitializeWindshieldWiper();
+			InitializeOnboardCowlBaffle();
 			ResetStintWear();
 			SetWheelSpinSpeed(0.f);
 			const float ColdDiscs[4] = {0.f, 0.f, 0.f, 0.f};
@@ -1814,6 +1815,7 @@ void ATourCarBody::BeginPlay()
 			SetBrakeIntensity(0.f);
 			InitializeWheelBlurDiscs();
 			InitializeWindshieldWiper();
+			InitializeOnboardCowlBaffle();
 			ResetStintWear();
 			SetWheelSpinSpeed(0.f);
 			const float ColdDiscs[4] = {0.f, 0.f, 0.f, 0.f};
@@ -2260,8 +2262,8 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 		// Lamborghini Huracan GT3 EVO2: symmetric dual narrow horizontal Y-motif bars (body rear X ~= -199 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-202.0, 56.0, 28.0);
-		Spec.SourceWidthCm = 44.0f;
-		Spec.SourceHeightCm = 4.5f;
+		Spec.SourceWidthCm = 36.0f;
+		Spec.SourceHeightCm = 3.8f;
 		Spec.PitchDeg = -1.5f;
 		Spec.SpecularScale = 1.00f;
 		Spec.DiffuseScale = 0.01f;
@@ -2271,8 +2273,8 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 		// Mercedes-AMG GT3 Evo: symmetric dual slim horizontal rear blades (body rear X ~= -237 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-240.0, 58.0, 31.0);
-		Spec.SourceWidthCm = 48.0f;
-		Spec.SourceHeightCm = 4.5f;
+		Spec.SourceWidthCm = 38.0f;
+		Spec.SourceHeightCm = 3.8f;
 		Spec.PitchDeg = -1.5f;
 		Spec.SpecularScale = 1.00f;
 		Spec.DiffuseScale = 0.01f;
@@ -2282,9 +2284,9 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 		// BMW M4 GT3: symmetric dual G82 OLED rear blades (body rear X ~= -254 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-257.0, 58.0, 35.0);
-		Spec.SourceWidthCm = 48.0f;
-		Spec.SourceHeightCm = 5.0f;
-		Spec.PitchDeg = -2.0f;
+		Spec.SourceWidthCm = 38.0f;
+		Spec.SourceHeightCm = 3.8f;
+		Spec.PitchDeg = -1.8f;
 		Spec.SpecularScale = 1.00f;
 		Spec.DiffuseScale = 0.01f;
 		break;
@@ -2293,8 +2295,8 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 		// McLaren 720S GT3: symmetric dual ultra-slim curved LED tail blades (body rear X ~= -190 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-193.0, 56.0, 30.0);
-		Spec.SourceWidthCm = 44.0f;
-		Spec.SourceHeightCm = 4.0f;
+		Spec.SourceWidthCm = 36.0f;
+		Spec.SourceHeightCm = 3.6f;
 		Spec.PitchDeg = -1.5f;
 		Spec.SpecularScale = 1.00f;
 		Spec.DiffuseScale = 0.01f;
@@ -2451,19 +2453,19 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 		Colors.Append({ GlareTint, GlareTint, GlareTint, GlareTint });
 		Indices.Append({ BaseG + 0, BaseG + 1, BaseG + 2, BaseG + 0, BaseG + 2, BaseG + 3 });
 
-		// 2. Subtle wet ground light pool (~2 cm above ground plane; actor CG sits ~50 cm above road).
-		const double PoolZ = -48.0;
-		const double StartX = MountCm.X + 18.0;
-		const double EndX = MountCm.X + 440.0;
-		const double CenterY = SideSign * (MountCm.Y * 0.85);
-		const double HalfNearY = 58.0;
-		const double HalfFarY = 128.0;
+		// 2. Contender A P1-4: Elongated grazing Fresnel wet-road headlight reflection ribbon (~17.5 m)
+		const double PoolZ = -47.5;
+		const double StartX = MountCm.X + 36.0;
+		const double EndX = MountCm.X + 1780.0;
+		const double CenterY = SideSign * (MountCm.Y * 0.88);
+		const double HalfNearY = 38.0;
+		const double HalfFarY = 148.0;
 		const int32 BaseP = Verts.Num();
 		Verts.Add(FVector(StartX, CenterY - HalfNearY, PoolZ));
 		Verts.Add(FVector(StartX, CenterY + HalfNearY, PoolZ));
 		Verts.Add(FVector(EndX,   CenterY + HalfFarY,  PoolZ));
 		Verts.Add(FVector(EndX,   CenterY - HalfFarY,  PoolZ));
-		Normals.Append({ FVector::UpVector, FVector::UpVector, FVector::UpVector, FVector::UpVector });
+		Normals.Append({ FVector::ForwardVector, FVector::ForwardVector, FVector::ForwardVector, FVector::ForwardVector });
 		UV0.Append({ FVector2D(0.0, 0.0), FVector2D(0.0, 1.0), FVector2D(1.0, 1.0), FVector2D(1.0, 0.0) });
 		Colors.Append({ PoolTint, PoolTint, PoolTint, PoolTint });
 		Indices.Append({ BaseP + 0, BaseP + 1, BaseP + 2, BaseP + 0, BaseP + 2, BaseP + 3 });
@@ -2619,7 +2621,8 @@ void ATourCarBody::SetWeatherLightingState(
 				FMath::Clamp((EffBoost - 1.35f) / 0.35f, 0.0f, 1.0f)) * DrySolarAtten);
 		const float TargetIntensity = BaseCandelas * LeadAtten;
 		const float RainBoost01 = FMath::Clamp((EffBoost - 1.0f) / 1.6f, 0.0f, 1.0f);
-		const float TargetVolScatter = bInEnableVolumetricHeadlights ? FMath::Lerp(6.5f, 11.5f, RainBoost01) : 0.0f;
+		// Contender A P1-4: Stronger volumetric Tyndall headlight cones in rain VolumetricFog (g=0.84)
+		const float TargetVolScatter = bInEnableVolumetricHeadlights ? FMath::Lerp(11.0f, 18.5f, RainBoost01) : 0.0f;
 		for (USpotLightComponent* Spot : { HeadlightSpotL.Get(), HeadlightSpotR.Get() })
 		{
 			if (!Spot) continue;
@@ -2676,7 +2679,7 @@ void ATourCarBody::SetWeatherLightingState(
 			const float TargetRivalSpec = bWetRoad
 				? (FocusHeadlightWetSpecularScale * 0.85f)
 				: (FocusHeadlightDrySpecularScale * 0.80f * DrySolarAtten);
-			const float TargetRivalVol = bInEnableVolumetricHeadlights ? 4.5f : 0.0f;
+			const float TargetRivalVol = bInEnableVolumetricHeadlights ? 9.0f : 0.0f;
 			if (!RSpot->IsVisible()) RSpot->SetVisibility(true, false);
 			if (bool(RSpot->bAffectReflection) != bWetRoad) RSpot->SetAffectReflection(bWetRoad);
 			if (!FMath::IsNearlyEqual(RSpot->SpecularScale, TargetRivalSpec, 1.e-3f)) RSpot->SetSpecularScale(TargetRivalSpec);
@@ -2959,6 +2962,14 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 		if (WindshieldWiperMesh->IsVisible() != bWantWiperVis)
 		{
 			WindshieldWiperMesh->SetVisibility(bWantWiperVis, false);
+		}
+	}
+	if (OnboardCowlBaffleMesh)
+	{
+		const bool bWantBaffleVis = !bShowroomHeroLOD && (DetailTier == ERivalDetailTier::HeroClose);
+		if (OnboardCowlBaffleMesh->IsVisible() != bWantBaffleVis)
+		{
+			OnboardCowlBaffleMesh->SetVisibility(bWantBaffleVis, false);
 		}
 	}
 }
@@ -3531,7 +3542,10 @@ void ATourCarBody::ComputeWiperSweepState(
 void ATourCarBody::InitializeWindshieldWiper()
 {
 	const TourVehicleRegistry::FTourWiperSpec& Spec = Vehicle().WiperSpec;
-	if (!Spec.bHasWiper || bShowroomHeroLOD || !bUsingStaticMeshes || !StaticShell)
+	// Contender A P0-5: Skip spawning a duplicate procedural blade on vehicles whose SM_*_Shell already
+	// contains a baked static wiper (Huracan GT3), eliminating the double-wiper artifact while keeping
+	// dynamic glass cleared-arc wetness active inside UpdateWindshieldWiper!
+	if (!Spec.bHasWiper || Spec.bHasBakedStaticWiper || bShowroomHeroLOD || !bUsingStaticMeshes || !StaticShell)
 	{
 		return;
 	}
@@ -3556,26 +3570,22 @@ void ATourCarBody::InitializeWindshieldWiper()
 	WindshieldWiperMesh->SetCullDistance(4500.0f);
 	WindshieldWiperMesh->SetReceivesDecals(false);
 
-	// Build a crisp 3D low-poly FIA GT3 mono-blade wiper (pivot cap + carbon arm + aero squeegee blade, 36 tris total).
-	// Local frame: +X = outward glass normal, +Y = sweep tangent, +Z = along blade length from pivot (0..BladeLengthCm).
+	// Contender A P1-3: Slim, tapered, multi-segment curved FIA GT3 aero mono-wiper blade
+	// conforming closely to windscreen curvature (eliminates thick motion-blurred grey block in Onboard!).
+	// Local frame: +X = outward glass normal, +Y = sweep tangent, +Z = along blade length from pivot (0..Len).
 	TArray<FVector> Verts;
 	TArray<int32> Tris;
 	TArray<FVector> Norms;
 	TArray<FVector2D> UVs;
 	TArray<FLinearColor> Colors;
-	auto AddBox = [&](const FVector& MinP, const FVector& MaxP)
+	auto AddQuadPrism = [&](const FVector& A0, const FVector& A1, const FVector& B0, const FVector& B1, float HalfThickY, const FLinearColor& Col)
 	{
 		const FVector P[8] = {
-			{MinP.X, MinP.Y, MinP.Z}, {MaxP.X, MinP.Y, MinP.Z}, {MaxP.X, MaxP.Y, MinP.Z}, {MinP.X, MaxP.Y, MinP.Z},
-			{MinP.X, MinP.Y, MaxP.Z}, {MaxP.X, MinP.Y, MaxP.Z}, {MaxP.X, MaxP.Y, MaxP.Z}, {MinP.X, MaxP.Y, MaxP.Z}
+			A0 + FVector(0, -HalfThickY, 0), A1 + FVector(0, -HalfThickY, 0), A1 + FVector(0, HalfThickY, 0), A0 + FVector(0, HalfThickY, 0),
+			B0 + FVector(0, -HalfThickY, 0), B1 + FVector(0, -HalfThickY, 0), B1 + FVector(0, HalfThickY, 0), B0 + FVector(0, HalfThickY, 0)
 		};
 		const int32 Faces[6][4] = {
-			{1, 2, 6, 5}, // +X top/outward
-			{0, 4, 7, 3}, // -X glass-side
-			{2, 3, 7, 6}, // +Y
-			{0, 1, 5, 4}, // -Y
-			{4, 5, 6, 7}, // +Z tip
-			{0, 3, 2, 1}  // -Z base
+			{1, 2, 6, 5}, {0, 4, 7, 3}, {2, 3, 7, 6}, {0, 1, 5, 4}, {4, 5, 6, 7}, {0, 3, 2, 1}
 		};
 		const FVector FaceN[6] = {
 			{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}
@@ -3588,7 +3598,7 @@ void ATourCarBody::InitializeWindshieldWiper()
 				Verts.Add(P[Faces[F][K]]);
 				Norms.Add(FaceN[F]);
 				UVs.Add(FVector2D(K == 1 || K == 2 ? 1.f : 0.f, K >= 2 ? 1.f : 0.f));
-				Colors.Add(FLinearColor(0.025f, 0.025f, 0.028f, 1.0f));
+				Colors.Add(Col);
 			}
 			Tris.Append({ Base + 0, Base + 1, Base + 2, Base + 0, Base + 2, Base + 3 });
 		}
@@ -3596,9 +3606,32 @@ void ATourCarBody::InitializeWindshieldWiper()
 
 	const float Len = FMath::Max(36.0f, Spec.BladeLengthCm);
 	const float Start = FMath::Clamp(Spec.BladeStartCm, 4.0f, Len * 0.45f);
-	AddBox(FVector(-0.4, -1.6, -1.6), FVector(2.2, 1.6, 2.4));
-	AddBox(FVector(0.8, -0.75, 1.0), FVector(2.1, 0.75, Len * 0.62f));
-	AddBox(FVector(-0.6, -0.95, Start), FVector(1.5, 0.95, Len));
+	const FLinearColor CarbonCol(0.018f, 0.019f, 0.022f, 1.0f);
+	const FLinearColor RubberCol(0.012f, 0.012f, 0.014f, 1.0f);
+
+	// Low-profile pivot hub cap
+	AddQuadPrism(FVector(-0.3, 0, -1.2), FVector(1.5, 0, -1.2), FVector(-0.3, 0, 1.8), FVector(1.4, 0, 1.8), 1.15f, CarbonCol);
+	// Slim tapered carbon pantograph arm hugging glass (+X = 0.6..1.3 cm)
+	AddQuadPrism(FVector(0.5, 0, 1.2), FVector(1.3, 0, 1.2), FVector(0.45, 0, Len * 0.56f), FVector(1.05, 0, Len * 0.56f), 0.48f, CarbonCol);
+
+	// 5-segment curved aero wiper blade + thin rubber squeegee lip conforming gently along parabolic glass curve
+	constexpr int32 BladeSegs = 5;
+	for (int32 S = 0; S < BladeSegs; ++S)
+	{
+		const float T0 = float(S) / float(BladeSegs);
+		const float T1 = float(S + 1) / float(BladeSegs);
+		const float Z0 = FMath::Lerp(Start, Len, T0);
+		const float Z1 = FMath::Lerp(Start, Len, T1);
+		// Gentle inward glass-hugging curvature (-1.4 cm max bow at tip)
+		const float Curve0 = -1.35f * T0 * T0;
+		const float Curve1 = -1.35f * T1 * T1;
+		const float HalfW = FMath::Lerp(0.52f, 0.34f, 0.5f * (T0 + T1));
+		// Thin squeegee + low aero spine (total depth ~1.1 cm vs legacy 2.1 cm slab)
+		AddQuadPrism(
+			FVector(-0.45f + Curve0, 0.f, Z0), FVector(0.68f + Curve0, 0.f, Z0),
+			FVector(-0.45f + Curve1, 0.f, Z1), FVector(0.62f + Curve1, 0.f, Z1),
+			HalfW, RubberCol);
+	}
 
 	WindshieldWiperMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Norms, UVs, Colors, {}, false);
 	if (UMaterialInterface* DarkMat = ResolveOpaqueShadowOnlyMaterial())
@@ -3606,9 +3639,9 @@ void ATourCarBody::InitializeWindshieldWiper()
 		WindshieldWiperMID = UMaterialInstanceDynamic::Create(DarkMat, this);
 		if (WindshieldWiperMID)
 		{
-			WindshieldWiperMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.018f, 0.019f, 0.022f, 1.0f));
-			WindshieldWiperMID->SetScalarParameterValue(TEXT("Roughness"), 0.58f);
-			WindshieldWiperMID->SetScalarParameterValue(TEXT("Metallic"), 0.12f);
+			WindshieldWiperMID->SetVectorParameterValue(TEXT("BaseColor"), FLinearColor(0.014f, 0.015f, 0.018f, 1.0f));
+			WindshieldWiperMID->SetScalarParameterValue(TEXT("Roughness"), 0.62f);
+			WindshieldWiperMID->SetScalarParameterValue(TEXT("Metallic"), 0.08f);
 			WindshieldWiperMesh->SetMaterial(0, WindshieldWiperMID);
 		}
 		else
@@ -3633,6 +3666,81 @@ void ATourCarBody::InitializeWindshieldWiper()
 	AppliedWiperAngleDeg = Spec.ParkAngleDeg;
 	AppliedWiperActive01 = 0.0f;
 	bWiperGlassStaticParamsPushed = false;
+}
+
+void ATourCarBody::InitializeOnboardCowlBaffle()
+{
+	// Contender A P1-3: Lightweight 4-tri opaque matte-black firewall/cowl light-baffle plate
+	// mounted strictly inside the lower dash cowl behind the windscreen base to seal the
+	// firewall light-leak gaps visible in GT3 Onboard view (e.g. BMW M4 cowl corners).
+	// Zero collision, zero shadows, zero HWRT BLAS, zero RT Pool cost.
+	const TourVehicleRegistry::FTourWiperSpec& Spec = Vehicle().WiperSpec;
+	if (!Spec.bHasWiper || bShowroomHeroLOD || !bUsingStaticMeshes || !StaticShell || OnboardCowlBaffleMesh)
+	{
+		return;
+	}
+
+	OnboardCowlBaffleMesh = NewObject<UProceduralMeshComponent>(this, TEXT("OnboardCowlBaffle"));
+	OnboardCowlBaffleMesh->SetupAttachment(StaticShell);
+	const FVector BaffleAnchor = Spec.PivotLocalCm - StaticShellLiftOffsetCm;
+	OnboardCowlBaffleMesh->SetRelativeLocation(BaffleAnchor);
+	OnboardCowlBaffleMesh->SetMobility(EComponentMobility::Movable);
+	OnboardCowlBaffleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	OnboardCowlBaffleMesh->SetGenerateOverlapEvents(false);
+	OnboardCowlBaffleMesh->SetCastShadow(false);
+	OnboardCowlBaffleMesh->bCastContactShadow = false;
+	OnboardCowlBaffleMesh->bAffectDistanceFieldLighting = false;
+	OnboardCowlBaffleMesh->bAffectDynamicIndirectLighting = false;
+	OnboardCowlBaffleMesh->bVisibleInRayTracing = false;
+	OnboardCowlBaffleMesh->bUseAsOccluder = false;
+	OnboardCowlBaffleMesh->bUseAttachParentBound = true;
+	OnboardCowlBaffleMesh->SetCullDistance(2500.0f);
+	OnboardCowlBaffleMesh->SetReceivesDecals(false);
+
+	// L-shaped matte charcoal interior cowl shelf + wide firewall curtain sealing ALL left/right cowl seams
+	const TArray<FVector> Verts = {
+		// Horizontal inner cowl shelf just below glass base lip (X in [-44..+8], Y in [-105..+105], Z = -1.2)
+		FVector(-44.0, -105.0, -1.2), FVector(8.0, -105.0, -1.2), FVector(8.0,  105.0, -1.2), FVector(-44.0, 105.0, -1.2),
+		// Vertical firewall curtain closing the lower cowl gap (X = +6.0, Y in [-105..+105], Z in [-32..-1.2])
+		FVector(6.0, -105.0, -32.0), FVector(6.0, 105.0, -32.0), FVector(6.0, 105.0, -1.2), FVector(6.0, -105.0, -1.2),
+	};
+	const TArray<int32> Tris = {
+		0, 2, 1, 0, 3, 2,
+		4, 5, 6, 4, 6, 7,
+		// Back faces for watertight cabin viewing
+		0, 1, 2, 0, 2, 3,
+		4, 6, 5, 4, 7, 6,
+	};
+	const TArray<FVector> Norms = {
+		FVector::UpVector, FVector::UpVector, FVector::UpVector, FVector::UpVector,
+		FVector(-1, 0, 0), FVector(-1, 0, 0), FVector(-1, 0, 0), FVector(-1, 0, 0),
+	};
+	const TArray<FVector2D> UVs = {
+		{0,0}, {1,0}, {1,1}, {0,1}, {0,0}, {1,0}, {1,1}, {0,1}
+	};
+	const FLinearColor DarkCowl(0.010f, 0.011f, 0.013f, 1.0f);
+	const TArray<FLinearColor> Colors = { DarkCowl, DarkCowl, DarkCowl, DarkCowl, DarkCowl, DarkCowl, DarkCowl, DarkCowl };
+
+	OnboardCowlBaffleMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Norms, UVs, Colors, {}, false);
+	if (UMaterialInterface* DarkMat = ResolveOpaqueShadowOnlyMaterial())
+	{
+		if (UMaterialInstanceDynamic* BaffleMID = UMaterialInstanceDynamic::Create(DarkMat, this))
+		{
+			BaffleMID->SetVectorParameterValue(TEXT("BaseColor"), DarkCowl);
+			BaffleMID->SetScalarParameterValue(TEXT("Roughness"), 0.90f);
+			BaffleMID->SetScalarParameterValue(TEXT("Metallic"), 0.0f);
+			OnboardCowlBaffleMesh->SetMaterial(0, BaffleMID);
+		}
+		else
+		{
+			OnboardCowlBaffleMesh->SetMaterial(0, DarkMat);
+		}
+	}
+	OnboardCowlBaffleMesh->SetVisibility(DetailTier == ERivalDetailTier::HeroClose, false);
+	if (GetWorld())
+	{
+		OnboardCowlBaffleMesh->RegisterComponent();
+	}
 }
 
 void ATourCarBody::UpdateWindshieldWiper(

@@ -133,18 +133,17 @@ def build_rain_drop_material(weather_mpc):
     show = make_node(mat, "CollectionParameter", -900, 120, collection=weather_mpc, parameter_name="ShowroomMask")
     rain = make_node(mat, "CollectionParameter", -900, 240, collection=weather_mpc, parameter_name="RainIntensity")
     sky = make_node(mat, "CollectionParameter", -900, 360, collection=weather_mpc, parameter_name="SunAndSkyTint")
+    sky_dist = make_node(mat, "SkyAtmosphereDistantLightScatteredLuminance", -900, 420)
     head_pos = make_node(mat, "CollectionParameter", -900, 480, collection=weather_mpc, parameter_name="FocusHeadlightPos")
     head_dir = make_node(mat, "CollectionParameter", -900, 600, collection=weather_mpc, parameter_name="FocusHeadlightDir")
     wpos = make_node(mat, "WorldPosition", -900, 720)
 
-    em = make_custom(mat, -360, -140, "Raindrop bead-head + fading tail radiance + Wave 4 headlight cone catchlight", """
+    em = make_custom(mat, -360, -140, "Contender A SkyDist-calibrated fine hairline rain needle radiance + Wave 4 headlight catchlight", """
 float v = saturate(UV0.y);
-// VelocityAligned Niagara sprite: v near 0.78..0.92 is leading droplet head; v -> 0 is trailing blur tail.
-float headCaustic = exp(-pow((v - 0.80) / 0.14, 2.0));
-float uDist = abs(UV0.x - 0.5) * 2.0;
-float coreSpec = exp(-uDist * uDist * 5.2) * (0.55 + 0.85 * headCaustic);
-float3 skyBase = max(SunSky.rgb, float3(0.28, 0.33, 0.40));
-float3 dropColor = ParticleRGB * lerp(skyBase, float3(0.92, 0.96, 1.00), 0.35 + 0.45 * headCaustic);
+float headCaustic = exp(-pow((v - 0.80) / 0.16, 2.0));
+// Exposure-calibrated against physical SkyDist so rain needles stay delicate & atmospheric in BOTH Noon & Dusk!
+float3 physSky = clamp(SkyDist, float3(0.015, 0.020, 0.028), float3(1.15, 1.22, 1.32));
+float3 dropColor = physSky * float3(0.95, 0.98, 1.04) * (0.85 + 0.35 * headCaustic);
 float headGlint = 0.0;
 float hs = saturate(HeadPos.w);
 if (hs > 1e-3)
@@ -155,30 +154,30 @@ if (hs > 1e-3)
     if (d > 60.0 && d < maxR)
     {
         float cone = smoothstep(0.8090, 0.9659, dot(toDrop / max(d, 1.0), normalize(HeadDir.xyz + float3(1e-5, 0.0, 0.0))));
-        float atten = exp(-d * 0.00052) * (1.0 - smoothstep(maxR * 0.72, maxR, d));
-        headGlint = hs * cone * atten * (0.65 + 1.15 * headCaustic);
+        float atten = exp(-d * 0.00050) * (1.0 - smoothstep(maxR * 0.72, maxR, d));
+        headGlint = hs * cone * atten * (0.70 + 1.25 * headCaustic);
     }
 }
-float3 catchlight = float3(0.94, 0.97, 1.00) * headGlint * 1.45;
-return (dropColor * (0.72 + 0.88 * coreSpec) + catchlight) * saturate(Showroom);
-""", 3, UV0=uv0, ParticleRGB=(pcol, ""), SunSky=(sky, ""), Showroom=show, HeadPos=(head_pos, ""), HeadDir=(head_dir, ""), WPos=wpos)
+float3 catchlight = float3(0.94, 0.97, 1.00) * headGlint * 1.15;
+return (dropColor + catchlight) * saturate(Showroom);
+""", 3, UV0=uv0, ParticleRGB=(pcol, ""), SkyDist=(sky_dist, ""), Showroom=show, HeadPos=(head_pos, ""), HeadDir=(head_dir, ""), WPos=wpos)
     connect_out(mat, em, "EMISSIVE_COLOR")
 
-    op = make_custom(mat, -360, 120, "Raindrop teardrop bead-head + tapered tail opacity", """
+    op = make_custom(mat, -360, 120, "Contender A Razor-thin single hero needle + whisper secondary streak (zero busy /// ticks)", """
 float active = saturate(Showroom) * saturate(RainInt * 1.25);
 if (active <= 1e-4) return 0.0;
-float u = (UV0.x - 0.5) * 2.0;
+float u = UV0.x;
 float v = saturate(UV0.y);
-// Taper width gently from wider droplet head (v ~ 0.82) to fine motion-blur tail (v -> 0.0)
-float halfWidthAtV = lerp(0.46, 0.96, smoothstep(0.05, 0.82, v));
-float radial = 1.0 - smoothstep(0.0, halfWidthAtV, abs(u));
-radial = pow(saturate(radial), 1.85);
-// Soft upper tail fade + bright rounded leading bead head
-float tailRamp = smoothstep(0.0, 0.62, v);
-float headCap = 1.0 - smoothstep(0.84, 1.0, v);
-float headBoost = 0.55 + 0.65 * exp(-pow((v - 0.80) / 0.16, 2.0));
-float shape = radial * tailRamp * headCap * headBoost;
-return saturate(shape * ParticleA * active);
+
+// Primary razor-thin GT7 rain needle (center) + whisper-subtle offset streak (eliminates /// triple-tick clutter!)
+float d0 = abs(u - 0.50);
+float n0 = exp(-d0 * d0 * 260.0) * smoothstep(0.05, 0.55, v) * (1.0 - smoothstep(0.82, 0.98, v));
+
+float d1 = abs(u - 0.24);
+float n1 = exp(-d1 * d1 * 320.0) * smoothstep(0.18, 0.58, v) * (1.0 - smoothstep(0.84, 0.98, v)) * 0.24;
+
+float shape = saturate(n0 + n1);
+return saturate(shape * ParticleA * active * 0.44);
 """, 1, UV0=uv0, ParticleA=(pcol, "A"), Showroom=show, RainInt=rain)
     connect_out(mat, op, "OPACITY")
     save_material(mat, f"{VFX_PKG_PATH}/M_TourRainDropParticle")
@@ -196,17 +195,16 @@ def build_rain_bokeh_material(weather_mpc):
     show = make_node(mat, "CollectionParameter", -900, 120, collection=weather_mpc, parameter_name="ShowroomMask")
     rain = make_node(mat, "CollectionParameter", -900, 240, collection=weather_mpc, parameter_name="RainIntensity")
     sky = make_node(mat, "CollectionParameter", -900, 360, collection=weather_mpc, parameter_name="SunAndSkyTint")
+    sky_dist = make_node(mat, "SkyAtmosphereDistantLightScatteredLuminance", -900, 420)
     head_pos = make_node(mat, "CollectionParameter", -900, 480, collection=weather_mpc, parameter_name="FocusHeadlightPos")
     head_dir = make_node(mat, "CollectionParameter", -900, 600, collection=weather_mpc, parameter_name="FocusHeadlightDir")
     wpos = make_node(mat, "WorldPosition", -900, 720)
 
-    em = make_custom(mat, -360, -140, "Near-lens optical bokeh droplet radiance + Wave 4 headlight catchlight", """
-float2 p = (UV0 - 0.5) * 2.0;
-float r = length(p);
-// Photographic lens bokeh: soft luminous disc with faint bright optical rim around r ~ 0.68
-float rim = exp(-pow((r - 0.66) / 0.18, 2.0)) * 0.42;
-float topGlint = saturate(-p.y * 0.5 + 0.5) * 0.22;
-float3 skyBase = max(SunSky.rgb, float3(0.32, 0.37, 0.44));
+    em = make_custom(mat, -360, -140, "Contender A SkyDist-calibrated near-field streak wisp radiance (zero white snowballs)", """
+float v = saturate(UV0.y);
+float uDist = abs(UV0.x - 0.5) * 2.0;
+float core = exp(-uDist * uDist * 8.0);
+float3 physSky = clamp(SkyDist, float3(0.015, 0.020, 0.028), float3(1.10, 1.18, 1.28));
 float headGlint = 0.0;
 float hs = saturate(HeadPos.w);
 if (hs > 1e-3)
@@ -217,24 +215,24 @@ if (hs > 1e-3)
     if (d > 60.0 && d < maxR)
     {
         float cone = smoothstep(0.8090, 0.9659, dot(toDrop / max(d, 1.0), normalize(HeadDir.xyz + float3(1e-5, 0.0, 0.0))));
-        float atten = exp(-d * 0.00052) * (1.0 - smoothstep(maxR * 0.72, maxR, d));
-        headGlint = hs * cone * atten * (0.75 + rim);
+        float atten = exp(-d * 0.00050) * (1.0 - smoothstep(maxR * 0.72, maxR, d));
+        headGlint = hs * cone * atten * (0.65 + 0.45 * core);
     }
 }
-float3 baseCol = ParticleRGB * lerp(skyBase, float3(0.95, 0.98, 1.0), 0.45) * (0.78 + rim + topGlint);
-return (baseCol + float3(0.94, 0.97, 1.00) * headGlint * 1.15) * saturate(Showroom);
-""", 3, UV0=uv0, ParticleRGB=(pcol, ""), SunSky=(sky, ""), Showroom=show, HeadPos=(head_pos, ""), HeadDir=(head_dir, ""), WPos=wpos)
+float3 baseCol = physSky * float3(0.95, 0.98, 1.04) * (0.76 + 0.36 * core);
+return (baseCol + float3(0.94, 0.97, 1.00) * headGlint * 0.95) * saturate(Showroom);
+""", 3, UV0=uv0, ParticleRGB=(pcol, ""), SkyDist=(sky_dist, ""), Showroom=show, HeadPos=(head_pos, ""), HeadDir=(head_dir, ""), WPos=wpos)
     connect_out(mat, em, "EMISSIVE_COLOR")
 
-    op = make_custom(mat, -360, 120, "Near-lens optical bokeh droplet opacity", """
+    op = make_custom(mat, -360, 120, "Contender A Radial velocity-blurred near-field streak wisp opacity", """
 float active = saturate(Showroom) * saturate(RainInt);
 if (active <= 1e-4) return 0.0;
-float2 p = (UV0 - 0.5) * 2.0;
-float r = length(p);
-float disc = 1.0 - smoothstep(0.45, 0.98, r);
-float rim = exp(-pow((r - 0.68) / 0.16, 2.0)) * 0.35;
-float bokeh = saturate(disc * 0.72 + rim * disc);
-return saturate(bokeh * ParticleA * active);
+float u = abs(UV0.x - 0.5) * 2.0;
+float v = saturate(UV0.y);
+// Softly defocused translucent velocity-blurred rain wisp (never an opaque white circle!)
+float widthEnv = pow(saturate(1.0 - smoothstep(0.0, 0.85, u)), 2.1);
+float lenEnv = smoothstep(0.0, 0.35, v) * (1.0 - smoothstep(0.72, 1.0, v));
+return saturate(widthEnv * lenEnv * ParticleA * active);
 """, 1, UV0=uv0, ParticleA=(pcol, "A"), Showroom=show, RainInt=rain)
     connect_out(mat, op, "OPACITY")
     save_material(mat, f"{VFX_PKG_PATH}/M_TourRainBokehParticle")
@@ -258,23 +256,24 @@ def build_micro_splash_material(weather_mpc):
     assert edit.connect_material_expressions(one, "", df, "Opacity")
     assert edit.connect_material_expressions(df_dist, "", df, "FadeDistance")
 
-    em = make_custom(mat, -320, -140, "Collision micro-splash droplet radiance", """
-float2 p = (UV0 - 0.5) * 2.0;
-float r = length(p);
-float bead = exp(-r * r * 7.5);
-float3 skyBase = max(SunSky.rgb, float3(0.30, 0.35, 0.42));
-return ParticleRGB * lerp(skyBase, float3(0.92, 0.96, 1.0), 0.32 + 0.40 * bead) * (0.75 + 0.55 * bead) * saturate(Showroom);
+    em = make_custom(mat, -320, -140, "Contender A Ground-hugging fan splash crown & surface mist radiance", """
+float3 skyBase = clamp(SunSky.rgb, float3(0.10, 0.12, 0.16), float3(0.76, 0.80, 0.86));
+return skyBase * lerp(0.75, 1.05, saturate(1.0 - UV0.y)) * saturate(Showroom);
 """, 3, UV0=uv0, ParticleRGB=(pcol, ""), SunSky=(sky, ""), Showroom=show)
     connect_out(mat, em, "EMISSIVE_COLOR")
 
-    op = make_custom(mat, -320, 140, "Collision micro-splash droplet opacity", """
+    op = make_custom(mat, -320, 140, "Contender A Flat ground-hugging fan splash crown opacity (zero white confetti dots)", """
 float active = saturate(Showroom) * saturate(RainInt);
 if (active <= 1e-4) return 0.0;
-float2 p = (UV0 - 0.5) * 2.0;
-float r = length(p);
-float bead = exp(-r * r * 5.2) * (1.0 - smoothstep(0.65, 1.0, r));
-float mist = exp(-r * r * 2.2) * 0.28 * (1.0 - smoothstep(0.75, 1.0, r));
-return saturate((bead + mist) * ParticleA * active * saturate(DepthFadeVal));
+// UV0.y = 1 at base (tarmac/roof), 0 at top of tiny rising fan crown
+float yUp = saturate(1.0 - UV0.y);
+float xOff = (UV0.x - 0.5) * 2.0;
+float fanWidth = lerp(0.32, 0.95, yUp);
+float xNorm = abs(xOff) / max(fanWidth, 0.18);
+float baseMist = (1.0 - smoothstep(0.10, 0.96, xNorm)) * smoothstep(0.0, 0.16, yUp) * (1.0 - smoothstep(0.55, 1.0, yUp));
+// Delicate 3-prong splash crown filaments
+float crownSpikes = pow(saturate(sin(xOff * 9.5) * 0.5 + 0.5), 2.5) * smoothstep(0.10, 0.35, yUp) * (1.0 - smoothstep(0.55, 0.92, yUp)) * (1.0 - smoothstep(0.30, 0.92, xNorm));
+return saturate((baseMist * 0.55 + crownSpikes * 0.50) * ParticleA * active * saturate(DepthFadeVal));
 """, 1, UV0=uv0, ParticleA=(pcol, "A"), Showroom=show, RainInt=rain, DepthFadeVal=df)
     connect_out(mat, op, "OPACITY")
     save_material(mat, f"{VFX_PKG_PATH}/M_TourRainMicroSplash")

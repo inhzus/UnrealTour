@@ -497,17 +497,17 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 		TestTrue(TEXT("Wave 2A Showroom rain exposure bias delta clamped <= +0.14 EV"),
 			LightRainRecipe.ShowroomExposureBiasDelta <= FTourLookDev::MaxShowroomRainExposureBiasDelta + 1e-4f &&
 			HeavyRainRecipe.ShowroomExposureBiasDelta <= FTourLookDev::MaxShowroomRainExposureBiasDelta + 1e-4f);
-		TestTrue(TEXT("Visuals 2.2B: HeavyRain cloud recipe elevated (Bottom=1.45, Height=4.0, Density=0.046, Scale=148, TracingMaxDist=32)"),
-			FMath::IsNearlyEqual(HeavyRainRecipe.CloudLayerBottomKm, 1.45f, 1e-3f) &&
-			FMath::IsNearlyEqual(HeavyRainRecipe.CloudLayerHeightKm, 4.0f, 1e-3f) &&
-			FMath::IsNearlyEqual(HeavyRainRecipe.CloudGlobalDensity, 0.046f, 1e-4f) &&
-			FMath::IsNearlyEqual(HeavyRainRecipe.CloudGlobalScale, 148.0f, 1e-2f) &&
-			FMath::IsNearlyEqual(HeavyRainRecipe.CloudTracingMaxDistanceKm, 32.0f, 1e-2f));
-		TestTrue(TEXT("Visuals 2.2B: LightRain cloud recipe elevated (Bottom=1.55, Height=3.8, Density=0.036, TracingMaxDist=32)"),
-			FMath::IsNearlyEqual(LightRainRecipe.CloudLayerBottomKm, 1.55f, 1e-3f) &&
-			FMath::IsNearlyEqual(LightRainRecipe.CloudLayerHeightKm, 3.8f, 1e-3f) &&
-			FMath::IsNearlyEqual(LightRainRecipe.CloudGlobalDensity, 0.036f, 1e-4f) &&
-			FMath::IsNearlyEqual(LightRainRecipe.CloudTracingMaxDistanceKm, 32.0f, 1e-2f));
+		TestTrue(TEXT("Contender A: HeavyRain M_TourStormStratus cloud recipe (Bottom=0.85, Height=2.6, Density=0.044, Scale=144, TracingMaxDist=58)"),
+			FMath::IsNearlyEqual(HeavyRainRecipe.CloudLayerBottomKm, 0.85f, 1e-3f) &&
+			FMath::IsNearlyEqual(HeavyRainRecipe.CloudLayerHeightKm, 2.6f, 1e-3f) &&
+			FMath::IsNearlyEqual(HeavyRainRecipe.CloudGlobalDensity, 0.044f, 1e-4f) &&
+			FMath::IsNearlyEqual(HeavyRainRecipe.CloudGlobalScale, 144.0f, 1e-2f) &&
+			FMath::IsNearlyEqual(HeavyRainRecipe.CloudTracingMaxDistanceKm, 58.0f, 1e-2f));
+		TestTrue(TEXT("Contender A: LightRain M_TourStormStratus cloud recipe (Bottom=1.05, Height=2.8, Density=0.034, TracingMaxDist=58)"),
+			FMath::IsNearlyEqual(LightRainRecipe.CloudLayerBottomKm, 1.05f, 1e-3f) &&
+			FMath::IsNearlyEqual(LightRainRecipe.CloudLayerHeightKm, 2.8f, 1e-3f) &&
+			FMath::IsNearlyEqual(LightRainRecipe.CloudGlobalDensity, 0.034f, 1e-4f) &&
+			FMath::IsNearlyEqual(LightRainRecipe.CloudTracingMaxDistanceKm, 58.0f, 1e-2f));
 		TestTrue(TEXT("Item 553 3A: Monza Dusk+HeavyRain SkyLightIntensity converged into [2.25, 2.60] & ExposureDelta <= +0.24 EV"),
 			MonzaDuskHeavyRain.SkyLightIntensity >= 2.25f && MonzaDuskHeavyRain.SkyLightIntensity <= 2.60f &&
 			MonzaDuskHeavyRain.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskRainOnTrackExposureBiasDelta + 1e-4f);

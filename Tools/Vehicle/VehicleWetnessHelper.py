@@ -77,47 +77,55 @@ def _hash21(ix: int, iy: int, seed: int) -> float:
 
 
 def ensure_vehicle_droplet_lut() -> u.Texture2D:
-    """Load or bake+import seamless 512x512 linear RGBA8 vehicle droplet & rivulet LUT."""
+    """Contender A P0-5: Bake+import high-frequency 512x512 linear RGBA8 micro-bead & hairline rivulet LUT.
+
+    Upgraded from coarse 14x14 / 28x28 cells (which produced 3.4 cm blotchy puddles on car paint) to
+    crisp 32x32 primary micro-beads + 64x64 fine spray beads + 48 hairline aerodynamic rivulet lanes,
+    rendering authentic 3-5 mm waxed-clearcoat water droplets!
+    """
+    import os
     if not assets.does_directory_exist(SHARED_VEHICLE_DIR):
         assets.make_directory(SHARED_VEHICLE_DIR)
-    if assets.does_asset_exist(DROPLET_LUT_PATH):
+    force_rebake = os.getenv("FORCE_REBAKE_VEHICLE_DROPLETS", "0") == "1"
+    if assets.does_asset_exist(DROPLET_LUT_PATH) and not force_rebake:
         tex = assets.load_asset(DROPLET_LUT_PATH)
         if tex is not None:
             return tex
 
     size = 512
-    # Macro jittered droplet grid (14x14 cells across 512 px -> crisp spherical dome derivatives)
-    macro_cells = 14
+    # High-frequency jittered micro-bead grid (32x32 cells -> 16 px/cell, crisp hemispherical beads)
+    macro_cells = 32
     macro_pts = [
         [
             (
-                gx + 0.18 + 0.64 * _hash21(gx, gy, 17),
-                gy + 0.18 + 0.64 * _hash21(gx, gy, 53),
-                0.15 + 0.19 * (_hash21(gx, gy, 97) ** 1.6),
-                1.0 if _hash21(gx, gy, 139) > 0.34 else 0.0,
+                gx + 0.20 + 0.60 * _hash21(gx, gy, 17),
+                gy + 0.20 + 0.60 * _hash21(gx, gy, 53),
+                0.13 + 0.16 * (_hash21(gx, gy, 97) ** 1.8),
+                1.0 if _hash21(gx, gy, 139) > 0.36 else 0.0,
             )
             for gx in range(macro_cells)
         ]
         for gy in range(macro_cells)
     ]
 
-    # Fine mist bead grid (28x28 cells across 512 px)
-    fine_cells = 28
+    # Ultra-fine mist bead grid (64x64 cells -> 8 px/cell)
+    fine_cells = 64
     fine_pts = [
         [
             (
-                gx + 0.18 + 0.64 * _hash21(gx, gy, 311),
-                gy + 0.18 + 0.64 * _hash21(gx, gy, 409),
+                gx + 0.20 + 0.60 * _hash21(gx, gy, 311),
+                gy + 0.20 + 0.60 * _hash21(gx, gy, 409),
                 0.14 + 0.14 * _hash21(gx, gy, 521),
-                1.0 if _hash21(gx, gy, 613) > 0.42 else 0.0,
+                1.0 if _hash21(gx, gy, 613) > 0.44 else 0.0,
             )
             for gx in range(fine_cells)
         ]
         for gy in range(fine_cells)
     ]
 
-    # Pre-bake periodic vertical rivulet columns (16 lanes with organic phase modulation)
-    lane_seeds = [_hash21(lx, 7, 883) for lx in range(16)]
+    # Pre-bake periodic hairline rivulet columns (48 slim aerodynamic lanes)
+    num_lanes = 48
+    lane_seeds = [_hash21(lx, 7, 883) for lx in range(num_lanes)]
 
     buf = bytearray(size * size * 4)
     for y in range(size):
@@ -146,7 +154,7 @@ def ensure_vehicle_droplet_lut() -> u.Texture2D:
                     dx = fx_m - (px + wx)
                     dy = fy_m - (py + wy)
                     dist = math.sqrt(dx * dx + dy * dy)
-                    m = 1.0 - _smoothstep(rad * 0.42, rad, dist)
+                    m = 1.0 - _smoothstep(rad * 0.48, rad, dist)
                     if m > best_m:
                         best_m = m
                         inv_r = 1.0 / max(rad, 1e-3)
@@ -169,20 +177,20 @@ def ensure_vehicle_droplet_lut() -> u.Texture2D:
                     dx = fx_f - (px + wx)
                     dy = fy_f - (py + wy)
                     dist = math.sqrt(dx * dx + dy * dy)
-                    m = 1.0 - _smoothstep(rad * 0.40, rad, dist)
+                    m = 1.0 - _smoothstep(rad * 0.45, rad, dist)
                     if m > fine_m:
                         fine_m = m
 
-            # Rivulet lane trail mask (combined cleanly with fine beads in A channel)
-            lane_f = u_norm * 16.0
-            lane_idx = int(lane_f) % 16
+            # Slim hairline aerodynamic rivulet trails (48 lanes)
+            lane_f = u_norm * float(num_lanes)
+            lane_idx = int(lane_f) % num_lanes
             seed = lane_seeds[lane_idx]
-            meander = math.sin(v_norm * 2.0 * math.pi * 2.0 + seed * 6.28318) * 0.14
-            center = 0.24 + 0.52 * seed + meander
+            meander = math.sin(v_norm * 2.0 * math.pi * 2.0 + seed * 6.28318) * 0.10
+            center = 0.25 + 0.50 * seed + meander
             lane_d = abs((lane_f - int(lane_f)) - center)
-            trail = (1.0 - _smoothstep(0.03, 0.14, lane_d)) * (1.0 if seed > 0.30 else 0.0)
+            trail = (1.0 - _smoothstep(0.02, 0.095, lane_d)) * (1.0 if seed > 0.38 else 0.0)
             trail *= 0.55 + 0.45 * math.sin(v_norm * 2.0 * math.pi * 3.0 + seed * 11.0)
-            packed_a = max(fine_m * 0.85, trail)
+            packed_a = max(fine_m * 0.85, trail * 0.90)
 
             j = (row_off + x) * 4
             buf[j + 0] = int(_clamp01(best_dx * 0.5 + 0.5) * 255.0 + 0.5)
@@ -335,59 +343,59 @@ if (topMask > 0.01 && macroAA > 0.01)
     float2 topSlope = float2(0.0, 0.0);
     float topB = 0.0;
 
-    // Low-speed static jittered beads + pinned surface-tension micro-drops
+    // Low-speed static jittered micro-beads + pinned surface-tension fine drops (3-5 mm scale on 32x32 LUT)
+    // Restrained paint dome slope (0.20) preserves mirror-sharp clearcoat while glass keeps strong refraction (0.54)!
+    float slopeScale = lerp(0.44, 1.25, IsGlass);
     if (staticWeight > 0.02)
     {
-        float2 topUV1 = LP.xy * (1.0 / 48.0);
+        float2 topUV1 = LP.xy * (1.0 / 26.0);
         float4 lut1 = Texture2DSample(DropLut, DropLutSampler, topUV1);
-        topSlope += (lut1.rg * 2.0 - 1.0) * (lut1.b * 0.46 * macroAA * staticWeight);
-        topB = max(lut1.b * macroAA * staticWeight, lut1.a * 0.45 * microAA * staticWeight);
+        topSlope += (lut1.rg * 2.0 - 1.0) * (lut1.b * 0.42 * slopeScale * macroAA * staticWeight);
+        topB = max(lut1.b * macroAA * staticWeight, lut1.a * 0.42 * microAA * staticWeight);
 
         if (microAA > 0.01)
         {
-            float2 topUV2 = float2(0.80 * LP.x - 0.60 * LP.y, 0.60 * LP.x + 0.80 * LP.y) * (1.0 / 24.0) + float2(0.37, 0.61);
+            float2 topUV2 = float2(0.80 * LP.x - 0.60 * LP.y, 0.60 * LP.x + 0.80 * LP.y) * (1.0 / 15.0) + float2(0.37, 0.61);
             float4 lut2 = Texture2DSample(DropLut, DropLutSampler, topUV2);
-            float2 s2Local = (lut2.rg * 2.0 - 1.0) * (lut2.b * 0.24 * microAA * staticWeight);
+            float2 s2Local = (lut2.rg * 2.0 - 1.0) * (lut2.b * 0.22 * slopeScale * microAA * staticWeight);
             topSlope += float2(0.80 * s2Local.x + 0.60 * s2Local.y, -0.60 * s2Local.x + 0.80 * s2Local.y);
             topB = max(topB, lut2.b * 0.72 * microAA * staticWeight);
         }
     }
 
-    // Visuals 3.1B: High-speed rearward/outward aerodynamic hood raindrop advection & streaming rivulets
+    // Contender A P0-5: High-speed rearward/outward aerodynamic hairline micro-beads & streaming rivulets
     if (hoodFlowT > 0.01)
     {
-        // Airflow over GT3 hood & cowl streams rearward (-X) with subtle outward fender sweep (+/-Y)
         float2 hoodFlowDir = normalize(float2(-1.0, 0.18 * clamp(LP.y * 0.012, -1.0, 1.0)));
         float2 hoodAcrossDir = float2(-hoodFlowDir.y, hoodFlowDir.x);
         float alongH = dot(LP.xy, hoodFlowDir);
         float acrossH = dot(LP.xy, hoodAcrossDir);
 
         float hoodAdvSpeed = lerp(12.0, 94.0, hoodFlowT) * (0.65 + 0.55 * rain);
-        float hoodStretch1 = lerp(0.56, 0.16, hoodFlowT);
-        float hoodStretch2 = lerp(0.74, 0.28, hoodFlowT);
+        float hoodStretch1 = lerp(0.58, 0.20, hoodFlowT);
+        float hoodStretch2 = lerp(0.76, 0.32, hoodFlowT);
 
-        float2 hUV1 = float2(acrossH * (1.0 / 42.0), (alongH - WxTime * hoodAdvSpeed) * (1.0 / 42.0) * hoodStretch1);
+        float2 hUV1 = float2(acrossH * (1.0 / 24.0), (alongH - WxTime * hoodAdvSpeed) * (1.0 / 24.0) * hoodStretch1);
         float4 hRiv1 = Texture2DSample(DropLut, DropLutSampler, hUV1);
 
-        float2 hUV2 = float2(acrossH * (1.0 / 24.0) + 0.41, (alongH - WxTime * hoodAdvSpeed * 0.58) * (1.0 / 24.0) * hoodStretch2);
+        float2 hUV2 = float2(acrossH * (1.0 / 15.0) + 0.41, (alongH - WxTime * hoodAdvSpeed * 0.58) * (1.0 / 15.0) * hoodStretch2);
         float4 hRiv2 = Texture2DSample(DropLut, DropLutSampler, hUV2);
 
-        float glassBoostH = lerp(1.0, 1.28, IsGlass);
-        float2 hSlope2D = ((hRiv1.rg * 2.0 - 1.0) * hRiv1.b * 0.52 + (hRiv2.rg * 2.0 - 1.0) * hRiv2.b * 0.28 * microAA) * glassBoostH * macroAA * hoodFlowT;
+        float2 hSlope2D = ((hRiv1.rg * 2.0 - 1.0) * hRiv1.b * 0.44 + (hRiv2.rg * 2.0 - 1.0) * hRiv2.b * 0.24 * microAA) * slopeScale * macroAA * hoodFlowT;
         topSlope += hoodAcrossDir * hSlope2D.x + hoodFlowDir * hSlope2D.y;
 
-        float hStreakB = saturate(max(hRiv1.b * macroAA, max(hRiv2.b * 0.80 * microAA, hRiv1.a * 0.88 * macroAA))) * hoodFlowT;
+        float hStreakB = saturate(max(hRiv1.b * macroAA, max(hRiv2.b * 0.78 * microAA, hRiv1.a * 0.85 * macroAA))) * hoodFlowT;
         topB = max(topB, hStreakB);
     }
 
     // Subtle animated raindrop impact pulse on wet horizontal panels during active rainfall
     if (rain > 0.04)
     {
-        float2 ripUV = LP.xy * (1.0 / 34.0) + float2(floor(WxTime * 2.2) * 0.17, floor(WxTime * 2.2) * 0.29);
+        float2 ripUV = LP.xy * (1.0 / 22.0) + float2(floor(WxTime * 2.2) * 0.17, floor(WxTime * 2.2) * 0.29);
         float4 ripLut = Texture2DSample(DropLut, DropLutSampler, ripUV);
         float ph = frac(WxTime * 2.2);
         float pulse = smoothstep(0.0, 0.15, ph) * (1.0 - ph) * rain * macroAA * lerp(1.0, 0.45, hoodFlowT);
-        topSlope += (ripLut.rg * 2.0 - 1.0) * (ripLut.b * pulse * 0.30);
+        topSlope += (ripLut.rg * 2.0 - 1.0) * (ripLut.b * pulse * 0.26 * slopeScale);
         topB = max(topB, ripLut.b * pulse * 0.55);
     }
 
@@ -423,15 +431,15 @@ if (sideMask > 0.01 && macroAA > 0.01)
     float flowSpeed = lerp(7.5, 68.0, speedNorm) * (0.60 + 0.65 * rain);
     float stretch = lerp(0.55, 0.22, speedNorm);
 
-    // 2 L1-cached LUT fetches for primary sliding beads/trails + fine mist droplets
-    float2 rUV1 = float2(acrossCoord * (1.0 / 64.0), (alongCoord - WxTime * flowSpeed) * (1.0 / 64.0) * stretch);
+    // 2 L1-cached LUT fetches for fine sliding micro-beads & hairline rivulets (3-5 mm scale)
+    float2 rUV1 = float2(acrossCoord * (1.0 / 30.0), (alongCoord - WxTime * flowSpeed) * (1.0 / 30.0) * stretch);
     float4 riv1 = Texture2DSample(DropLut, DropLutSampler, rUV1);
 
-    float2 rUV2 = float2(acrossCoord * (1.0 / 32.0) + 0.37, (alongCoord - WxTime * flowSpeed * 0.62) * (1.0 / 32.0) * lerp(0.75, 0.34, speedNorm));
+    float2 rUV2 = float2(acrossCoord * (1.0 / 16.0) + 0.37, (alongCoord - WxTime * flowSpeed * 0.62) * (1.0 / 16.0) * lerp(0.75, 0.34, speedNorm));
     float4 riv2 = Texture2DSample(DropLut, DropLutSampler, rUV2);
 
-    float glassBoost = lerp(1.0, 1.35, IsGlass);
-    float2 slope2D = ((riv1.rg * 2.0 - 1.0) * riv1.b * 0.48 + (riv2.rg * 2.0 - 1.0) * riv2.b * 0.26 * microAA) * glassBoost * macroAA;
+    float sideSlopeScale = lerp(0.42, 1.38, IsGlass);
+    float2 slope2D = ((riv1.rg * 2.0 - 1.0) * riv1.b * 0.46 + (riv2.rg * 2.0 - 1.0) * riv2.b * 0.24 * microAA) * sideSlopeScale * macroAA;
     // Map (acrossDir, flowDir) 2D slope directly back into exact 3D local-space vector (XZ on sides, YZ on glass)
     float2 planeGrad = acrossDir * slope2D.x + flowDir * slope2D.y;
     float3 sideGradLS = isSidePanel ? float3(planeGrad.x, 0.0, planeGrad.y) : float3(0.0, planeGrad.x, planeGrad.y);
@@ -444,13 +452,14 @@ if (sideMask > 0.01 && macroAA > 0.01)
 // Project gradLS strictly perpendicular to local geometric normal so tangent transform never adds radial bias
 if (wiperClearFactor > 1e-4)
 {
-    gradLS *= (1.0 - wiperClearFactor * 0.88);
-    beadMask *= (1.0 - wiperClearFactor * 0.86);
+    gradLS *= (1.0 - wiperClearFactor * 0.94);
+    beadMask *= (1.0 - wiperClearFactor * 0.92);
 }
 if (wiperRimAccum > 1e-4)
 {
-    beadMask = saturate(beadMask + wiperRimAccum * 0.38);
-    gradLS *= (1.0 + wiperRimAccum * 0.25);
+    // Distinct raised water-bead meniscus ridge along outer edge of swept wiper arc
+    beadMask = saturate(beadMask + wiperRimAccum * 0.62);
+    gradLS *= (1.0 + wiperRimAccum * 0.42);
 }
 gradLS = (gradLS - nL * dot(gradLS, nL)) * wet;
 return float4(gradLS.x, gradLS.y, gradLS.z, saturate(beadMask * wet));
@@ -535,13 +544,14 @@ def build_vehicle_wetness_node(mat, local_pos, local_normal, world_normal, is_gl
     _wire(grad_rgb, grad_ts, "")
 
     # Pack exact tangent-space float4(tsDeltaX, tsDeltaY, beadMask, wetFilmAmount)
+    max_slope = 0.52 if is_glass else 0.22
     return _custom(
         mat, x + 580, y,
-        "Visuals 3.0 Pack Tangent-Space Vehicle Wetness float4",
-        """
+        "Contender A Pack Tangent-Space Vehicle Wetness float4 (sharp paint clearcoat, vivid glass beads)",
+        f"""
 float wet = saturate(GlobalWet * Showroom);
 if (wet <= 1e-4) return float4(0.0, 0.0, 0.0, 0.0);
-float2 ts = clamp(GradTS.xy, float2(-0.48, -0.48), float2(0.48, 0.48));
+float2 ts = clamp(GradTS.xy, float2(-{max_slope:.2f}, -{max_slope:.2f}), float2({max_slope:.2f}, {max_slope:.2f}));
 return float4(ts.x, ts.y, RawLS.w, wet);
 """,
         4,

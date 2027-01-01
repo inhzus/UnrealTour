@@ -77,14 +77,28 @@ float3 v = normalize(V);
 float3 n = normalize(N);
 // Two-sided glass: orient normal toward camera so inner/outer grazing reflections never invert
 if (dot(n, v) < 0.0) n = -n;
-float ndv = saturate(dot(n, v));
+
+// Contender A P1-3: Perturb reflection normal with windscreen water beads & meniscus ridge!
+// Inside freshly swept wiper arc Wet.xy & Wet.z drop near zero -> razor-smooth crystal reflection;
+// outside wiper arc & along meniscus ridge, water beads visibly refract & sparkle against overcast sky!
+float wetAmt = saturate(Wet.w);
+float beadMask = saturate(Wet.z);
+float3 nRefl = n;
+if (wetAmt > 1e-4 && (dot(Wet.xy, Wet.xy) > 1e-6 || beadMask > 1e-4))
+{
+    float3 refAxis = (abs(n.z) < 0.92) ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0);
+    float3 t1 = normalize(cross(refAxis, n));
+    float3 t2 = normalize(cross(n, t1));
+    nRefl = normalize(n + (t1 * Wet.x + t2 * Wet.y) * (1.55 * wetAmt));
+}
+float ndv = saturate(dot(nRefl, v));
 
 // Physical soda-lime automotive glass Schlick Fresnel (IOR ~1.52 -> F0=0.043, lifted slightly for curved clarity)
 float fresnel = 0.055 + 0.945 * pow(1.0 - ndv, 4.2);
 // Curved windshields & rear windows at 35-65 deg incidence still show clear bright sky reflections
 float reflVis = saturate(fresnel * 1.15 + 0.045);
 
-float3 r = reflect(-v, n);
+float3 r = reflect(-v, nRefl);
 float3 sDir = normalize(SunDir);
 
 // Live atmospheric zenith / horizon / ground reflection dome (100% synced with Noon, Dusk, Morning & Rain)
@@ -116,7 +130,7 @@ float3 envRefl = lerp(groundCol, upperSky, horizonBreak);
 
 // Sharp analytical GGX sun-disc specular glint (clamped for zero TSR fireflies)
 float3 hVec = normalize(v + sDir);
-float ndh = saturate(dot(n, hVec));
+float ndh = saturate(dot(nRefl, hVec));
 float a = 0.036;
 float a2 = a * a;
 float denom = ndh * ndh * (a2 - 1.0) + 1.0;
@@ -124,9 +138,15 @@ float ggxD = a2 / max(3.14159265 * denom * denom, 1e-4);
 float sunGlint = min(ggxD * 0.012, 3.2) * smoothstep(-0.02, 0.08, sDir.z);
 float3 glintCol = sunCol * sunGlint * 0.16;
 
-// Gently damp synthetic sky reflection in heavy rain where wet streaks scatter light
-float wetDamp = lerp(1.0, 0.72, saturate(Wet.w));
-float3 glassRefl = (envRefl * reflVis + glintCol * saturate(fresnel * 1.4 + 0.08)) * (weight * wetDamp * 0.88);
+// Contender A P1-3: Crisp water-bead top-crescent sky catchlight & wiper meniscus ridge visibility!
+// Makes beads outside the swept wiper arc pop unmistakably on transparent glass in close-ups & Onboard!
+float beadSlope = length(Wet.xy);
+float beadRimGlint = smoothstep(0.05, 0.32, beadSlope) * beadMask * wetAmt;
+float3 beadCatchlight = liveSky * (beadRimGlint * 1.45 + beadMask * wetAmt * 0.24);
+
+// Gently damp flat sky reflection slightly in heavy rain while preserving razor-sharp bead catchlights
+float wetDamp = lerp(1.0, 0.78, wetAmt);
+float3 glassRefl = (envRefl * reflVis * wetDamp + glintCol * saturate(fresnel * 1.4 + 0.08) + beadCatchlight) * (weight * 0.88);
 glassRefl = all(isfinite(glassRefl)) ? clamp(glassRefl, 0.0, 5.5) : float3(0.0, 0.0, 0.0);
 return BaseEmis + glassRefl;
 """,

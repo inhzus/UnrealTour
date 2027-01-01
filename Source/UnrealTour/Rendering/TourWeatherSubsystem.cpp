@@ -416,10 +416,15 @@ namespace TourWeather
 	{
 		const float SafeRain = FMath::Clamp(RainIntensity, 0.0f, 1.0f);
 		const float SunWeight = FMath::Clamp(Recipe.SunIntensityLux / 11.4f, 0.06f, 1.0f);
+		// Contender A: Tie overcast sky tint directly to physical SkyLuminanceFactor & CloudAlbedo
+		// so Noon HeavyRain reads neutral cool-slate while Dusk HeavyRain drops cleanly into dark twilight.
+		const float SkyLumScale = FMath::Clamp(
+			(Recipe.SkyLuminanceFactor.R * 0.25f + Recipe.SkyLuminanceFactor.G * 0.50f + Recipe.SkyLuminanceFactor.B * 0.25f),
+			0.22f, 1.05f);
 		const FLinearColor SkyIrrad(
-			Recipe.SkyLightColor.R * FMath::Lerp(0.46f, 0.24f, SafeRain),
-			Recipe.SkyLightColor.G * FMath::Lerp(0.50f, 0.27f, SafeRain),
-			Recipe.SkyLightColor.B * FMath::Lerp(0.56f, 0.32f, SafeRain),
+			Recipe.SkyLightColor.R * FMath::Lerp(0.46f, 0.34f * SkyLumScale, SafeRain),
+			Recipe.SkyLightColor.G * FMath::Lerp(0.50f, 0.36f * SkyLumScale, SafeRain),
+			Recipe.SkyLightColor.B * FMath::Lerp(0.56f, 0.40f * SkyLumScale, SafeRain),
 			1.0f);
 		const FLinearColor SunContrib(
 			Recipe.SunColor.R * (0.48f * SunWeight),
@@ -428,9 +433,9 @@ namespace TourWeather
 			1.0f);
 		const FLinearColor Combined = SkyIrrad + SunContrib;
 		return FLinearColor(
-			FMath::Clamp(Combined.R, 0.16f, 0.92f),
-			FMath::Clamp(Combined.G, 0.18f, 0.92f),
-			FMath::Clamp(Combined.B, 0.22f, 0.96f),
+			FMath::Clamp(Combined.R, 0.08f, 0.92f),
+			FMath::Clamp(Combined.G, 0.10f, 0.92f),
+			FMath::Clamp(Combined.B, 0.14f, 0.96f),
 			SunWeight);
 	}
 
@@ -1176,25 +1181,25 @@ void ATourRainVolumeActor::UpdateBatchedRivalHalos(TArrayView<const FRivalHaloIn
 				RivalHaloColors[V + 3] = GlareTint;
 				++QuadCursor;
 			}
-			// 2. Subtle wet ground light pool (~2 cm above road plane) — strictly gated to wet asphalt
-			//    (Item 553 Option 2A: zero floating additive trapezoids on dry dusk tarmac).
+			// 2. Contender A P1-4: Elongated grazing Fresnel wet-road headlight reflection ribbon (~17.5 m)
+			//    strictly gated to wet asphalt (replaces stubby 4.2 m white bumper wedge).
 			if (bIncludeWetGroundPools)
 			{
-				const double PoolZ = -48.0;
-				const double StartX = MountCm.X + 18.0;
-				const double EndX = MountCm.X + 440.0;
-				const double CenterY = SideSign * (MountCm.Y * 0.85);
-				const double HalfNearY = 58.0;
-				const double HalfFarY = 128.0;
+				const double PoolZ = -47.5;
+				const double StartX = MountCm.X + 36.0;
+				const double EndX = MountCm.X + 1780.0;
+				const double CenterY = SideSign * (MountCm.Y * 0.88);
+				const double HalfNearY = 38.0;
+				const double HalfFarY = 148.0;
 				const int32 V = QuadCursor * 4;
 				RivalHaloVerts[V + 0] = Xf.TransformPosition(FVector(StartX, CenterY - HalfNearY, PoolZ));
 				RivalHaloVerts[V + 1] = Xf.TransformPosition(FVector(StartX, CenterY + HalfNearY, PoolZ));
 				RivalHaloVerts[V + 2] = Xf.TransformPosition(FVector(EndX,   CenterY + HalfFarY,  PoolZ));
 				RivalHaloVerts[V + 3] = Xf.TransformPosition(FVector(EndX,   CenterY - HalfFarY,  PoolZ));
-				RivalHaloNormals[V + 0] = FVector::UpVector;
-				RivalHaloNormals[V + 1] = FVector::UpVector;
-				RivalHaloNormals[V + 2] = FVector::UpVector;
-				RivalHaloNormals[V + 3] = FVector::UpVector;
+				RivalHaloNormals[V + 0] = CarFwdWS;
+				RivalHaloNormals[V + 1] = CarFwdWS;
+				RivalHaloNormals[V + 2] = CarFwdWS;
+				RivalHaloNormals[V + 3] = CarFwdWS;
 				RivalHaloUV0[V + 0] = FVector2D(0.0, 0.0);
 				RivalHaloUV0[V + 1] = FVector2D(0.0, 1.0);
 				RivalHaloUV0[V + 2] = FVector2D(1.0, 1.0);
@@ -1275,6 +1280,114 @@ void ATourRainVolumeActor::SetRainVisible(bool bVisible)
 	if (RainMesh)
 	{
 		RainMesh->SetVisibility(bVisible, false);
+	}
+}
+
+// ============================================================================
+// ATourStormSquallRingActor (Contender A P1-1: 1-DC Distant Storm Veil Ring)
+// ============================================================================
+
+ATourStormSquallRingActor::ATourStormSquallRingActor()
+{
+	PrimaryActorTick.bCanEverTick = false;
+	SquallRingMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("StormSquallRingMesh"));
+	RootComponent = SquallRingMesh;
+	SquallRingMesh->SetMobility(EComponentMobility::Movable);
+	SquallRingMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SquallRingMesh->SetGenerateOverlapEvents(false);
+	SquallRingMesh->SetCastShadow(false);
+	SquallRingMesh->bCastContactShadow = false;
+	SquallRingMesh->bAffectDistanceFieldLighting = false;
+	SquallRingMesh->bAffectDynamicIndirectLighting = false;
+	SquallRingMesh->bVisibleInRayTracing = false;
+	SquallRingMesh->bRenderInDepthPass = false;
+	SquallRingMesh->bUseAsOccluder = false;
+	SquallRingMesh->bTreatAsBackgroundForOcclusion = true;
+	SquallRingMesh->SetReceivesDecals(false);
+	SquallRingMesh->TranslucencySortPriority = 0;
+	SquallRingMesh->SetVisibility(false, false);
+}
+
+void ATourStormSquallRingActor::InitializeRing()
+{
+	if (bRingInitialized || !SquallRingMesh)
+	{
+		return;
+	}
+	bRingInitialized = true;
+
+	// Build 2 staggered 8-panel panoramic distant storm squall rings (175 m inner & 285 m outer)
+	// in 1 single draw call so Ardennes hills & distant grandstands sit behind drifting rain curtains.
+	TArray<FVector> Verts;
+	TArray<int32> Indices;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UV0;
+	TArray<FVector2D> UV1;
+	TArray<FLinearColor> Colors;
+
+	constexpr int32 PanelsPerRing = 8;
+	const double RingRadiiCm[2] = { 17500.0, 28500.0 };
+	const double RingBaseZCm[2] = { -2200.0, -3200.0 };
+	const double RingTopZCm[2]  = {  8500.0, 12500.0 };
+	const float  RingAlpha[2]   = { 0.85f, 1.0f };
+
+	for (int32 RingIdx = 0; RingIdx < 2; ++RingIdx)
+	{
+		const double Radius = RingRadiiCm[RingIdx];
+		const double Z0 = RingBaseZCm[RingIdx];
+		const double Z1 = RingTopZCm[RingIdx];
+		const double AngleOffset = (RingIdx == 1) ? (UE_PI / double(PanelsPerRing)) : 0.0;
+		const double HalfArc = (UE_TWO_PI / double(PanelsPerRing)) * 0.62;
+
+		for (int32 P = 0; P < PanelsPerRing; ++P)
+		{
+			const double CenterAng = AngleOffset + (double(P) / double(PanelsPerRing)) * UE_TWO_PI;
+			const double A0 = CenterAng - HalfArc;
+			const double A1 = CenterAng + HalfArc;
+			const FVector P00(FMath::Cos(A0) * Radius, FMath::Sin(A0) * Radius, Z0);
+			const FVector P10(FMath::Cos(A1) * Radius, FMath::Sin(A1) * Radius, Z0);
+			const FVector P11(FMath::Cos(A1) * Radius, FMath::Sin(A1) * Radius, Z1);
+			const FVector P01(FMath::Cos(A0) * Radius, FMath::Sin(A0) * Radius, Z1);
+			const FVector InNorm(-FMath::Cos(CenterAng), -FMath::Sin(CenterAng), 0.0);
+			const float Seed = float(P + RingIdx * PanelsPerRing) * 0.371f;
+			const float ScaleVar = (RingIdx == 0) ? 0.35f : 0.78f;
+			const FLinearColor Col(1.f, 1.f, 1.f, RingAlpha[RingIdx]);
+
+			const int32 Base = Verts.Num();
+			Verts.Append({ P00, P10, P11, P01 });
+			Normals.Append({ InNorm, InNorm, InNorm, InNorm });
+			UV0.Append({ FVector2D(0.0, 0.0), FVector2D(1.0, 0.0), FVector2D(1.0, 1.0), FVector2D(0.0, 1.0) });
+			UV1.Append({ FVector2D(Seed, ScaleVar), FVector2D(Seed, ScaleVar), FVector2D(Seed, ScaleVar), FVector2D(Seed, ScaleVar) });
+			Colors.Append({ Col, Col, Col, Col });
+			Indices.Append({ Base + 0, Base + 1, Base + 2, Base + 0, Base + 2, Base + 3 });
+		}
+	}
+
+	SquallRingMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, UV1, TArray<FVector2D>(), TArray<FVector2D>(), Colors, TArray<FProcMeshTangent>(), false);
+	if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TourWeather::Constants::StormSquallSheetsMatPath))
+	{
+		SquallRingMesh->SetMaterial(0, Mat);
+	}
+	SquallRingMesh->SetVisibility(false, false);
+	bRingVisible = false;
+}
+
+void ATourStormSquallRingActor::UpdateRing(const FVector& CamPosCm, float RainIntensity, bool bVisible)
+{
+	if (!bRingInitialized)
+	{
+		InitializeRing();
+	}
+	const bool bWant = bVisible && (RainIntensity > 0.22f);
+	if (bWant)
+	{
+		// Keep ring horizontally centered on camera with smooth ground-relative Z so distant veils never drift away
+		SetActorLocation(FVector(CamPosCm.X, CamPosCm.Y, CamPosCm.Z));
+	}
+	if (bRingVisible != bWant && SquallRingMesh)
+	{
+		SquallRingMesh->SetVisibility(bWant, false);
+		bRingVisible = bWant;
 	}
 }
 
@@ -1401,6 +1514,11 @@ void UTourWeatherSubsystem::Deinitialize()
 		RainVolume->Destroy();
 	}
 	RainVolume = nullptr;
+	if (IsValid(StormSquallRing))
+	{
+		StormSquallRing->Destroy();
+	}
+	StormSquallRing = nullptr;
 	RainLensMID = nullptr;
 	BoundLensCamera.Reset();
 	BoundWetnessTrack.Reset();
@@ -1412,6 +1530,7 @@ void UTourWeatherSubsystem::Deinitialize()
 	AppliedRainLensClearRadius = -1.f;
 	AppliedRainLensDraftSpray = -1.f;
 	AppliedRainLensBlendWeight = -1.f;
+	AppliedRainLensOnboardMode = 0.0f;
 	bHasAppliedDynamicPP = false;
 	LastAppliedDynamicPPBlendAlpha = -1.f;
 	BoundDynamicPPCamera.Reset();
@@ -1497,7 +1616,8 @@ void UTourWeatherSubsystem::NotifyCameraFrame(
 	bool bTopDownShowcase,
 	bool bIsHoodView,
 	bool bIsTvBroadcast,
-	bool bTvNearLowRig)
+	bool bTvNearLowRig,
+	bool bIsOnboardView)
 {
 	if (bCameraCutThisFrame || !bHasPrevCamPos)
 	{
@@ -1511,9 +1631,32 @@ void UTourWeatherSubsystem::NotifyCameraFrame(
 	bCamInCircuitShowcase = bInCircuitShowcase;
 	bCamTopDownShowcase = bTopDownShowcase;
 	bCamIsHoodView = bIsHoodView;
+	bCamIsOnboardView = bIsOnboardView;
 	bCamIsTvBroadcast = bIsTvBroadcast;
 	bCamTvNearLowRig = bTvNearLowRig;
 	bHasCameraNotify = true;
+}
+
+ATourStormSquallRingActor* UTourWeatherSubsystem::EnsureStormSquallRing()
+{
+	if (IsValid(StormSquallRing))
+	{
+		return StormSquallRing.Get();
+	}
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return nullptr;
+	}
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	StormSquallRing = World->SpawnActor<ATourStormSquallRingActor>(ATourStormSquallRingActor::StaticClass(), FTransform::Identity, Params);
+	if (StormSquallRing)
+	{
+		StormSquallRing->InitializeRing();
+	}
+	return StormSquallRing.Get();
 }
 
 ATourRainVolumeActor* UTourWeatherSubsystem::EnsureRainVolume()
@@ -1816,7 +1959,8 @@ void UTourWeatherSubsystem::EnsureRainLensOnCamera(
 	float BlendWeight,
 	float LensWeight,
 	float ClearRadius,
-	float DraftSpray)
+	float DraftSpray,
+	bool bOnboardMode)
 {
 	using namespace TourWeather::Constants;
 	if (!IsValid(Camera))
@@ -1840,6 +1984,7 @@ void UTourWeatherSubsystem::EnsureRainLensOnCamera(
 			AppliedRainLensClearRadius = -1.f;
 			AppliedRainLensDraftSpray = -1.f;
 			AppliedRainLensBlendWeight = -1.f;
+			AppliedRainLensOnboardMode = 0.0f;
 		}
 	}
 	if (!RainLensMID)
@@ -1847,9 +1992,10 @@ void UTourWeatherSubsystem::EnsureRainLensOnCamera(
 		return;
 	}
 
-	// P1.2-B2: Dirty-check all 3 RainLensMID scalar parameters & camera blendable weight (0 steady-state writes).
+	// P1.2-B2: Dirty-check all RainLensMID scalar parameters & camera blendable weight (0 steady-state writes).
 	const float TargetLensWeight = bWantActive ? LensWeight : 0.0f;
 	const float TargetDraftSpray = bWantActive ? DraftSpray : 0.0f;
+	const float TargetOnboard = (bWantActive && bOnboardMode) ? 1.0f : 0.0f;
 	const float FinalWeight = bWantActive ? BlendWeight : 0.0f;
 
 	if (!FMath::IsNearlyEqual(AppliedRainLensWeight, TargetLensWeight, RainLensParamDirtyEps))
@@ -1868,6 +2014,12 @@ void UTourWeatherSubsystem::EnsureRainLensOnCamera(
 	{
 		RainLensMID->SetScalarParameterValue(TEXT("DraftSprayExposure"), TargetDraftSpray);
 		AppliedRainLensDraftSpray = TargetDraftSpray;
+		++RainLensMidParamWriteCount;
+	}
+	if (!FMath::IsNearlyEqual(AppliedRainLensOnboardMode, TargetOnboard, RainLensParamDirtyEps))
+	{
+		RainLensMID->SetScalarParameterValue(TEXT("OnboardMode"), TargetOnboard);
+		AppliedRainLensOnboardMode = TargetOnboard;
 		++RainLensMidParamWriteCount;
 	}
 
@@ -3065,6 +3217,21 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		RainVolume->SetRainVisible(false);
 	}
 
+	// Contender A P1-1: Drive 1-DC panoramic distant drifting storm squall-curtain ring outdoors in rain
+	// (strictly hidden in Clear, Showroom, TopDown, and RenderStability).
+	const bool bWantSquallRing = bWantRainVolume && !bRenderStabilityActive && (VisualState.RainIntensity > 0.22f);
+	if (bWantSquallRing)
+	{
+		if (ATourStormSquallRingActor* Ring = EnsureStormSquallRing())
+		{
+			Ring->UpdateRing(CamPosCm, VisualState.RainIntensity, true);
+		}
+	}
+	else if (IsValid(StormSquallRing))
+	{
+		StormSquallRing->UpdateRing(CamPosCm, 0.0f, false);
+	}
+
 	// Update context-aware M_PP_RainLens post-process material weight on active camera.
 	float BlendWeight = 0.0f;
 	float LensWeight = 0.0f;
@@ -3107,7 +3274,7 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 					CircuitId,
 					bCloudsVisible);
 			}
-			EnsureRainLensOnCamera(DriverCam, BlendWeight, LensWeight, ClearRadius, VisualState.DraftSprayExposure);
+			EnsureRainLensOnCamera(DriverCam, BlendWeight, LensWeight, ClearRadius, VisualState.DraftSprayExposure, bCamIsOnboardView);
 		}
 	}
 

@@ -43,8 +43,8 @@ namespace TourTireEffects
 		inline constexpr float WetSprayMaxCullDistCm      = 16000.f; // 160 m hard ceiling
 		inline constexpr float WetSprayMinSpeedMps        = 10.0f;   // m/s (~36 km/h) minimum speed for aerodynamic spray lift
 		inline constexpr float WetSprayMinWetness         = 0.12f;   // minimum effective wetness after dry-line suppression
-		inline constexpr float WetSprayFocusPeakAlphaCap  = 0.30f;   // Visuals 3.1B: sculpted mist ceiling (eliminates flat milky halo)
-		inline constexpr float WetSprayRivalPeakAlphaCap  = 0.34f;   // Visuals 3.1B: dense wake while preserving lead-car silhouette legibility
+		inline constexpr float WetSprayFocusPeakAlphaCap  = 0.24f;   // Contender A: restrained focus self-spray (eliminates pink chase fog)
+		inline constexpr float WetSprayRivalPeakAlphaCap  = 0.44f;   // Contender A: dense brooding rival occlusion wall in HeavyRain pack
 		inline constexpr float WetSprayMaxSpawnRateHz     = 34.0f;   // high-density multi-layer emission rate
 		inline constexpr float WetSprayMinCooldownS       = 0.016f;
 		inline constexpr float WetSprayMinSpacingCm       = 44.0f;
@@ -446,6 +446,11 @@ private:
 		float SpinRateRadS = 0.f;
 		float SeedPhase = 0.f;
 		FLinearColor BaseRgb = FLinearColor(0.56f, 0.60f, 0.66f, 1.f);
+		// Contender A: World-anchored extruded continuous tire water-sheeting ribbon fields (Layer 0)
+		bool bIsWaterSheetRibbon = false;
+		FVector RibbonPrevPosCm = FVector::ZeroVector;
+		FVector RibbonUpAxis = FVector::UpVector;
+		float SheetHeightCm = 38.f;
 	};
 
 	struct FWheelSprayEmitter
@@ -455,7 +460,9 @@ private:
 		float VortexAccum = 0.f;
 		float CooldownS = 0.f;
 		FVector LastSpawnPosCm = FVector::ZeroVector;
+		FVector LastRibbonPosCm = FVector::ZeroVector;
 		bool bHasLastSpawn = false;
+		bool bHasLastRibbon = false;
 		uint32 RngState = 0x9E3779B9u;
 	};
 

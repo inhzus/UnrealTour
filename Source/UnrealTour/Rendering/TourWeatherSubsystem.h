@@ -72,6 +72,7 @@ namespace TourWeather
 		inline constexpr const TCHAR* RainVolumeFallback   = TEXT("/Game/Rendering/M_TourRainVolume.M_TourRainVolume");
 		inline constexpr const TCHAR* RainLensMatPath      = TEXT("/Game/Rendering/M_PP_RainLens.M_PP_RainLens");
 		inline constexpr const TCHAR* RainLensVoronoiLutPath = TEXT("/Game/Rendering/T_RainLens_VoronoiLUT.T_RainLens_VoronoiLUT");
+		inline constexpr const TCHAR* StormSquallSheetsMatPath = TEXT("/Game/Rendering/M_TourRainSquallSheets.M_TourRainSquallSheets");
 
 		// Item 484 Q3 Ultra & Q4 Wave 1 VFX asset paths (UE 5.9 native Niagara GPU rain + Lagarde 4-ch ripples):
 		inline constexpr const TCHAR* RainNiagaraSystemPath  = TEXT("/Game/UnrealTour/VFX/NS_TourRainGPU.NS_TourRainGPU");
@@ -462,6 +463,28 @@ private:
 };
 
 /**
+ * Contender A P1-1: 1-DC Panoramic Distant Drifting Storm Squall-Curtain Ring.
+ * Separate from ATourRainVolumeActor (preserving its 1-mesh BatchedRivalHeadlightHalos invariant):
+ * renders 8 softly feathered curved storm-veil panels at 190-270 m around the camera so distant
+ * Ardennes hills (Spa) and grandstands (Silverstone) exhibit drifting diagonal rain curtains.
+ */
+UCLASS(Transient)
+class UNREALTOUR_API ATourStormSquallRingActor : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	ATourStormSquallRingActor();
+	void InitializeRing();
+	void UpdateRing(const FVector& CamPosCm, float RainIntensity, bool bVisible);
+
+private:
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SquallRingMesh;
+	bool bRingInitialized = false;
+	bool bRingVisible = false;
+};
+
+/**
  * Self-contained world subsystem orchestrating Wave 2A Dynamic Rain & Wet-Track visuals:
  *  - Continuous atmosphere recipe lerping + throttled static SkyLight recapture (never RealTimeCapture)
  *  - Strict Menu Showroom isolation (ShowroomMask=0, RainIntensity=0, M_PP_RainLens=0)
@@ -494,7 +517,8 @@ public:
 		bool bTopDownShowcase,
 		bool bIsHoodView,
 		bool bIsTvBroadcast,
-		bool bTvNearLowRig);
+		bool bTvNearLowRig,
+		bool bIsOnboardView = false);
 
 	const TourWeather::FTourWeatherVisualState& GetVisualState() const { return VisualState; }
 	// Visuals 3.1A: Returns live interpolated bloom intensity during active dynamic weather transitions
@@ -550,7 +574,8 @@ private:
 	};
 
 	ATourRainVolumeActor* EnsureRainVolume();
-	void EnsureRainLensOnCamera(UCameraComponent* Camera, float BlendWeight, float LensWeight, float ClearRadius, float DraftSpray);
+	ATourStormSquallRingActor* EnsureStormSquallRing();
+	void EnsureRainLensOnCamera(UCameraComponent* Camera, float BlendWeight, float LensWeight, float ClearRadius, float DraftSpray, bool bOnboardMode = false);
 	ATourCarBody* FindAttachedCarBody(ATourDriver* Driver);
 	void RefreshVehicleCacheIfNeeded(
 		UWorld* World,
@@ -568,6 +593,7 @@ private:
 
 	UPROPERTY(Transient) TObjectPtr<UMaterialParameterCollection> WeatherMpc;
 	UPROPERTY(Transient) TObjectPtr<ATourRainVolumeActor> RainVolume;
+	UPROPERTY(Transient) TObjectPtr<ATourStormSquallRingActor> StormSquallRing;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> RainLensMID;
 	TWeakObjectPtr<UCameraComponent> BoundLensCamera;
 	TWeakObjectPtr<ATourTrack> BoundWetnessTrack;
@@ -582,6 +608,7 @@ private:
 	float AppliedRainLensClearRadius = -1.f;
 	float AppliedRainLensDraftSpray = -1.f;
 	float AppliedRainLensBlendWeight = -1.f;
+	float AppliedRainLensOnboardMode = 0.0f;
 	uint64 RainLensMidParamWriteCount = 0;
 	// Visuals 2.2B Wave 1: Dirty-checked runtime dynamic post-process interpolation state.
 	bool bHasAppliedDynamicPP = false;
@@ -645,6 +672,7 @@ private:
 	bool bCamInCircuitShowcase = false;
 	bool bCamTopDownShowcase = false;
 	bool bCamIsHoodView = false;
+	bool bCamIsOnboardView = false;
 	bool bCamIsTvBroadcast = false;
 	bool bCamTvNearLowRig = false;
 	bool bHasCameraNotify = false;

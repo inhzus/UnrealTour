@@ -83,6 +83,11 @@ namespace TourLookDev
 		FLinearColor SkyLuminanceFactor = FLinearColor(0.95f, 0.985f, 1.03f);
 		float AerialStartDepthKm = 0.14f;
 		float AerialViewDistanceScale = 0.95f;
+		// Contender A: Optional storm-overcast SkyAtmosphere Mie diffusion LUT overrides (0 = Clear default)
+		float StormSkyAtmosBlend = 0.0f;
+		FLinearColor StormRayleighColor = FLinearColor(0.62f, 0.68f, 0.76f);
+		FLinearColor StormMieColor = FLinearColor(0.86f, 0.89f, 0.92f);
+		float StormMieExpDist = 6.0f;
 
 		// SkyLight one-shot 512px static recapture
 		float SkyLightIntensity = 1.50f;
@@ -90,11 +95,14 @@ namespace TourLookDev
 		FLinearColor LowerHemisphereColor = FLinearColor(0.16f, 0.15f, 0.135f);
 		float CloudAOStrength = 0.26f;
 
-		// ExponentialHeightFog (VolumetricFog remains disabled)
+		// ExponentialHeightFog (Primary + Contender A native UE5 SecondFogData valley mist inversion layer)
 		float FogDensity = 0.0026f;
 		float FogHeightFalloff = 0.26f;
 		float FogStartDistanceCm = 22000.0f;
 		float FogMaxOpacity = 0.22f;
+		float SecondFogDensity = 0.0f;
+		float SecondFogHeightFalloff = 0.08f;
+		float SecondFogHeightOffsetCm = 0.0f;
 
 		// VolumetricCloud (Visuals 3.0 M_TourVolumetricClouds 2-layer Cumulus + Cirrus)
 		float TargetSkyCoverageFrac = 0.16f;
@@ -165,7 +173,7 @@ public:
 	static constexpr float MaxDuskRainOnTrackExposureBiasDelta = 0.24f;
 	static constexpr float MaxDuskDryOnTrackExposureBiasDelta = 0.24f;
 	static constexpr float TopDownCloudClearanceKm = 0.85f;                // km above TopDown camera
-	static constexpr float RainCloudTracingMaxDistanceKm = 32.0f;
+	static constexpr float RainCloudTracingMaxDistanceKm = 58.0f;          // Contender A: full horizon closure for M_TourStormStratus
 	static constexpr float ClearCloudTracingMaxDistanceKm = 50.0f;
 	static constexpr float MaxRainFogDensity = 0.0085f;
 	static constexpr float MaxRainFogMaxOpacity = 0.55f;

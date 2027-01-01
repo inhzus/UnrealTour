@@ -458,16 +458,18 @@ float outRough = lerp(hRough, cRough, rp);
 float outCoat = lerp(hCoat, cCoat, rp);
 float outCoatR = lerp(hCoatR, cCoatR, rp);
 
-// M2 Physical dielectric water-film wetness blend (0 change when dry/Showroom):
-// Continuous water film R_water = 0.04 on paint; woven carbon preserves micro-roughness >= 0.20.
+// Contender A P0-5: ClearCoat-separated waxed water-bead roughness contrast (0 change when dry/Showroom):
+// Raised water beads drop ClearCoatRoughness to 0.014 mirror sparkle against 0.055 thin film while metallic basecoat stays crisp!
 if (Wet.w > 1e-4 && isMirrorChrome < 0.5)
 {{
     float wetCoverage = saturate(Wet.w * (1.0 - gCarbon * 0.5));
     float targetWaterR = {vpbr.WATER_FILM_TARGET_ROUGHNESS:.2f};
     float substrateFloor = lerp(targetWaterR, {vpbr.AUTOCLAVE_CARBON_WET_MIN_ROUGHNESS:.2f}, gCarbon);
+    float beadCoatR = lerp(0.055, 0.014, saturate(Wet.z * 1.25));
     outCoat = lerp(outCoat, max(outCoat, 1.0 - gCarbon), wetCoverage);
-    outCoatR = lerp(outCoatR, max(substrateFloor, min(outCoatR, targetWaterR)), wetCoverage);
-    outRough = lerp(outRough, max(substrateFloor, min(outRough, lerp(0.16, targetWaterR, Wet.z))), wetCoverage);
+    outCoatR = lerp(outCoatR, max(substrateFloor, beadCoatR), wetCoverage);
+    // Keep underlying metallic basecoat coherent (prevents blotchy oil-slick mottling on curved clearcoat!)
+    outRough = lerp(outRough, max(substrateFloor, min(outRough, 0.14)), wetCoverage * 0.55);
 }}
 
 // Visuals 3.0 Wave 4: Progressive lower-sill stint grime subtly raises base & clearcoat roughness (0 in Showroom)

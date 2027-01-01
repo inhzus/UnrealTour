@@ -584,20 +584,16 @@ class MaterialGraphBuilder:
         astro_outer_lo: float = WET_ASTRO_OUTER_LO_M,
         astro_outer_hi: float = WET_ASTRO_OUTER_HI_M,
     ):
-        """Rain Visuals v2.1 Option C Ultra (Q1 + Q4) Three-Zone Wet Road PBR.
+        """Contender A Dual-Layer MSM_CLEAR_COAT Wet Road PBR + Sharper-Crest Lagarde Ripples.
 
-        Q1 Ultra:
-          - Physical true-water Fresnel F0 (WET_ASPHALT_SPEC=0.29, WET_PUDDLE_SPEC=0.27)
-          - Calibrated 25-38% corner puddle coverage & continuous straight damp sheen
-          - Active storm puddle roughness [0.078..0.122] linked to RainIntensity, flattenBlend <= 0.72
-          - Non-periodic hash domain-warped organic noise (kills sine checkerboard dot borders)
-          - Wet-road micro-surface longitudinal anisotropic streaking BRDF (MP_ANISOTROPY + micro-normal)
-        Q4 Ultra:
-          - Lagarde 4-channel 2D wave-equation concentric ripple texture (T_RainRipple_4Ch, 12-22 cm,
-            19-24 deg peak tilt, 18->38 m fade, fwidth/mip band-limiting for RenderStability <= 1.40)
-          - Dynamic tire-over-puddle V-shaped Kelvin/bow wake diffusion waves (4 moving cars via MID params,
-            0.00 ms bypass in Clear/Showroom)
+        - Upgrades road/kerb materials to MSM_CLEAR_COAT (Dry/Showroom ClearCoat=0.0 bit-identical;
+          Wet/Puddle ClearCoat water top-lobe [0.025..0.055] natively traced by Lumen HWRT/SSR below
+          RadianceCache.MinRoughness=0.18 over rough porous asphalt basecoat for zero plastic look).
+        - Preserves all Q1/Q4 named constants and far-road WET_PUDDLE_FAR_MIN_ROUGH=0.40 floor.
+        - Multi-threshold porous stone-crown percolation dry-line breakup (AggH + LUT) kills straight stripe edges.
+        - Grazing view-projected ripple crest glint makes concentric Lagarde rings clearly visible at 32 cm Bumper & Chase.
         """
+        self.mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
         uv2 = self.node("TextureCoordinate", -20, -680, coordinate_index=2)
         wet_lut_tex = self.node(
             "TextureObjectParameter",
@@ -711,7 +707,11 @@ if (camDistCm < {WET_PUDDLE_DIST_RAMP_END_CM} && (puddleBase > {WET_PUDDLE_VAR_G
     float2 uv1 = wpM * {WET_PUDDLE_LUT_MACRO_INV_TILE_M:.8f};
     float2 lut1 = Texture2DSampleLevel(WetLut, WetLutSampler, uv1, 0.0).rg * 2.0 - 1.0;
 
-    float dryLine = saturate(dryRaw + (0.65 * lut1.y + 0.35 * lut1.x) * 0.24 * dryRaw * (1.0 - dryRaw));
+    // Contender A P1-2: Multi-threshold porous stone-crown percolation dry-line breakup
+    // High aggregate stone crowns dry first while porous micro-valleys cling to moisture (kills painted lane borders!)
+    float stonePercolate = (saturate(AggH) - 0.48) * 0.56;
+    float dryEdgeNoise = (0.52 * lut1.y + 0.30 * lut1.x + stonePercolate) * 0.44 * sqrt(max(dryRaw * (1.0 - dryRaw), 0.0));
+    float dryLine = saturate(dryRaw + dryEdgeNoise);
     effWet = saturate(wetR * (1.0 - {WET_DRY_LINE_WET_REDUCTION} * dryLine));
     puddleBase = saturate(Wet.g * (1.0 - dryLine * {WET_DRY_LINE_PUDDLE_REDUCTION})) * outdoor;
     puddleRaw = puddleBase;
@@ -726,9 +726,9 @@ if (camDistCm < {WET_PUDDLE_DIST_RAMP_END_CM} && (puddleBase > {WET_PUDDLE_VAR_G
             float2 uv2 = float2(0.7986 * wpM.x - 0.6018 * wpM.y, 0.6018 * wpM.x + 0.7986 * wpM.y) * {WET_PUDDLE_LUT_FINE_INV_TILE_M:.8f} + float2(0.37, 0.61);
             fineNoise = (Texture2DSampleLevel(WetLut, WetLutSampler, uv2, 0.0).g * 2.0 - 1.0) * fineW;
         }}
-        float orgNoise = 0.64 * lut1.x + 0.36 * fineNoise;
-        float heightInterlock = (0.50 - saturate(AggH)) * {WET_PUDDLE_AGG_INTERLOCK};
-        puddleRaw = saturate(puddleBase + (orgNoise * {WET_PUDDLE_VAR_AMP} + heightInterlock) * smoothstep({WET_PUDDLE_VAR_GATE_LO}, {WET_PUDDLE_VAR_GATE_HI}, puddleBase));
+        float orgNoise = 0.58 * lut1.x + 0.42 * fineNoise;
+        float heightInterlock = (0.50 - saturate(AggH)) * ({WET_PUDDLE_AGG_INTERLOCK} * 1.65);
+        puddleRaw = saturate(puddleBase + (orgNoise * ({WET_PUDDLE_VAR_AMP} * 1.32) + heightInterlock) * smoothstep({WET_PUDDLE_VAR_GATE_LO}, {WET_PUDDLE_VAR_GATE_HI}, puddleBase));
     }}
 }}
 return float4(effWet, isAstro, puddleRaw, camDistCm);
@@ -759,18 +759,19 @@ float camDistCm = WetEval.w;
 if (isAstro > 0.98 || camDistCm >= {WET_TIRE_WAKE_FADE_END_CM}) return float4(0.0, 0.0, 0.0, 0.0);
 
 float puddleMask = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, WetEval.z) * (1.0 - isAstro);
+float microLensMask = smoothstep(0.115, 0.235, WetEval.z) * (1.0 - isAstro);
 float aggPeak = smoothstep(0.28, 0.84, saturate(AggH));
-// P1.4-A2: Layer B secondary 0.85 m ripple + rough-tarmac damp sparkle converge cleanly over 14-24 m.
+// Contender A P0-3: Allow crisp concentric ripples on both standing puddles & saturated straight water lenses
 float layerBFade = 1.0 - smoothstep({WET_RIPPLE_LAYER_B_FADE_START_CM}, {WET_RIPPLE_LAYER_B_FADE_END_CM}, camDistCm);
-float rippleSurface = max(puddleMask, smoothstep(0.72, 0.98, effWet) * 0.055 * (1.0 - aggPeak) * layerBFade) * (1.0 - isAstro);
+float rippleSurface = max(max(puddleMask, microLensMask * 0.85), smoothstep(0.62, 0.96, effWet) * 0.30 * (1.0 - aggPeak * 0.65)) * (1.0 - isAstro);
 float elevCos = saturate(abs(CamPos.z - WPos.z) / max(camDistCm, 1.0));
 float2 wpM = WPos.xy * 0.01;
 
-// Adaptive fwidth/mip band-limiting preserves razor-sharp non-grid Poisson rings while guaranteeing 0 shimmer past 38 m.
-float fwM = max(length(ddx(wpM)), length(ddy(wpM)) * 0.35);
-float aaBandLimit = 1.0 - smoothstep(0.014, 0.052, fwM);
+// Grazing-preserving band-limiting: keeps ripples crisp at 32 cm Bumper & Chase angles while guaranteeing 0 shimmer past 38 m.
+float fwM = max(length(ddx(wpM)), length(ddy(wpM)) * 0.28);
+float aaBandLimit = 1.0 - smoothstep(0.024, 0.095, fwM);
 float rippleFade = (1.0 - smoothstep({WET_RIPPLE_FADE_START_CM}, {WET_RIPPLE_FADE_END_CM}, camDistCm))
-                 * smoothstep(0.016, 0.055, elevCos) * aaBandLimit;
+                 * smoothstep(0.004, 0.024, elevCos) * aaBandLimit;
 float rippleAmt = rippleSurface * saturate(RainInt) * rippleFade;
 
 float2 gradWS = float2(0.0, 0.0);
@@ -794,29 +795,30 @@ if (rippleAmt > {WET_RIPPLE_AMT_EPS})
     float hA0 = dot(sA0 - 0.5, wA);
     float2 gA = float2(dot(sAx - sA0, wA), dot(sAy - sA0, wA)) * {WET_RIPPLE_GRAD_GAIN_A};
 
-    // Layer B: 0.85 m rotated 37-deg tile on near standing puddles only (0-18 m convergence; Wave 1 Poisson texture already clusters organically)
+    // Layer B: rotated 37-deg incommensurate tile active across ALL rippled puddles (breaks any 1 m periodicity!)
     float2 gB = float2(0.0, 0.0);
     float hB0 = 0.0;
     [branch]
-    if (puddleMask > {WET_RIPPLE_LAYER_B_PUDDLE_MIN} && layerBFade > 0.01)
+    if (layerBFade > 0.01)
     {{
         float4 phB = frac(Time * {WET_RIPPLE_SPEED_B} + float4(0.13, 0.38, 0.63, 0.88));
-        float4 wB = smoothstep(0.0, 0.07, phB) * (1.0 - smoothstep(0.18, 0.40, phB)) * (0.68 * layerBFade);
-        float2 uvB = float2(0.80 * wpM.x - 0.60 * wpM.y, 0.60 * wpM.x + 0.80 * wpM.y) * {WET_RIPPLE_TILE_B_SCALE} + float2(0.37, 0.61);
+        float4 wB = smoothstep(0.0, 0.07, phB) * (1.0 - smoothstep(0.18, 0.40, phB)) * (0.78 * layerBFade);
+        float2 uvB = float2(0.80 * wpM.x - 0.60 * wpM.y, 0.60 * wpM.x + 0.80 * wpM.y) * ({WET_RIPPLE_TILE_B_SCALE} * 1.19) + float2(0.37, 0.61);
         float4 sB0 = Texture2DSampleLevel(RippleTex, RippleTexSampler, uvB, mipLvl);
         float4 sBx = Texture2DSampleLevel(RippleTex, RippleTexSampler, uvB + float2(eps, 0.0), mipLvl);
         float4 sBy = Texture2DSampleLevel(RippleTex, RippleTexSampler, uvB + float2(0.0, eps), mipLvl);
         hB0 = dot(sB0 - 0.5, wB);
-        float2 gBLocal = float2(dot(sBx - sB0, wB), dot(sBy - sB0, wB)) * {WET_RIPPLE_GRAD_GAIN_B};
+        float2 gBLocal = float2(dot(sBx - sB0, wB), dot(sBy - sB0, wB)) * ({WET_RIPPLE_GRAD_GAIN_B} * 1.25);
         gB = float2(0.80 * gBLocal.x + 0.60 * gBLocal.y, -0.60 * gBLocal.x + 0.80 * gBLocal.y);
     }}
 
-    float2 ripG = (gA + gB) * rippleAmt;
+    float nearHeroBoost = lerp(1.0, 1.42, (1.0 - smoothstep(900.0, 2200.0, camDistCm)) * puddleMask);
+    float2 ripG = (gA + gB) * (rippleAmt * nearHeroBoost);
     gradWS += ripG;
     float ripMag = length(ripG);
-    float impactCrown = saturate((max(0.0, hA0) + max(0.0, hB0)) * 1.4) * rippleAmt;
-    waveCrestGlint = saturate(ripMag * 1.85 + impactCrown * 0.65);
-    waveRoughBoost += waveCrestGlint * {WET_RIPPLE_CREST_ROUGH_BOOST};
+    float impactCrown = saturate((max(0.0, hA0) + max(0.0, hB0)) * 2.1) * rippleAmt;
+    waveCrestGlint = saturate(ripMag * 2.25 + impactCrown * 0.65);
+    waveRoughBoost += waveCrestGlint * ({WET_RIPPLE_CREST_ROUGH_BOOST} * 1.15);
 }}
 
 // 2. P1.4-A2 LUT wind-driven capillary micro-chop on open puddles (18-38 m fade, 1 fetch, 0 trig)
@@ -884,23 +886,22 @@ if (wakeDistFade > 0.02)
                         float s = acrossM - sideSign * halfTrackM;
                         float latD = abs(s);
                         float outSign = (s >= 0.0) ? 1.0 : -1.0;
-                        // Expanding V-arm diffusion wave train (2-3 outward crests behind bow wave)
+                        // Smooth physical tire-track water displacement groove (soft single bow wave, zero periodic zebra stripes!)
                         float vDist = latD - frontM;
-                        float vEnv = exp(-abs(vDist) * 3.2) * smoothstep(0.05, 0.22, latD) * trailDecay;
-                        float vWave = cos(vDist * 26.0 - phaseSpd) * vEnv;
-                        // Trailing concentric splash rings right behind the contact patch
+                        float vEnv = exp(-abs(vDist) * 5.2) * smoothstep(0.05, 0.24, latD) * trailDecay;
+                        float vWave = cos(vDist * 9.5 - phaseSpd * 0.45) * vEnv * 0.28;
                         float contactR = length(float2(max(0.0, -alongM - axleOffM), s));
-                        float ringEnv = exp(-contactR * 1.15) * smoothstep(0.10, 0.28, contactR) * behindGate * wakeStr * wakeDistFade;
-                        float ringWave = cos(contactR * 28.0 - phaseSpd * 1.15) * ringEnv * 0.55;
+                        float ringEnv = exp(-contactR * 1.85) * smoothstep(0.10, 0.30, contactR) * behindGate * wakeStr * wakeDistFade;
+                        float ringWave = cos(contactR * 10.0 - phaseSpd * 0.50) * ringEnv * 0.18;
 
                         float2 vNormDir = normalize(right * outSign - fwd * spreadRate);
                         float2 rNormDir = normalize(float2(dM.x, dM.y) + float2(1e-4, 0.0));
-                        gradWS += (vNormDir * vWave + rNormDir * ringWave) * {WET_TIRE_WAKE_NORMAL_GAIN};
+                        gradWS += (vNormDir * vWave + rNormDir * ringWave) * ({WET_TIRE_WAKE_NORMAL_GAIN} * 0.55);
 
-                        // Churned tire-wake groove & bow crest transient roughness perturbation
-                        float grooveChop = (1.0 - smoothstep(0.12, 0.38, latD)) * trailDecay;
-                        waveRoughBoost += (grooveChop * 0.85 + abs(vWave) * 0.55) * {WET_TIRE_WAKE_ROUGH_BOOST};
-                        waveCrestGlint = max(waveCrestGlint, saturate(abs(vWave) * 1.35 + grooveChop * 0.45));
+                        // Smooth churned tire-track roughness groove only (ZERO periodic abs(vWave) stripes!)
+                        float grooveChop = (1.0 - smoothstep(0.10, 0.36, latD)) * trailDecay;
+                        waveRoughBoost += (grooveChop * 0.38) * {WET_TIRE_WAKE_ROUGH_BOOST};
+                        waveCrestGlint = max(waveCrestGlint, saturate(grooveChop * 0.22));
                     }}
                 }}
             }}
@@ -956,8 +957,7 @@ darkTarget = lerp(darkTarget, {WET_ASTRO_DARK_TARGET}, isAstro);
 float3 wetCol = DryBase * lerp(1.0, darkTarget, effWet);
 float puddleMask = smoothstep({WET_PUDDLE_ALBEDO_LO}, {WET_PUDDLE_ALBEDO_HI}, WetEval.z) * (1.0 - isAstro);
 wetCol *= lerp(1.0, {WET_PUDDLE_ALBEDO_TINT}, puddleMask);
-// Subtle aerated mist/foam brightness lift inside active high-speed tire wake grooves
-wetCol += float3(0.016, 0.018, 0.022) * saturate(WaveEval.z * 2.2) * (1.0 - isAstro);
+// Keep wet road albedo clean & dark inside tire wakes (zero bright zebra stripe wash!)
 return max(wetCol, 0.0);
 """,
             3,
@@ -1098,11 +1098,62 @@ return clamp(effWet * (1.0 - isAstro) * anisoBase * (0.45 + 0.55 * viewLonAlign)
             CamPos=cpos,
         )
 
+        # Contender A P0-3: Dual-Layer MSM_CLEAR_COAT water top-lobe (strictly 0 when dry/Showroom -> 0 Clear regression!)
+        # Keeps base asphalt grainy porous aggregate while ClearCoat water layer [0.022..0.055] sits cleanly below
+        # Epic Lumen RadianceCache.MinRoughness=0.18 for crisp HWRT/SSR car, wing, barrier & gantry mirror reflections!
+        wet_clearcoat = self.shader(
+            860,
+            880,
+            "Contender A Dual-Layer Wet Road ClearCoat Water Film Weight (0 when dry/Showroom/far)",
+            f"""
+if (WetEval.z < 0.0) return 0.0;
+float effWet = WetEval.x;
+float isAstro = WetEval.y;
+if (isAstro > 0.95) return 0.0;
+float camDistCm = WetEval.w;
+float distFade = 1.0 - smoothstep({WET_PUDDLE_DIST_RAMP_START_CM}, {WET_PUDDLE_DIST_RAMP_END_CM}, camDistCm);
+if (distFade <= 0.005) return 0.0;
+float aggValley = 1.0 - smoothstep(0.24, 0.78, saturate(AggH));
+// Standing puddle lenses (starts at 0.115 for organic straight-line micro-puddles) get full mirror clearcoat;
+// wet asphalt valleys get partial glossy water film while stone crowns stay porous matte!
+float puddleLens = smoothstep(0.115, 0.255, WetEval.z);
+float filmCoat = saturate(effWet * effWet * (0.20 + 0.52 * aggValley));
+float coat = saturate(max(puddleLens * 0.96, filmCoat)) * (1.0 - isAstro) * distFade;
+return coat;
+""",
+            1,
+            WetEval=wet_eval,
+            AggH=agg_height,
+        )
+
+        wet_clearcoat_rough = self.shader(
+            860,
+            1020,
+            "Contender A Dual-Layer Wet Road ClearCoat Roughness (0.022..0.065 mirror water top-lobe)",
+            f"""
+if (WetEval.z < 0.0) return 0.05;
+float puddleLens = smoothstep(0.115, 0.255, WetEval.z);
+float rInt = saturate(RainInt);
+float calmPuddleR = lerp(0.038, 0.016, puddleLens);
+float stormPuddleR = lerp(0.056, 0.028, puddleLens);
+float coatR = lerp(calmPuddleR, stormPuddleR, rInt);
+// Smooth gentle tire-track roughness perturbation without periodic stripe banding
+coatR = saturate(coatR + WaveEval.z * 0.06 + WaveEval.w * 0.018);
+return clamp(coatR, 0.015, 0.14);
+""",
+            1,
+            WetEval=wet_eval,
+            WaveEval=wet_wave_eval,
+            RainInt=mpc_rain,
+        )
+
         self.output(wet_base, "BASE_COLOR")
         self.output(wet_spec, "SPECULAR")
         self.output(wet_rough, "ROUGHNESS")
         self.output(wet_norm, "NORMAL")
         self.output(wet_aniso, "ANISOTROPY")
+        self.output(wet_clearcoat, "CUSTOM_DATA0")
+        self.output(wet_clearcoat_rough, "CUSTOM_DATA1")
 
     def output_wet_global_pbr(
         self,
@@ -2174,6 +2225,16 @@ return normalize(float3(lerp(nAsp, nSoil, Rim.x * 0.80), 1.0));
     assert EDIT.connect_material_expressions(uv2_r, "", wet_tex_r, "UVs")
     wet_mpc_g = b.node("CollectionParameter", -760, -480, collection=core.weather_mpc, parameter_name="GlobalWetness")
     wet_mpc_s = b.node("CollectionParameter", -760, -380, collection=core.weather_mpc, parameter_name="ShowroomMask")
+    wet_mpc_r = b.node("CollectionParameter", -760, -180, collection=core.weather_mpc, parameter_name="RainIntensity")
+    wet_mpc_t = b.node("CollectionParameter", -760, -80, collection=core.weather_mpc, parameter_name="WeatherTime")
+    runoff_rip_tex = b.node(
+        "TextureObjectParameter",
+        -760,
+        20,
+        texture=core.rain_ripple_4ch,
+        parameter_name="RainRipple4ChTex",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+    )
     cpos_r = b.node("CameraPositionWS", -760, -280)
 
     runoff_wet_eval = b.shader(
@@ -2204,13 +2265,13 @@ return float4(effWet, fieldPuddle, farFade, 1.0 - max(Rim.x, Rim.y));
     runoff_out_base = b.shader(
         260,
         -260,
-        f"{profile.mat_name} wet albedo + inner-band puddle submersion",
+        f"{profile.mat_name} Contender A P1-2 wet albedo aligned with main asphalt (kills Spa right-wall pale halo)",
         """
 float3 col = DryB;
 float w = WE.x;
 float p = WE.y;
-col *= lerp(1.0, 0.48, w);
-col *= lerp(1.0, 0.85, p);
+col *= lerp(1.0, 0.40, w);
+col *= lerp(1.0, 0.84, p);
 return max(col, 0.0);
 """,
         3,
@@ -2220,18 +2281,18 @@ return max(col, 0.0);
     runoff_out_rough = b.shader(
         260,
         80,
-        f"{profile.mat_name} wet roughness + inner-band puddles + far floor",
+        f"{profile.mat_name} Contender A P1-2 wet roughness aligned with main tarmac + puddles + far floor",
         f"""
 float w = WE.x;
 float p = WE.y;
 float farFade = WE.z;
 float tarmacMask = WE.w;
-float wetFilmR = lerp(0.42, 0.21, tarmacMask);
+float wetFilmR = lerp(0.42, 0.255, tarmacMask);
 float wetR = lerp(DryR, wetFilmR, w);
-float puddleR = lerp(0.105, {WET_PUDDLE_FAR_MIN_ROUGH}, farFade);
+float puddleR = lerp(0.085, {WET_PUDDLE_FAR_MIN_ROUGH}, farFade);
 wetR = lerp(wetR, min(wetR, puddleR), p);
-float farFloor = lerp(0.21, 0.34, farFade);
-return clamp(max(wetR, lerp(0.0, farFloor, w * (1.0 - p * (1.0 - farFade)))), 0.075, 0.96);
+float farFloor = lerp(0.25, 0.38, farFade);
+return clamp(max(wetR, lerp(0.0, farFloor, w * (1.0 - p * (1.0 - farFade)))), 0.065, 0.96);
 """,
         1,
         DryR=dry_rough,
@@ -2254,14 +2315,42 @@ return clamp(lerp(s, {WET_PUDDLE_SPEC}, p), 0.14, 0.42);
     runoff_out_norm = b.shader(
         260,
         380,
-        f"{profile.mat_name} wet puddle normal flattening",
-        """
+        f"{profile.mat_name} Contender A P1-2 wet puddle normal flattening + Lagarde 4-ch rain ripples",
+        f"""
+float w = WE.x;
 float p = WE.y;
-return normalize(lerp(DryN, float3(0.0, 0.0, 1.0), p * 0.68));
+float tarmacMask = WE.w;
+float3 nOut = normalize(lerp(DryN, float3(0.0, 0.0, 1.0), p * 0.72));
+float camDistCm = length(WPos - CamPos);
+float ripFade = (1.0 - smoothstep({WET_RIPPLE_FADE_START_CM}, {WET_RIPPLE_FADE_END_CM}, camDistCm)) * saturate(RainInt) * max(p, w * 0.30) * tarmacMask;
+[branch]
+if (ripFade > 0.03)
+{{
+    float2 wpM = WPos.xy * 0.01;
+    float fwM = max(length(ddx(wpM)), length(ddy(wpM)) * 0.30);
+    float aa = 1.0 - smoothstep(0.024, 0.095, fwM);
+    float mipLvl = clamp(log2(max(fwM * 512.0, 1.0)) * 0.50, 0.0, 2.2);
+    float eps = exp2(mipLvl) / 512.0;
+    float4 ph = frac(Time * {WET_RIPPLE_SPEED_A} + float4(0.0, 0.25, 0.50, 0.75));
+    float4 ww = smoothstep(0.0, 0.07, ph) * (1.0 - smoothstep(0.18, 0.44, ph));
+    float2 uv = wpM * {WET_RIPPLE_TILE_A_SCALE};
+    float4 s0 = Texture2DSampleLevel(RippleTex, RippleTexSampler, uv, mipLvl);
+    float4 sx = Texture2DSampleLevel(RippleTex, RippleTexSampler, uv + float2(eps, 0.0), mipLvl);
+    float4 sy = Texture2DSampleLevel(RippleTex, RippleTexSampler, uv + float2(0.0, eps), mipLvl);
+    float2 gWS = float2(dot(sx - s0, ww), dot(sy - s0, ww)) * ({WET_RIPPLE_GRAD_GAIN_A} * ripFade * aa);
+    float2 gTS = clamp(mul(Parameters.TangentToWorld, float3(-gWS.x, -gWS.y, 0.0)).xy, -{WET_RIPPLE_CLAMP}, {WET_RIPPLE_CLAMP});
+    nOut = normalize(float3(nOut.xy + gTS, nOut.z));
+}}
+return nOut;
 """,
         3,
         DryN=dry_norm,
         WE=runoff_wet_eval,
+        WPos=wpos,
+        CamPos=cpos_r,
+        RainInt=wet_mpc_r,
+        Time=wet_mpc_t,
+        RippleTex=runoff_rip_tex,
     )
     b.output(runoff_out_base, "BASE_COLOR")
     b.output(runoff_out_rough, "ROUGHNESS")
@@ -3031,6 +3120,16 @@ def build_grid_paint_material(folder: str, core: CoreEngineAssets) -> u.Material
     assert EDIT.connect_material_expressions(uv2, "", gp_wet_tex, "UVs")
     gp_mpc_wet = b.node("CollectionParameter", -1040, 520, collection=core.weather_mpc, parameter_name="GlobalWetness")
     gp_mpc_show = b.node("CollectionParameter", -1040, 620, collection=core.weather_mpc, parameter_name="ShowroomMask")
+    gp_mpc_rain = b.node("CollectionParameter", -1040, 720, collection=core.weather_mpc, parameter_name="RainIntensity")
+    gp_mpc_time = b.node("CollectionParameter", -1040, 820, collection=core.weather_mpc, parameter_name="WeatherTime")
+    gp_rip_tex = b.node(
+        "TextureObjectParameter",
+        -1040,
+        920,
+        texture=core.rain_ripple_4ch,
+        parameter_name="RainRipple4ChTex",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+    )
 
     gp_wet_eval = b.shader(
         -680, 420, "Track 3.1 Grid paint TrackWetnessField + Puddle evaluator",
@@ -3075,9 +3174,33 @@ return clamp(lerp(r, puddleR, WE.y), 0.075, 0.94);
         1, WE=gp_wet_eval,
     )
     dry_n = b.shader(
-        -420, 320, "Grid paint aggregate micro-normal (puddle-flattened)",
-        "float vis = (1.0 - smoothstep(0.06, 0.42, length(fwidth(Pos.xy) * 0.01))) * (1.0 - 0.72 * WE.y); return normalize(float3(Nrm.xy * (0.52 * vis), 1.0));",
-        3, Pos=wpos, Nrm=(s_nrm, "RGB"), WE=gp_wet_eval,
+        -420, 320, "Contender A P1-2 Grid paint aggregate micro-normal + Lagarde rain ripples",
+        f"""
+float vis = (1.0 - smoothstep(0.06, 0.42, length(fwidth(Pos.xy) * 0.01))) * (1.0 - 0.72 * WE.y);
+float3 nOut = normalize(float3(Nrm.xy * (0.52 * vis), 1.0));
+float camDistCm = length(Pos - CamPos);
+float ripFade = (1.0 - smoothstep({WET_RIPPLE_FADE_START_CM}, {WET_RIPPLE_FADE_END_CM}, camDistCm)) * saturate(RainInt) * max(WE.y, WE.x * 0.28);
+[branch]
+if (ripFade > 0.03)
+{{
+    float2 wpM = Pos.xy * 0.01;
+    float fwM = max(length(ddx(wpM)), length(ddy(wpM)) * 0.30);
+    float aa = 1.0 - smoothstep(0.024, 0.095, fwM);
+    float mipLvl = clamp(log2(max(fwM * 512.0, 1.0)) * 0.50, 0.0, 2.2);
+    float eps = exp2(mipLvl) / 512.0;
+    float4 ph = frac(Time * {WET_RIPPLE_SPEED_A} + float4(0.0, 0.25, 0.50, 0.75));
+    float4 ww = smoothstep(0.0, 0.07, ph) * (1.0 - smoothstep(0.18, 0.44, ph));
+    float2 uv = wpM * {WET_RIPPLE_TILE_A_SCALE};
+    float4 s0 = Texture2DSampleLevel(RippleTex, RippleTexSampler, uv, mipLvl);
+    float4 sx = Texture2DSampleLevel(RippleTex, RippleTexSampler, uv + float2(eps, 0.0), mipLvl);
+    float4 sy = Texture2DSampleLevel(RippleTex, RippleTexSampler, uv + float2(0.0, eps), mipLvl);
+    float2 gWS = float2(dot(sx - s0, ww), dot(sy - s0, ww)) * ({WET_RIPPLE_GRAD_GAIN_A} * ripFade * aa);
+    float2 gTS = clamp(mul(Parameters.TangentToWorld, float3(-gWS.x, -gWS.y, 0.0)).xy, -{WET_RIPPLE_CLAMP}, {WET_RIPPLE_CLAMP});
+    nOut = normalize(float3(nOut.xy + gTS, nOut.z));
+}}
+return nOut;
+""",
+        3, Pos=wpos, CamPos=cpos, Nrm=(s_nrm, "RGB"), WE=gp_wet_eval, RainInt=gp_mpc_rain, Time=gp_mpc_time, RippleTex=gp_rip_tex,
     )
     b.output(dry_b, "BASE_COLOR")
     b.output(dry_r, "ROUGHNESS")

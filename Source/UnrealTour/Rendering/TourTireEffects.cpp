@@ -1913,13 +1913,24 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 		};
 
 		// ---------------------------------------------------------------------
-		// Layer 0: Contact Splash Jet (low tire contact-patch discrete spray jet)
+		// Layer 0 (Contender A): Continuous Extruded Tire Water-Sheeting Ribbons
+		//   World-anchored continuous translucent fluid sheets hugging 0..55 cm above tarmac,
+		//   tilted outward ~22 deg from spinning wet slicks (zero round cotton-puff circles!).
 		// ---------------------------------------------------------------------
-		const float SplashRateHz = 24.0f * FMath::Clamp(Intensity01 * (0.65f + 0.95f * Puddle), 0.f, 1.f) * DryLineRateScale;
+		const float SplashRateHz = 36.0f * FMath::Clamp(Intensity01 * (0.70f + 0.95f * Puddle), 0.f, 1.f) * DryLineRateScale;
 		Em.SplashAccum = FMath::Min(Em.SplashAccum + SplashRateHz * RivalRateScale * SafeDt, 3.0f);
 		if (Em.SplashAccum >= 1.0f)
 		{
 			Em.SplashAccum -= 1.0f;
+			const FVector CurAnchor = RawPos - LongAxis * 18.0 + Normal * 3.5 + SideAxis * (SideSign * 10.0);
+			const double SegDistSq = Em.bHasLastRibbon ? FVector::DistSquared(CurAnchor, Em.LastRibbonPosCm) : 0.0;
+			const bool bContinuous = Em.bHasLastRibbon && SegDistSq >= 100.0 && SegDistSq <= (420.0 * 420.0);
+			const FVector PrevAnchor = bContinuous
+				? Em.LastRibbonPosCm
+				: (CurAnchor - LongAxis * FMath::Clamp(double(SpeedMps) * 2.8, 35.0, 150.0));
+			Em.LastRibbonPosCm = CurAnchor;
+			Em.bHasLastRibbon = true;
+
 			const int32 PuffIdx = AcquirePuffSlot(CarId, bIsFocusCar);
 			FSprayPuff& Puff = Puffs[PuffIdx];
 			const float R0 = NextRand01(Em.RngState);
@@ -1927,39 +1938,48 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 			const float R2 = NextRand01(Em.RngState);
 			const float R3 = NextRand01(Em.RngState);
 
-			const FVector SplashOrigin = RawPos - LongAxis * (14.0 + R0 * 14.0) + Normal * (6.0 + R2 * 8.0) + SideAxis * (SideSign * (10.0 + R1 * 10.0));
+			// Organic tilted liquid sheet axis with slight jitter so successive strips fuse into mist (zero parallel rails!)
+			const FVector SheetUp = (Normal * 0.88 + SideAxis * (SideSign * (0.28 + 0.30 * R2))).GetSafeNormal(1e-4, Normal);
+
 			Puff.bAlive = true;
 			Puff.OwnerCarId = CarId;
 			Puff.bOwnerIsFocus = bIsFocusCar;
 			Puff.Layer = TourTireEffects::EWetSprayLayer::ContactSplash;
+			Puff.bIsWaterSheetRibbon = true;
 			Puff.VortexSign = 0.f;
 			Puff.VortexSideAxis = SideAxis;
-			Puff.PosCm = SplashOrigin;
-			Puff.VelCmS = HubVelCmS * 0.22 + Normal * (75.f + 135.f * Intensity01 + R2 * 55.f) + SideAxis * (SideSign * (55.f + 95.f * R0 + 60.f * Puddle));
+			Puff.PosCm = CurAnchor + SideAxis * (SideSign * (R0 - 0.5) * 14.0);
+			Puff.RibbonPrevPosCm = PrevAnchor + SideAxis * (SideSign * (R1 - 0.5) * 14.0);
+			Puff.RibbonUpAxis = SheetUp;
+			Puff.SheetHeightCm = FMath::Lerp(18.f, 36.f, Intensity01) * (bRearWheel ? 1.15f : 0.74f) * (1.0f + 0.22f * Puddle);
+			// Ground-hugging receding mist drift
+			Puff.VelCmS = HubVelCmS * 0.18 + Normal * (16.f + 26.f * Intensity01) + SideAxis * (SideSign * (20.f + 32.f * R0));
 			Puff.AgeS = 0.f;
-			Puff.LifetimeS = FMath::Lerp(0.16f, 0.30f, 0.5f * Intensity01 + 0.5f * R1);
-			Puff.StartRadiusCm = 11.f + R0 * 7.f;
-			Puff.EndRadiusCm = FMath::Lerp(34.f, 56.f, Intensity01) * (1.0f + 0.30f * Puddle);
-			Puff.BuoyancyCmS2 = -220.f; // Ballistic gravity arc on discrete water droplets
-			Puff.RotationRad = R1 * UE_TWO_PI;
-			Puff.SpinRateRadS = (R2 - 0.5f) * 4.5f;
+			Puff.LifetimeS = FMath::Lerp(0.14f, 0.24f, 0.5f * Intensity01 + 0.5f * R1);
+			Puff.StartRadiusCm = 14.f;
+			Puff.EndRadiusCm = Puff.SheetHeightCm;
+			Puff.BuoyancyCmS2 = -120.f;
+			Puff.RotationRad = 0.f;
+			Puff.SpinRateRadS = 0.f;
 			Puff.SeedPhase = R3 * 0.98f;
-			Puff.BaseRgb = ComputeSprayRgb(bRearWheel, BrakeRedDrive, 0.35f, R0);
-			Puff.PeakAlpha = FMath::Clamp(FMath::Lerp(0.16f, AlphaCap, Intensity01) * (0.85f + 0.30f * Puddle), 0.08f, AlphaCap);
+			// Curb focus-car own red tint to avoid foreground pink wash; rivals keep strong rear ruby scatter
+			const float SheetRedScale = bIsFocusCar ? 0.14f : 0.52f;
+			Puff.BaseRgb = ComputeSprayRgb(bRearWheel, BrakeRedDrive, SheetRedScale, R0);
+			Puff.PeakAlpha = FMath::Clamp(FMath::Lerp(0.14f, AlphaCap * 0.78f, Intensity01) * (0.85f + 0.28f * Puddle), 0.08f, AlphaCap * 0.80f);
 			++TotalPuffsSpawned;
 			++SpawnedByLayer[static_cast<int32>(TourTireEffects::EWetSprayLayer::ContactSplash)];
 		}
 
 		// ---------------------------------------------------------------------
-		// Layer 1: Wheel-Arch Rooster-Tail Plumes (all 4 wheels, rear-dominant)
+		// Layer 1: Wheel-Arch Rooster-Tail Plumes (ground-hugging rear-dominant aero wake)
 		// ---------------------------------------------------------------------
 		const float SpawnRateHz = WetSprayMaxSpawnRateHz * FMath::Pow(Intensity01, 1.15f) * DryLineRateScale;
 		Em.SpawnAccum = FMath::Min(Em.SpawnAccum + SpawnRateHz * RivalRateScale * SafeDt, 4.0f);
 		if (Em.SpawnAccum >= 1.0f && Em.CooldownS <= 0.f)
 		{
 			const FVector SpawnOrigin = RawPos
-				- LongAxis * (bRearWheel ? 36.0 : 20.0)
-				+ Normal * (bRearWheel ? 36.0 : 18.0)
+				- LongAxis * (bRearWheel ? 42.0 : 22.0)
+				+ Normal * (bRearWheel ? 28.0 : 14.0)
 				+ SideAxis * (bRearWheel ? SideSign * 6.0 : SideSign * 14.0);
 
 			const float SpacingCm = FMath::Lerp(WetSprayMinSpacingCm, WetSprayMinSpacingCm * 1.55f, RivalDistFrac);
@@ -1977,34 +1997,37 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 				const float R2 = NextRand01(Em.RngState);
 				const float R3 = NextRand01(Em.RngState);
 
+				// Keep rooster tails tighter to the ground (real GT3 diffuser/wing wake, not billowing sky smoke)
 				const float UpDraftCmS = bRearWheel
-					? (FMath::Lerp(130.f, 265.f, Intensity01) + R2 * 55.f)
-					: (FMath::Lerp(60.f, 130.f, Intensity01) + R2 * 30.f);
-				const float OutwardCmS = SideSign * (bRearWheel ? FMath::Lerp(28.f, 82.f, R0) : FMath::Lerp(42.f, 92.f, R0));
+					? (FMath::Lerp(85.f, 175.f, Intensity01) + R2 * 40.f)
+					: (FMath::Lerp(40.f, 90.f, Intensity01) + R2 * 24.f);
+				const float OutwardCmS = SideSign * (bRearWheel ? FMath::Lerp(24.f, 68.f, R0) : FMath::Lerp(36.f, 78.f, R0));
 
 				Puff.bAlive = true;
 				Puff.OwnerCarId = CarId;
 				Puff.bOwnerIsFocus = bIsFocusCar;
 				Puff.Layer = TourTireEffects::EWetSprayLayer::RoosterTail;
+				Puff.bIsWaterSheetRibbon = false;
 				Puff.VortexSign = bRearWheel ? (SideSign * 0.45f) : 0.f;
 				Puff.VortexSideAxis = SideAxis;
-				Puff.PosCm = SpawnOrigin + SideAxis * ((R0 - 0.5f) * 24.f) + Normal * (R2 * 14.f);
-				Puff.VelCmS = HubVelCmS * (bRearWheel ? 0.38 : 0.30) + Normal * UpDraftCmS + SideAxis * OutwardCmS;
+				Puff.PosCm = SpawnOrigin + SideAxis * ((R0 - 0.5f) * 22.f) + Normal * (R2 * 10.f);
+				Puff.VelCmS = HubVelCmS * (bRearWheel ? 0.36 : 0.28) + Normal * UpDraftCmS + SideAxis * OutwardCmS;
 				Puff.AgeS = 0.f;
 				Puff.LifetimeS = bRearWheel
-					? FMath::Lerp(0.58f, 1.08f, 0.55f * Intensity01 + 0.45f * R1)
-					: FMath::Lerp(0.38f, 0.68f, 0.55f * Intensity01 + 0.45f * R1);
-				Puff.StartRadiusCm = bRearWheel ? (28.f + R0 * 10.f) : (18.f + R0 * 7.f);
+					? FMath::Lerp(0.62f, 1.18f, 0.55f * Intensity01 + 0.45f * R1)
+					: FMath::Lerp(0.36f, 0.64f, 0.55f * Intensity01 + 0.45f * R1);
+				Puff.StartRadiusCm = bRearWheel ? (26.f + R0 * 9.f) : (16.f + R0 * 6.f);
 				Puff.EndRadiusCm = bRearWheel
-					? FMath::Lerp(132.f, 205.f, Intensity01)
-					: FMath::Lerp(78.f, 126.f, Intensity01);
-				Puff.BuoyancyCmS2 = bRearWheel ? 36.f : -8.f;
+					? FMath::Lerp(125.f, 195.f, Intensity01)
+					: FMath::Lerp(72.f, 118.f, Intensity01);
+				Puff.BuoyancyCmS2 = bRearWheel ? 14.f : -14.f;
 				Puff.RotationRad = R1 * UE_TWO_PI;
-				Puff.SpinRateRadS = SideSign * (0.9f + 1.4f * R2);
+				Puff.SpinRateRadS = SideSign * (0.8f + 1.2f * R2);
 				Puff.SeedPhase = R3 * 0.98f;
-				Puff.BaseRgb = ComputeSprayRgb(bRearWheel, BrakeRedDrive, 0.78f, R0);
+				const float RoosterRedScale = bIsFocusCar ? 0.65f : 1.05f;
+				Puff.BaseRgb = ComputeSprayRgb(bRearWheel, BrakeRedDrive, RoosterRedScale, R0);
 
-				const float RawPeak = FMath::Lerp(0.14f, AlphaCap, Intensity01) * (bRearWheel ? 1.0f : 0.72f) * CloseFollowBoost;
+				const float RawPeak = FMath::Lerp(0.16f, AlphaCap, Intensity01) * (bRearWheel ? 1.0f : 0.68f) * CloseFollowBoost;
 				Puff.PeakAlpha = FMath::Clamp(RawPeak, 0.06f, AlphaCap);
 
 				++TotalPuffsSpawned;
@@ -2013,11 +2036,11 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 		}
 
 		// ---------------------------------------------------------------------
-		// Layer 2: Diffuser Counter-Rotating Twin-Vortex Wake Clouds (Rear wheels only — ACC-Intense!)
+		// Layer 2: Diffuser Counter-Rotating Twin-Vortex Wake Clouds (Rear wheels only)
 		// ---------------------------------------------------------------------
 		if (bRearWheel && SpeedMps >= 14.0f)
 		{
-			const float VortexRateHz = 22.0f * FMath::Pow(Intensity01, 1.25f) * DryLineRateScale;
+			const float VortexRateHz = 24.0f * FMath::Pow(Intensity01, 1.20f) * DryLineRateScale;
 			Em.VortexAccum = FMath::Min(Em.VortexAccum + VortexRateHz * RivalRateScale * SafeDt, 3.0f);
 			if (Em.VortexAccum >= 1.0f)
 			{
@@ -2029,34 +2052,36 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 				const float R2 = NextRand01(Em.RngState);
 				const float R3 = NextRand01(Em.RngState);
 
-				// Anchored inside the left/right rear diffuser tunnel exits behind the rear bumper
 				const FVector DiffuserOrigin = RawPos
-					- LongAxis * (68.0 + R0 * 24.0)
-					+ Normal * (34.0 + R2 * 22.0)
-					- SideAxis * (SideSign * (36.0 + R1 * 16.0));
+					- LongAxis * (72.0 + R0 * 24.0)
+					+ Normal * (26.0 + R2 * 18.0)
+					- SideAxis * (SideSign * (34.0 + R1 * 16.0));
 
 				Puff.bAlive = true;
 				Puff.OwnerCarId = CarId;
 				Puff.bOwnerIsFocus = bIsFocusCar;
 				Puff.Layer = TourTireEffects::EWetSprayLayer::DiffuserVortex;
-				Puff.VortexSign = SideSign; // Left (-1) & Right (+1) counter-rotating diffuser vortices
+				Puff.bIsWaterSheetRibbon = false;
+				Puff.VortexSign = SideSign;
 				Puff.VortexSideAxis = SideAxis;
 				Puff.PosCm = DiffuserOrigin;
-				// Trailing aero wake pulled along behind car + strong low-pressure upward diffuser suction
-				Puff.VelCmS = HubVelCmS * 0.44 + Normal * (FMath::Lerp(145.f, 295.f, Intensity01) + R2 * 45.f)
-					+ SideAxis * (SideSign * FMath::Lerp(12.f, 44.f, R0));
+				// Ground-hugging dense diffuser wake (lower vertical climb than legacy -> brooding mist wall)
+				Puff.VelCmS = HubVelCmS * 0.42 + Normal * (FMath::Lerp(95.f, 195.f, Intensity01) + R2 * 35.f)
+					+ SideAxis * (SideSign * FMath::Lerp(10.f, 38.f, R0));
 				Puff.AgeS = 0.f;
-				Puff.LifetimeS = FMath::Lerp(0.95f, 1.65f, 0.55f * Intensity01 + 0.45f * R1);
-				Puff.StartRadiusCm = 42.f + R0 * 14.f;
-				Puff.EndRadiusCm = FMath::Lerp(195.f, 290.f, Intensity01) * (bIsFocusCar ? 0.88f : (1.04f * QuotaVortexRadiusScale));
-				Puff.BuoyancyCmS2 = 28.f;
+				Puff.LifetimeS = FMath::Lerp(1.05f, 1.85f, 0.55f * Intensity01 + 0.45f * R1);
+				Puff.StartRadiusCm = 40.f + R0 * 12.f;
+				Puff.EndRadiusCm = FMath::Lerp(190.f, 285.f, Intensity01) * (bIsFocusCar ? 0.78f : (1.10f * QuotaVortexRadiusScale));
+				Puff.BuoyancyCmS2 = 12.f;
 				Puff.RotationRad = R1 * UE_TWO_PI;
-				Puff.SpinRateRadS = SideSign * (1.5f + 1.8f * R2);
+				Puff.SpinRateRadS = SideSign * (1.2f + 1.5f * R2);
 				Puff.SeedPhase = R3 * 0.98f;
-				// Center diffuser wake sits directly behind taillights & central 4 Hz FIA rain light.
-				Puff.BaseRgb = ComputeSprayRgb(true, DiffuserRedDrive, 0.92f, R0);
+				// Focus car self-spray stays cool slate (zero pink halo behind chase cam);
+				// leading rivals blaze deep ruby-crimson behind their brake & 4 Hz FIA rain lights!
+				const float VortexRedScale = bIsFocusCar ? 0.72f : 1.15f;
+				Puff.BaseRgb = ComputeSprayRgb(true, DiffuserRedDrive, VortexRedScale, R0);
 
-				const float RawVortexAlpha = FMath::Lerp(0.18f, AlphaCap, Intensity01) * CloseFollowBoost;
+				const float RawVortexAlpha = FMath::Lerp(0.20f, AlphaCap, Intensity01) * CloseFollowBoost;
 				Puff.PeakAlpha = FMath::Clamp(RawVortexAlpha, 0.08f, AlphaCap);
 
 				++TotalPuffsSpawned;
@@ -2120,8 +2145,13 @@ void FTourWetSprayPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh,
 		}
 
 		// Advect mist smoothly with live dynamic storm wind gusts (stronger on older wake clouds)
-		const float WindCarry = (Puff.Layer == TourTireEffects::EWetSprayLayer::ContactSplash) ? 0.15f : FMath::Lerp(0.35f, 0.85f, U);
-		Puff.PosCm += (Puff.VelCmS + WindCmS * double(WindCarry)) * double(SafeDt);
+		const float WindCarry = (Puff.Layer == TourTireEffects::EWetSprayLayer::ContactSplash) ? 0.12f : FMath::Lerp(0.35f, 0.85f, U);
+		const FVector DeltaPos = (Puff.VelCmS + WindCmS * double(WindCarry)) * double(SafeDt);
+		Puff.PosCm += DeltaPos;
+		if (Puff.bIsWaterSheetRibbon)
+		{
+			Puff.RibbonPrevPosCm += DeltaPos * 0.88;
+		}
 		Puff.RotationRad += Puff.SpinRateRadS * SafeDt;
 
 		if (!TourTireEffects::IsFiniteVec(Puff.PosCm))
@@ -2166,17 +2196,37 @@ void FTourWetSprayPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh,
 			const float FadeIn = TourSlip::SmoothStep(0.f, 0.10f, U);
 			const float FadeOut = (U <= 0.34f) ? 1.f : FMath::Pow(FMath::Clamp((1.f - U) / 0.66f, 0.f, 1.f), 1.80f);
 			const float AlphaCap = Puff.bOwnerIsFocus ? WetSprayFocusPeakAlphaCap : WetSprayRivalPeakAlphaCap;
-			const float Alpha = FMath::Clamp(Puff.PeakAlpha * FadeIn * FadeOut, 0.f, AlphaCap);
+			// Contender A: Near-camera proximity attenuation on focus car prevents pink/grey foreground chase washout
+			const float FocusCamFade = Puff.bOwnerIsFocus
+				? TourSlip::SmoothStep(210.f, 560.f, float(DistToCamCm))
+				: 1.0f;
+			const float Alpha = FMath::Clamp(Puff.PeakAlpha * FadeIn * FadeOut * FocusCamFade, 0.f, AlphaCap);
 
-			const float CosR = FMath::Cos(Puff.RotationRad);
-			const float SinR = FMath::Sin(Puff.RotationRad);
-			const FVector RVec = (CamRight * CosR + CamUp * SinR) * RadiusCm;
-			const FVector UVec = (-CamRight * SinR + CamUp * CosR) * RadiusCm;
+			if (Puff.bIsWaterSheetRibbon)
+			{
+				// World-anchored continuous extruded water-sheeting ribbon hugging tarmac (0..55 cm)
+				const float H = Puff.SheetHeightCm * FMath::Lerp(0.55f, 1.25f, ExpandT);
+				const FVector UpSpan = Puff.RibbonUpAxis * double(H);
+				Vertices[BaseV + 0] = Puff.RibbonPrevPosCm;
+				Vertices[BaseV + 1] = Puff.PosCm;
+				Vertices[BaseV + 2] = Puff.PosCm + UpSpan;
+				Vertices[BaseV + 3] = Puff.RibbonPrevPosCm + UpSpan * 1.12;
+			}
+			else
+			{
+				const float CosR = FMath::Cos(Puff.RotationRad);
+				const float SinR = FMath::Sin(Puff.RotationRad);
+				// Subtle horizontal wake compression on DiffuserVortex/RoosterTail (ground-hugging misty curtain)
+				const float WidthScale = (Puff.Layer == TourTireEffects::EWetSprayLayer::DiffuserVortex) ? 1.22f : 1.08f;
+				const float HeightScale = (Puff.Layer == TourTireEffects::EWetSprayLayer::DiffuserVortex) ? 0.78f : 0.86f;
+				const FVector RVec = (CamRight * CosR + CamUp * SinR) * (RadiusCm * WidthScale);
+				const FVector UVec = (-CamRight * SinR + CamUp * CosR) * (RadiusCm * HeightScale);
 
-			Vertices[BaseV + 0] = Puff.PosCm - RVec - UVec;
-			Vertices[BaseV + 1] = Puff.PosCm + RVec - UVec;
-			Vertices[BaseV + 2] = Puff.PosCm + RVec + UVec;
-			Vertices[BaseV + 3] = Puff.PosCm - RVec + UVec;
+				Vertices[BaseV + 0] = Puff.PosCm - RVec - UVec;
+				Vertices[BaseV + 1] = Puff.PosCm + RVec - UVec;
+				Vertices[BaseV + 2] = Puff.PosCm + RVec + UVec;
+				Vertices[BaseV + 3] = Puff.PosCm - RVec + UVec;
+			}
 
 			if (bWriteNormals)
 			{

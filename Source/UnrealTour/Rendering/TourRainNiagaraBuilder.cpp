@@ -386,8 +386,10 @@ Particles.Lifetime = lerp(0.45, 0.72, h0);
 Particles.Age = 0.0;
 Particles.UniqueID = ExecIndex();
 
-float BokehRadiusCm = lerp(1.2, 2.7, h1);
-Particles.SpriteSize = float2(BokehRadiusCm, BokehRadiusCm * lerp(1.05, 1.30, h2));
+// NearBokehDrops (Contender A): Radial velocity-blurred near-field streak wisps (zero white snowball dots!)
+float BokehWidthCm = lerp(0.55, 1.05, h1);
+float BokehLenCm = lerp(12.0, 26.0, h2);
+Particles.SpriteSize = float2(BokehWidthCm, BokehLenCm);
 Particles.Color = float4(User.SunAndSkyTint.rgb, 0.0);
 )HLSL");
 	}
@@ -456,13 +458,18 @@ bool bUnderBridge = (Pos.x >= User.ShelterMin.x && Pos.x <= User.ShelterMax.x &&
 
 float LifeNorm = saturate(Particles.Age / max(Particles.Lifetime, 0.05));
 float LifeFade = smoothstep(0.0, 0.18, LifeNorm) * (1.0 - smoothstep(0.75, 1.0, LifeNorm));
-// Soft shallow-DOF bokeh window: 1.25 m .. 6.2 m (never harsh foreground blob right on lens)
-float NearFade = smoothstep(115.0, 210.0, DistCm) * (1.0 - smoothstep(460.0, 640.0, DistCm));
+// Radial velocity-stretched near-field rain wisps (1.4 m .. 6.2 m)
+float NearFade = smoothstep(135.0, 230.0, DistCm) * (1.0 - smoothstep(460.0, 640.0, DistCm));
 float FovAtten = lerp(0.35, 1.0, saturate(User.CameraFovScale));
-float Alpha = (bOccludedByDepth || bUnderBridge) ? 0.0 : (LifeFade * NearFade * FovAtten * lerp(0.04, 0.10, saturate(User.RainIntensity)));
+float3 RelNearVel = Vel - User.CameraVel * 0.72;
+float RelNearSpd = max(length(RelNearVel), 160.0);
+float StreakLenCm = clamp(RelNearSpd * 0.016, 12.0, 38.0);
+float StreakWidthCm = max(0.55, DistCm * 0.00055);
+Particles.SpriteSize = float2(StreakWidthCm, StreakLenCm);
+float Alpha = (bOccludedByDepth || bUnderBridge) ? 0.0 : (LifeFade * NearFade * FovAtten * lerp(0.025, 0.068, saturate(User.RainIntensity)));
 
 Particles.Position = Pos;
-Particles.Velocity = Vel;
+Particles.Velocity = RelNearVel;
 Particles.Color = float4(User.SunAndSkyTint.rgb, Alpha);
 )HLSL");
 	}
@@ -666,13 +673,13 @@ if (bHitSurface || bBelowGround)
     Pos.z = BoxCenter.z + 0.48 * BoxSize.z;
 }
 
-// 5. Real physical shutter stretch strictly clamped to 6..16 cm (zero 2-meter rigid white bars!)
-float3 RelCamVel = Vel - User.CameraVel * 0.45;
-float RelSpeedCmS = max(length(RelCamVel), 120.0);
-float ShutterLengthCm = clamp(RelSpeedCmS * 0.011, 7.0, 16.0);
-float BaseWidthCm = lerp(0.55, 1.15, DropClass);
-// 4K anti-TSR minimum pixel floor (~1.3 px) so droplet head + soft tail stay legible without strobing
-float MinPixelWidthCm = DistCm * 0.00088 * lerp(0.72, 1.0, saturate(User.CameraFovScale));
+// 5. Contender A P0-4: Multi-filament 3-streak-per-sprite velocity-converging rain needles (24..64 cm)
+//    Sprite width holds 3 staggered razor-thin sub-filaments in M_TourRainDropParticle (3x rain density, 0 extra particles!)
+float3 RelCamVel = Vel - User.CameraVel * 0.62;
+float RelSpeedCmS = max(length(RelCamVel), 160.0);
+float ShutterLengthCm = clamp(RelSpeedCmS * 0.024, 24.0, 64.0);
+float BaseWidthCm = lerp(2.0, 3.4, DropClass);
+float MinPixelWidthCm = DistCm * 0.00145 * lerp(0.72, 1.0, saturate(User.CameraFovScale));
 Particles.SpriteSize = float2(max(BaseWidthCm, MinPixelWidthCm), ShutterLengthCm);
 
 // 6. World-space Focus Car Headlight Cone Mie Forward-Scattering
@@ -839,20 +846,22 @@ bool bValidSurface = bInsideView && (SceneDepth > 180.0) && (SceneDepth < 2600.0
 
 if (bValidSurface)
 {
-    Particles.Position = HitPosW + HitNormalW * 1.2;
+    // Contender A P0-4: Ground-hugging flat splash-crown fans (0..6 cm above tarmac/roofs; zero flying white snowballs!)
+    Particles.Position = HitPosW + HitNormalW * 0.8;
     float Angle = h3 * 6.2831853;
-    float HorizSpd = lerp(18.0, 62.0, h1);
-    float UpSpd = lerp(52.0, 132.0, h2);
+    float HorizSpd = lerp(6.0, 18.0, h1);
+    float UpSpd = lerp(6.0, 18.0, h2);
     float3 Radial = float3(cos(Angle) * HorizSpd, sin(Angle) * HorizSpd, 0.0);
-    Particles.Velocity = HitNormalW * UpSpd + Radial + User.WindVelocity * 0.12;
-    Particles.Lifetime = lerp(0.16, 0.28, h0);
+    Particles.Velocity = HitNormalW * UpSpd + Radial + User.WindVelocity * 0.06;
+    Particles.Lifetime = lerp(0.12, 0.22, h0);
     Particles.Age = 0.0;
-    float SizeCm = lerp(1.6, 3.6, h3);
-    Particles.SpriteSize = float2(SizeCm, SizeCm);
-    float DistFade = 1.0 - smoothstep(1400.0, 2500.0, SceneDepth);
-    float BaseAlpha = DistFade * lerp(0.26, 0.50, saturate(User.RainIntensity));
+    float WidthCm = lerp(5.2, 9.8, h3);
+    float HeightCm = lerp(2.2, 4.2, h1);
+    Particles.SpriteSize = float2(WidthCm, HeightCm);
+    float DistFade = smoothstep(220.0, 480.0, SceneDepth) * (1.0 - smoothstep(1300.0, 2300.0, SceneDepth));
+    float BaseAlpha = DistFade * lerp(0.08, 0.17, saturate(User.RainIntensity));
     Particles.Color = float4(User.SunAndSkyTint.rgb, BaseAlpha);
-    Particles.Mass = BaseAlpha; // store initial alpha for smooth ballistic fade
+    Particles.Mass = BaseAlpha;
 }
 else
 {
@@ -1054,10 +1063,17 @@ Particles.Color = float4(User.SunAndSkyTint.rgb, Particles.Mass * Fade);
 
 		// 2. Create fresh UNiagaraSystem /Game/UnrealTour/VFX/NS_TourRainGPU.
 		const FString SystemPkgPath = FString::Printf(TEXT("%s/%s"), VfxPackageRoot, SystemAssetName);
-		if (UPackage* OldPkg = FindPackage(nullptr, *SystemPkgPath))
+		UPackage* OldPkg = FindPackage(nullptr, *SystemPkgPath);
+		if (!OldPkg)
 		{
+			OldPkg = LoadPackage(nullptr, *SystemPkgPath, LOAD_Quiet | LOAD_NoWarn);
+		}
+		if (OldPkg)
+		{
+			OldPkg->FullyLoad();
 			if (UObject* OldObj = FindObject<UObject>(OldPkg, SystemAssetName))
 			{
+				OldObj->ClearFlags(RF_Public | RF_Standalone);
 				OldObj->Rename(nullptr, GetTransientPackage(), REN_DontCreateRedirectors | REN_NonTransactional);
 			}
 		}
@@ -1124,7 +1140,7 @@ Particles.Color = float4(User.SunAndSkyTint.rgb, Particles.Mass * Fade);
 		bool bOk = true;
 		bOk &= ConfigureGpuEmitter(System, TEXT("NearBokehDrops"), MinimalEmitter, SpawnRateScript,
 			NearSpawnMod, NearUpdateMod, TEXT("User.SpawnRateNear"), BokehMat,
-			ENiagaraSpriteAlignment::Unaligned, 2000, Ctx, Test);
+			ENiagaraSpriteAlignment::VelocityAligned, 2000, Ctx, Test);
 		bOk &= ConfigureGpuEmitter(System, TEXT("MidRainParticles"), MinimalEmitter, SpawnRateScript,
 			MidSpawnMod, MidUpdateMod, TEXT("User.SpawnRateMid"), DropMat,
 			ENiagaraSpriteAlignment::VelocityAligned, 14000, Ctx, Test);

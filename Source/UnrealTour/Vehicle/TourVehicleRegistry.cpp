@@ -218,8 +218,10 @@ namespace TourVehicleRegistry
         Gt3.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::HuracanHullRearTailTaperCm;
         // Visuals 3.2A: Huracan GT3 EVO2 physical contact footprint (body [-199, +269], 42/58 mid-engine, 58 mm splitter).
         Gt3.ContactFootprint = { 45.0f, 193.0f, 88.0f, 24.0f, 153.7f, -111.3f, 79.92f, 31.0f, 16.5f, 10.0f, 1.0f, 0.22f };
-        // Visuals 3.2B: Verified SM_GT3_Shell windscreen plane (bot=163.3,23.5 top=80.9,56.7 slope=88.8 cm)
-        Gt3.WiperSpec = { true, FVector(163.8, 0.0, 24.8), FVector(0.370, 0.0, 0.929), FVector(-0.929, 0.0, 0.370), 10.0f, 68.0f, 14.0f, 70.0f, -56.0f, -56.0f, 56.0f };
+        // Visuals 3.2B + Contender A P0-5: Verified SM_GT3_Shell windscreen plane (bot=163.3,23.5 top=80.9,56.7).
+        // SM_GT3_Shell already contains a baked static cowl wiper, so set bHasBakedStaticWiper=true to eliminate
+        // the double-wiper bug while preserving bHasWiper=true and dynamic glass cleared-arc wetness!
+        Gt3.WiperSpec = { true, FVector(163.8, 0.0, 24.8), FVector(0.370, 0.0, 0.929), FVector(-0.929, 0.0, 0.370), 10.0f, 68.0f, 14.0f, 70.0f, -56.0f, -56.0f, 56.0f, true };
         Gt3.StaticFrontCamberDeg = TourVehicle::Gt3Susp::StaticFrontCamberDeg;
         Gt3.StaticRearCamberDeg = TourVehicle::Gt3Susp::StaticRearCamberDeg;
         Gt3.VisualArchBumpMaxFrontM = TourVehicle::Gt3Susp::VisualArchBumpMaxFrontM;

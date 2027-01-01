@@ -170,12 +170,12 @@ public:
 	{
 		bool bDualBars = true;               // false = single full-width bar (SU7, 992); true = symmetric L/R bars
 		FVector LocalOffsetCm = FVector(-220.0, 56.0, 30.0); // cm, chassis-local rear mount (+Y = half-spacing)
-		float SourceWidthCm = 46.0f;         // cm, horizontal emitting bar width matching real lamp cluster
-		float SourceHeightCm = 4.5f;         // cm, ultra-slim vertical height (4..6 cm)
+		float SourceWidthCm = 38.0f;         // cm, tightened horizontal emitting bar width (kills bottom-screen red carpet)
+		float SourceHeightCm = 3.8f;         // cm, ultra-slim vertical height (3.5..6.5 cm)
 		float PitchDeg = -1.5f;              // deg, low grazing rear pitch in [-6..0] deg (eliminates ground disc)
-		float BarnDoorAngleDeg = 52.0f;      // deg, trims steep downward spill directly beneath bumper
-		float BarnDoorLengthCm = 18.0f;      // cm, virtual light housing depth
-		float AttenuationRadiusCm = 1200.0f; // cm (12 m), longitudinal wet-asphalt reflection column reach
+		float BarnDoorAngleDeg = 34.0f;      // deg, tight barn-doors stop steep downward bleed beneath bumper
+		float BarnDoorLengthCm = 24.0f;      // cm, virtual light housing depth
+		float AttenuationRadiusCm = 680.0f;  // cm (6.8 m), crisp dual reflection columns without wide red floor smear
 		float SpecularScale = 1.00f;         // full grazing specular highlight column on wet asphalt (UE clamps [0..1])
 		float DiffuseScale = 0.01f;          // 100:1 specular-to-diffuse ratio (strictly zero red floor wash!)
 	};
@@ -390,6 +390,8 @@ private:
 	UPROPERTY() TObjectPtr<UTexture> DefaultGlassBaseColorTex;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> WindshieldWiperMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> WindshieldWiperMID;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> OnboardCowlBaffleMesh;
+	void InitializeOnboardCowlBaffle();
 	bool bWiperGlassStaticParamsPushed = false;
 	float AppliedWiperAngleDeg = -999.f;
 	float AppliedWiperActive01 = -1.f;

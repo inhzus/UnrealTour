@@ -245,9 +245,9 @@ bool FTourVisuals31ATest::RunTest(const FString&)
 			{ ETourResolvedTimeOfDay::Dusk, ETourWeather::HeavyRain, false, false, -1 }, true, Comps);
 		TestTrue(TEXT("Visuals31A: Spa ApplyTrackAtmosphere moves Fog relative Z to +3200 cm"),
 			FMath::IsNearlyEqual(static_cast<float>(Fog->GetRelativeLocation().Z), 3200.0f, 1.0f));
-		TestTrue(TEXT("Visuals31A: HeavyRain compacts volumetric cloud LayerHeight to 4.0 km (cures grazing banding)"),
-			FMath::IsNearlyEqual(Clouds->LayerHeight, 4.0f, 1.e-2f) &&
-			FMath::IsNearlyEqual(Clouds->LayerBottomAltitude, 1.45f, 1.e-2f));
+		TestTrue(TEXT("Visuals31A: HeavyRain compacts storm stratus volumetric cloud LayerHeight to 2.6 km"),
+			FMath::IsNearlyEqual(Clouds->LayerHeight, 2.6f, 1.e-2f) &&
+			FMath::IsNearlyEqual(Clouds->LayerBottomAltitude, 0.85f, 1.e-2f));
 		FTourLookDev::ApplyTrackAtmosphere(nullptr, ETourCircuitId::SilverstoneGP, PrevActive, true, Comps);
 	}
 
@@ -431,9 +431,9 @@ bool FTourVisuals31BTest::RunTest(const FString&)
 	// 3. Pillar 3: HeavyRain Wet Spray Sightline & Crimson Tightening
 	// =========================================================================
 	{
-		TestTrue(TEXT("Visuals31B: Recalibrated wet spray PeakAlpha caps tightened (Focus=0.30, Rival=0.34)"),
-			FMath::IsNearlyEqual(WetSprayFocusPeakAlphaCap, 0.30f, 1.e-4f) &&
-			FMath::IsNearlyEqual(WetSprayRivalPeakAlphaCap, 0.34f, 1.e-4f));
+		TestTrue(TEXT("Visuals31B: Recalibrated wet spray PeakAlpha caps (Focus=0.24, Rival=0.44)"),
+			FMath::IsNearlyEqual(WetSprayFocusPeakAlphaCap, 0.24f, 1.e-4f) &&
+			FMath::IsNearlyEqual(WetSprayRivalPeakAlphaCap, 0.44f, 1.e-4f));
 
 		UMaterial* SprayMat = LoadObject<UMaterial>(nullptr, WetSprayMaterialPath);
 		bool bHasRecalibratedSpray = false;
@@ -443,7 +443,7 @@ bool FTourVisuals31BTest::RunTest(const FString&)
 			{
 				if (const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expr))
 				{
-					if (Custom->Code.Contains(TEXT("filamentMask")) || Custom->Code.Contains(TEXT("0.44 : 0.85")))
+					if (Custom->Code.Contains(TEXT("filamentMask")) || Custom->Code.Contains(TEXT("sheetStreaks")) || Custom->Code.Contains(TEXT("0.44 : 0.85")))
 					{
 						bHasRecalibratedSpray = true;
 						break;

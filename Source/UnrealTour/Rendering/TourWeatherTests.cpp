@@ -320,8 +320,8 @@ bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
 				DuskHeavy.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskRainOnTrackExposureBiasDelta + 1e-4f &&
 				DuskCloudy.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskDryOnTrackExposureBiasDelta + 1e-4f &&
 				DuskOvercast.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskDryOnTrackExposureBiasDelta + 1e-4f);
-			TestTrue(TEXT("Visuals 2.2B: HeavyRain CloudTracingMaxDistanceKm == 32.0 km"),
-				FMath::IsNearlyEqual(DuskHeavy.CloudTracingMaxDistanceKm, 32.0f, 1e-2f));
+			TestTrue(TEXT("Contender A: HeavyRain CloudTracingMaxDistanceKm == 58.0 km for full horizon closure"),
+				FMath::IsNearlyEqual(DuskHeavy.CloudTracingMaxDistanceKm, 58.0f, 1e-2f));
 		}
 
 		// 7b. Dusk dry ComputeVehicleLightingFlags enables headlights (1.45..1.65) without FIA rain light.
@@ -755,9 +755,7 @@ bool FTourWeatherMaterialsAndAssetsTest::RunTest(const FString&)
 	if (TestNotNull(TEXT("M_TireWetSpray asset loads cleanly"), WetSprayMat))
 	{
 		TestEqual(TEXT("M_TireWetSpray uses BLEND_Translucent"), int32(WetSprayMat->GetBlendMode()), int32(BLEND_Translucent));
-		TestTrue(TEXT("Visuals 3.0 Wave 4: M_TireWetSpray uses MSM_DefaultLit"), WetSprayMat->GetShadingModels().HasShadingModel(MSM_DefaultLit));
-		TestEqual(TEXT("Visuals 3.0 Wave 4: M_TireWetSpray uses TLM_VolumetricPerVertexDirectional"),
-			int32(WetSprayMat->TranslucencyLightingMode), int32(TLM_VolumetricPerVertexDirectional));
+		TestTrue(TEXT("Contender A: M_TireWetSpray uses MSM_Unlit analytical two-term illumination"), WetSprayMat->GetShadingModels().HasShadingModel(MSM_Unlit));
 		TestFalse(TEXT("M_TireWetSpray disables OutputTranslucentVelocity"), WetSprayMat->bOutputTranslucentVelocity != 0);
 	}
 
@@ -835,10 +833,9 @@ bool FTourWeatherMaterialsAndAssetsTest::RunTest(const FString&)
 		}
 	}
 
-	// 7. Visuals 2.2B Wave 2: Retired M_TourRainSquallSheets & M_TourRainSplashMist packages are deleted,
-	//    and M_TourRainStreaks still exposes world-space FocusHeadlightPos/FocusHeadlightDir.
+	// 7. Visuals 2.2B Wave 2 + Contender A: M_TourRainSplashMist remains deleted, M_TourRainSquallSheets powers
+	//    the separate 1-DC distant storm virga curtain ring, and M_TourRainStreaks exposes FocusHeadlightPos/Dir.
 	for (const TCHAR* RetiredPkg : {
-		TEXT("/Game/Rendering/M_TourRainSquallSheets"),
 		TEXT("/Game/Rendering/M_TourRainSplashMist") })
 	{
 		TestFalse(FString::Printf(TEXT("Wave 2: Retired rain asset package deleted: %s"), RetiredPkg),

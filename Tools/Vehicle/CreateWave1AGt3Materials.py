@@ -687,13 +687,13 @@ return max(0.09, aaRough);
 
     em_inputs = []
     for pname in ("EmisTex", "BaseRGB", "BaseN", "EmStrength", "UseDual", "IdleRef", "PeakRef", "RainIdle", "RainPeak",
-                  "PhaseOff", "RainActive", "WxTime", "HeadBoost", "Showroom", "N", "V"):
+                  "PhaseOff", "RainActive", "WxTime", "HeadBoost", "Showroom", "N", "V", "LP"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         em_inputs.append(pin)
     emissive = expression(
         mat, "Custom", -260, 480,
-        description="Front DRL (HeadlightBoost) or 3-channel rear DRL/Brake/RainLight with N.V optical gradient + FIA 4 Hz crimson strobe",
+        description="Contender A P0-5 Front DRL or sub-LED matrix ACES-invariant ruby 3-channel DRL/Brake/RainLight",
         inputs=em_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
         code="""
@@ -705,30 +705,35 @@ if (UseDual < 0.5)
 }
 float brakeFrac = saturate((EmStrength - IdleRef) / max(PeakRef - IdleRef, 0.01));
 // R = rear DRL blade/bar, G = brake clusters, B = center FIA rain light
-float rainBoost = lerp(1.0, 1.48, saturate(RainActive * outdoor));
-float drlInt = lerp(IdleRef * rainBoost, PeakRef * 0.86 * rainBoost, brakeFrac);
-float brakeInt = lerp(0.0, PeakRef * lerp(1.0, 1.35, saturate(RainActive * outdoor)), brakeFrac);
+float rainBoost = lerp(1.0, 1.55, saturate(RainActive * outdoor));
+float drlInt = lerp(IdleRef * rainBoost, PeakRef * 0.90 * rainBoost, brakeFrac);
+float brakeInt = lerp(0.0, PeakRef * lerp(1.0, 1.45, saturate(RainActive * outdoor)), brakeFrac);
 float rainInt = lerp(RainIdle, RainPeak, brakeFrac);
-// FIA 4 Hz (250 ms) staggered soft-edge crimson strobe when wet/raining outdoors
+// FIA 4 Hz (250 ms) staggered crisp ruby rain-light strobe (high HDR peak -> true ruby bloom halo!)
+float isRainPulse = 0.0;
 if (RainActive * outdoor > 0.5)
 {
     float cyc = frac((WxTime + PhaseOff) * 4.0);
     float pulse = smoothstep(0.0, 0.08, cyc) * (1.0 - smoothstep(0.46, 0.56, cyc));
-    rainInt = max(rainInt, lerp(0.30, 3.10, pulse));
+    rainInt = max(rainInt, lerp(0.32, 2.70, pulse));
+    isRainPulse = pulse * step(0.15, EmisTex.b);
 }
 float totalInt = max(EmisTex.r * drlInt, max(EmisTex.g * brakeInt, EmisTex.b * rainInt));
-// Visuals 2.2B Wave 2: View-dependent N.V optical waveguide gradient + ACES-safe ruby knee.
+// Contender A P0-5: Sub-LED optical matrix modulation + ACES counter-rotated pure crimson (kills M4 peach/orange clip!)
 float ndv = saturate(abs(dot(normalize(N), normalize(V))));
 float peakMask = max(EmisTex.r, max(EmisTex.g, EmisTex.b));
 float lensSlope = saturate(1.0 - length(BaseN.xy) * 1.45);
-float housingOptic = lerp(0.52, 1.12, saturate(dot(BaseRGB, float3(0.35, 0.50, 0.15)) * 2.4 + 0.30));
-float coreCollim = pow(ndv, 2.5);
-float opticalGain = lerp(0.14, 1.00, coreCollim) * lerp(0.58, 1.08, smoothstep(0.20, 0.92, peakMask)) * lerp(0.72, 1.05, lensSlope) * housingOptic;
-float compInt = min(totalInt, 2.45) + max(totalInt - 2.45, 0.0) * 0.22;
-float coreMix = pow(ndv, 3.2) * smoothstep(0.50, 0.95, peakMask) * lensSlope;
-float3 deepRubyRim = float3(0.95, 0.0, 0.008);
-float3 brightLedCore = float3(1.0, 0.008, 0.006);
-float3 ledColor = lerp(deepRubyRim, brightLedCore, coreMix * 0.85);
+float housingOptic = lerp(0.56, 1.15, saturate(dot(BaseRGB, float3(0.35, 0.50, 0.15)) * 2.4 + 0.30));
+float ledAA = 1.0 - smoothstep(0.35, 1.80, max(length(ddx(LP)), length(ddy(LP))));
+float ledGrid = (0.5 + 0.5 * sin(LP.y * 4.2)) * (0.5 + 0.5 * sin(LP.z * 5.6));
+float ledMatrix = lerp(1.0, lerp(0.62, 1.32, pow(ledGrid, 0.75)), ledAA * 0.72);
+float coreCollim = pow(ndv, 2.2);
+float opticalGain = lerp(0.22, 1.05, coreCollim) * lerp(0.60, 1.12, smoothstep(0.18, 0.90, peakMask)) * lerp(0.75, 1.08, lensSlope) * housingOptic * ledMatrix;
+float compInt = min(totalInt, 2.25) + max(totalInt - 2.25, 0.0) * 0.10;
+float coreMix = pow(ndv, 2.8) * smoothstep(0.45, 0.95, peakMask) * lensSlope;
+float3 deepRubyRim = float3(0.92, 0.0, 0.038);
+float3 brightLedCore = float3(1.00, 0.0, 0.030);
+float3 ledColor = lerp(deepRubyRim, brightLedCore, saturate(coreMix * 0.85 + isRainPulse * 0.35));
 return ledColor * (compInt * opticalGain);
 """,
     )
@@ -748,6 +753,7 @@ return ledColor * (compInt * opticalGain);
     wire(mpc_showroom, emissive, "Showroom")
     wire(norm_ws, emissive, "N")
     wire(cam_vec, emissive, "V")
+    wire(local_pos, emissive, "LP")
 
     output(base_tinted, "BASE_COLOR")
     output(rough, "ROUGHNESS")

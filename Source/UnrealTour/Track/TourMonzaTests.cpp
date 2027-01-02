@@ -6,6 +6,7 @@
 #include "TourTrack.h"
 #include "TourTrackCache.h"
 #include "TourTrackRegistry.h"
+#include "TourTrackSceneryCommon.h"
 #include "../TourRaceRules.h"
 #include "../TourRoute.h"
 #include "../Vehicle/TourVehicleRegistry.h"
@@ -455,6 +456,21 @@ bool FTourMonzaCircuitTest::RunTest(const FString&)
         TestTrue(FString::Printf(TEXT("Monza CloseShadowTrees <= 2200 (got %d)"), CloseShadowTrees), CloseShadowTrees <= 2200);
         TestTrue(FString::Printf(TEXT("Monza TotalGrass <= 50000 (got %d)"), TotalGrass), TotalGrass <= 50000);
         TestTrue(FString::Printf(TEXT("Monza CanopyReflProxies in (0..60] (got %d)"), ReflProxies), ReflProxies > 0 && ReflProxies <= 60);
+
+        // Item 669: Automated horizontal OBB footprint clearance regression test across all Monza foliage & skyline ISMs.
+        {
+            const FFoliageClearanceAuditResult FoliageAudit = AuditTrackFoliageClearance(*Track, *Survey, 0.0);
+            AddInfo(FString::Printf(
+                TEXT("Monza foliage/skyline OBB clearance audit: comps=%d instances=%d worstClear=%.2f m (%s) violations=%d"),
+                FoliageAudit.ComponentsChecked, FoliageAudit.InstancesChecked,
+                FoliageAudit.WorstClearanceCm * 0.01, *FoliageAudit.WorstMeshName, FoliageAudit.ViolationCount));
+            TestTrue(TEXT("Monza foliage clearance audit inspected >= 5 ISM components"), FoliageAudit.ComponentsChecked >= 5);
+            TestTrue(TEXT("Monza foliage clearance audit inspected >= 500 instances"), FoliageAudit.InstancesChecked >= 500);
+            TestEqual(FString::Printf(TEXT("Monza ZERO foliage/skyline OBB intrusions inside Survey.Wall (first: %s#%d @ s=%.1fm clear=%.2fm)"),
+                *FoliageAudit.FirstViolation.MeshName, FoliageAudit.FirstViolation.InstanceIndex,
+                FoliageAudit.FirstViolation.NearestStationM, FoliageAudit.FirstViolation.MinClearanceCm * 0.01),
+                FoliageAudit.ViolationCount, 0);
+        }
 
         // Full-lap Vehicle Box Sweep (IntrusionHits == 0)
         {

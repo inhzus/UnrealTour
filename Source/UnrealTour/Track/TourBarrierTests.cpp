@@ -404,6 +404,22 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
     TestEqual(FString::Printf(TEXT("Zero racing-line barrier/prop intrusions (%s)"), *FirstIntrusion),
               IntrusionHits, 0);
 
+    // Item 669: Automated horizontal OBB footprint clearance regression test across all Silverstone foliage & skyline ISMs.
+    {
+        const TSharedRef<const FTourCircuitSurvey> Survey = Track->GetSurvey();
+        const FFoliageClearanceAuditResult FoliageAudit = AuditTrackFoliageClearance(*Track, *Survey, 0.0);
+        AddInfo(FString::Printf(
+            TEXT("Silverstone foliage/skyline OBB clearance audit: comps=%d instances=%d worstClear=%.2f m (%s) violations=%d"),
+            FoliageAudit.ComponentsChecked, FoliageAudit.InstancesChecked,
+            FoliageAudit.WorstClearanceCm * 0.01, *FoliageAudit.WorstMeshName, FoliageAudit.ViolationCount));
+        TestTrue(TEXT("Silverstone foliage clearance audit inspected >= 5 ISM components"), FoliageAudit.ComponentsChecked >= 5);
+        TestTrue(TEXT("Silverstone foliage clearance audit inspected >= 500 instances"), FoliageAudit.InstancesChecked >= 500);
+        TestEqual(FString::Printf(TEXT("Silverstone ZERO foliage/skyline OBB intrusions inside Survey.Wall (first: %s#%d @ s=%.1fm clear=%.2fm)"),
+            *FoliageAudit.FirstViolation.MeshName, FoliageAudit.FirstViolation.InstanceIndex,
+            FoliageAudit.FirstViolation.NearestStationM, FoliageAudit.FirstViolation.MinClearanceCm * 0.01),
+            FoliageAudit.ViolationCount, 0);
+    }
+
     // ------------------------------------------------------------------ 4. Turn 1 Abbey pure Chaos tyre-barrier crash test
     {
         const FVector Start = Course.At(AbbeyApproach) + FVector(0, 0, 52.0);

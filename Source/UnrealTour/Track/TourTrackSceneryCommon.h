@@ -11,6 +11,7 @@ class UStaticMesh;
 
 namespace TourCircuit
 {
+struct FCircuitGroundMask;
 
 // ============================================================================
 // Unity-build-safe Fixed-Function Nanite WPO disable distance (cm) &
@@ -61,7 +62,91 @@ namespace TrackSceneryMetrics
     inline constexpr double ArmcoWBeamMaxPitchDeg        = 8.0;
     inline constexpr double HorizonSkirtHalfExtentCm     = 450000.0; // +/- 4.5 km pure-visual horizon extension
     inline constexpr int32  HorizonSkirtRadialRings      = 10;
+    inline constexpr double BarrierWallThicknessCm       = 48.0;     // Guardrail / Armco solid wall thickness outside Survey.Wall
+    inline constexpr double HybridConiferSkylineWallHalfLenCm   = 3200.0; // Fallback unscaled local half-length (X) of SM_HybridSkyline_ConiferWall
+    inline constexpr double HybridConiferSkylineWallHalfDepthCm =  700.0; // Fallback unscaled local half-depth (Y) of SM_HybridSkyline_ConiferWall
+    inline constexpr double HybridGroveFallbackHalfRadiusCm     =  880.0; // Fallback unscaled local XY half-extent of 4-tree SM_HybridGrove_*
+    inline constexpr double HybridConiferFallbackHalfRadiusCm   =  420.0; // Fallback unscaled local XY half-extent of single SM_HybridSpruce_*
+    inline constexpr double SpaSkylineWallMinWallClearanceCm    = 1400.0; // >= 14.0 m clearance outside outer barrier face
+    inline constexpr double SpaHilltopConiferMinWallClearanceCm = 1200.0; // >= 12.0 m clearance outside outer barrier face
 } // namespace TrackSceneryMetrics
+
+/**
+ * Computes tight LOD0 vertex local AABB when available (falling back to UStaticMesh::GetBoundingBox)
+ * so Nanite cluster padding does not inflate footprint clearance checks.
+ */
+UNREALTOUR_API FBox ComputeExactStaticMeshLocalBounds(const UStaticMesh* Asset);
+
+/**
+ * Computes exact signed minimum 2D horizontal clearance (cm) from an oriented 2D footprint
+ * (OBB centered at CenterCm, local +X along YawDeg, half-extents HalfLenCm x HalfDepthCm)
+ * against the ENTIRE closed-loop Survey.Line + Survey.Wall (+ BarrierWallThickCm) envelope
+ * across all non-adjacent track legs.
+ *   > 0.0  : exact minimum Euclidean distance (cm) outside the barrier corridor.
+ *   <= 0.0 : footprint touches or intrudes inside the barrier corridor (negative = intrusion depth).
+ */
+UNREALTOUR_API double ComputeFootprintCorridorClearanceCm(
+    const FTourCircuitSurvey& Survey,
+    const FVector2D& CenterCm,
+    double YawDeg,
+    double HalfLenCm,
+    double HalfDepthCm,
+    double BarrierWallThickCm = TrackSceneryMetrics::BarrierWallThicknessCm,
+    int32* OutNearestRow = nullptr);
+
+/**
+ * Checks whether an oriented 2D footprint (OBB: HalfLenCm x HalfDepthCm at YawDeg) clears
+ * the ENTIRE closed-loop Survey.Line + Survey.Wall envelope across all track legs by at least
+ * MinClearOutsideWallCm, immune to FCircuitGroundMask's 60 m Chamfer saturation and 160 m grid cutoff.
+ * When OptionalMask is provided, also verifies sampled footprint points inside the mask grid do not
+ * overlap marked roads, pit lanes, runoff, gravel, or ground structures.
+ */
+UNREALTOUR_API bool IsFootprintClearOfCircuitCorridor(
+    const FTourCircuitSurvey& Survey,
+    const FVector2D& CenterCm,
+    double YawDeg,
+    double HalfLenCm,
+    double HalfDepthCm,
+    double MinClearOutsideWallCm,
+    const FCircuitGroundMask* OptionalMask = nullptr);
+
+/**
+ * Returns true if MeshName belongs to the vertical foliage / skyline-wall ISM category
+ * (trees, groves, saplings, shrubs, bamboo clusters, hedgerows, skyline tree walls)
+ * that must never intrude inside a circuit's Survey.Wall corridor.
+ */
+UNREALTOUR_API bool IsFoliageOrSkylineWallMeshName(const FString& MeshName);
+
+struct FFoliageClearanceViolation
+{
+    FString MeshName;
+    int32 InstanceIndex = INDEX_NONE;
+    FVector WorldCenterCm = FVector::ZeroVector;
+    double MinClearanceCm = 0.0;
+    int32 NearestRow = INDEX_NONE;
+    double NearestStationM = 0.0;
+};
+
+struct FFoliageClearanceAuditResult
+{
+    int32 ComponentsChecked = 0;
+    int32 InstancesChecked = 0;
+    double WorstClearanceCm = TNumericLimits<double>::Max();
+    FString WorstMeshName;
+    int32 ViolationCount = 0;
+    FFoliageClearanceViolation FirstViolation;
+};
+
+/**
+ * Audits every spawned vertical foliage/tree/grove/sapling/shrub/bamboo/skyline-wall
+ * UInstancedStaticMeshComponent on Track by transforming each instance's local XY bounding box
+ * into world space and computing exact horizontal clearance against the closed-loop Survey.Wall
+ * corridor across all track legs.
+ */
+UNREALTOUR_API FFoliageClearanceAuditResult AuditTrackFoliageClearance(
+    const ATourTrack& Track,
+    const FTourCircuitSurvey& Survey,
+    double MinRequiredClearCm = 0.0);
 
 // ============================================================================
 // Contender A: Track-Hull Signed-Distance Horizon Layout Solver (cm)

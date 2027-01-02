@@ -866,18 +866,40 @@ void BuildSpaScenery(
                     FVector(P2.X, P2.Y, Z2 - 10.0), FVector(CliffRng.FRandRange(1.05, 1.38)));
             }
         }
-        // Left-side upper Raidillon hilltop conifers framing behind Eau Rouge stand (properly seated on TerZ - 55!)
-        for (double StM = 785.0; StM <= 1055.0; StM += 18.0)
+        // Left-side upper Raidillon hilltop conifers framing behind Eau Rouge stand (properly seated on TerZ - 55
+        // and gated through general footprint-aware corridor clearance so zero tree passes bypass clearance checks).
         {
-            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
-            const double Wall = Survey.Wall(Row, 0);
-            for (double OffBack : {3400.0, 4400.0})
+            const UStaticMesh* HilltopSpruceMesh = LoadObject<UStaticMesh>(
+                nullptr, TEXT("/Game/Track/HybridFoliage/SM_HybridSpruce_Tall.SM_HybridSpruce_Tall"));
+            double HilltopSpruceHalfXCm = TrackSceneryMetrics::HybridConiferFallbackHalfRadiusCm;
+            double HilltopSpruceHalfYCm = TrackSceneryMetrics::HybridConiferFallbackHalfRadiusCm;
+            if (HilltopSpruceMesh)
             {
-                const FVector P = SpaRoadOffsetSurface(Survey, Row, -(Wall + OffBack + CliffRng.FRandRange(-240.0, 240.0)), 0.0);
-                const double Z = EvalTerrainZCm(Survey, TerrainEval, P.X, P.Y, P.Z);
-                const double ScZ = CliffRng.FRandRange(1.25, 1.85);
-                MidSpruce.Emplace(FRotator(0.0, CliffRng.FRandRange(0.0, 360.0), 0.0),
-                    FVector(P.X, P.Y, Z - 55.0), FVector(ScZ * 1.08, ScZ * 1.08, ScZ));
+                const FBox B = ComputeExactStaticMeshLocalBounds(HilltopSpruceMesh);
+                HilltopSpruceHalfXCm = FMath::Max(FMath::Abs(B.Min.X), FMath::Abs(B.Max.X));
+                HilltopSpruceHalfYCm = FMath::Max(FMath::Abs(B.Min.Y), FMath::Abs(B.Max.Y));
+            }
+            for (double StM = 785.0; StM <= 1055.0; StM += 18.0)
+            {
+                const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+                const double Wall = Survey.Wall(Row, 0);
+                for (double OffBack : {3400.0, 4400.0})
+                {
+                    const FVector P = SpaRoadOffsetSurface(Survey, Row, -(Wall + OffBack + CliffRng.FRandRange(-240.0, 240.0)), 0.0);
+                    const double Z = EvalTerrainZCm(Survey, TerrainEval, P.X, P.Y, P.Z);
+                    const double ScZ = CliffRng.FRandRange(1.25, 1.85);
+                    const double ScXY = ScZ * 1.08;
+                    const double TreeYaw = CliffRng.FRandRange(0.0, 360.0);
+                    if (!IsFootprintClearOfCircuitCorridor(
+                            Survey, FVector2D(P.X, P.Y), TreeYaw,
+                            HilltopSpruceHalfXCm * ScXY, HilltopSpruceHalfYCm * ScXY,
+                            TrackSceneryMetrics::SpaHilltopConiferMinWallClearanceCm, &SpaMask))
+                    {
+                        continue;
+                    }
+                    MidSpruce.Emplace(FRotator(0.0, TreeYaw, 0.0),
+                        FVector(P.X, P.Y, Z - 55.0), FVector(ScXY, ScXY, ScZ));
+                }
             }
         }
 
@@ -1307,8 +1329,36 @@ void BuildSpaScenery(
         }
 
         // Track 1.1 Wave 1: Kemmel Crest, Les Combes & Blanchimont Skyline Horizon Sealing
-        // Adds zero-shadow FarClusters (seated strictly on TerZ - 55 so FloatingTrees == 0) + FarTreeWall ridge line!
+        // Adds zero-shadow FarClusters (seated strictly on TerZ - 55 so FloatingTrees == 0) + footprint-gated ridge walls!
         {
+            const UStaticMesh* SkylineWallMesh = LoadObject<UStaticMesh>(
+                nullptr, TEXT("/Game/Track/HybridFoliage/SM_HybridSkyline_ConiferWall.SM_HybridSkyline_ConiferWall"));
+            double SkylineWallHalfXCm = TrackSceneryMetrics::HybridConiferSkylineWallHalfLenCm;
+            double SkylineWallHalfYCm = TrackSceneryMetrics::HybridConiferSkylineWallHalfDepthCm;
+            if (SkylineWallMesh)
+            {
+                const FBox B = ComputeExactStaticMeshLocalBounds(SkylineWallMesh);
+                SkylineWallHalfXCm = FMath::Max(FMath::Abs(B.Min.X), FMath::Abs(B.Max.X));
+                SkylineWallHalfYCm = FMath::Max(FMath::Abs(B.Min.Y), FMath::Abs(B.Max.Y));
+            }
+
+            const UStaticMesh* FarGroveMesh = LoadObject<UStaticMesh>(
+                nullptr, TEXT("/Game/Track/HybridFoliage/SM_HybridGrove_Spruce.SM_HybridGrove_Spruce"));
+            double FarGroveHalfXCm = TrackSceneryMetrics::HybridGroveFallbackHalfRadiusCm;
+            double FarGroveHalfYCm = TrackSceneryMetrics::HybridGroveFallbackHalfRadiusCm;
+            if (FarGroveMesh)
+            {
+                const FBox B = ComputeExactStaticMeshLocalBounds(FarGroveMesh);
+                FarGroveHalfXCm = FMath::Max(FMath::Abs(B.Min.X), FMath::Abs(B.Max.X));
+                FarGroveHalfYCm = FMath::Max(FMath::Abs(B.Min.Y), FMath::Abs(B.Max.Y));
+            }
+
+            constexpr double SkyWallScaleX = 1.30;
+            constexpr double SkyWallScaleY = 1.15;
+            constexpr double SkyWallScaleZ = 1.32;
+            const double ScaledSkyWallHalfXCm = SkylineWallHalfXCm * SkyWallScaleX;
+            const double ScaledSkyWallHalfYCm = SkylineWallHalfYCm * SkyWallScaleY;
+
             struct FSpaSkylineSpan { double StartM, EndM; int32 Side; double OffM; };
             static constexpr FSpaSkylineSpan SkySpans[] = {
                 {1780.0, 2480.0, -1, 145.0}, // Kemmel crest & Les Combes outer left horizon
@@ -1330,19 +1380,44 @@ void BuildSpaScenery(
                     const FVector P = Survey.Line[Row] + Right * (double(S.Side) * OffCm);
                     if (!IsClearForTree(P.X, P.Y, 18.0, 14.0)) continue;
                     const double TerZ = EvalTerrainZCm(Survey, TerrainEval, P.X, P.Y, P.Z);
-                    // Dense 4-tree Ardennes conifer cluster on ridge (strictly TerZ - 55.0)
+                    // Dense 4-tree Ardennes conifer cluster on ridge (strictly TerZ - 55.0), footprint-gated across all track legs.
                     const double Sc = Rng.FRandRange(1.45, 1.95);
-                    FarClusters.Emplace(FRotator(0.0, Rng.FRandRange(0.0, 360.0), 0.0),
-                        FVector(P.X, P.Y, TerZ - 55.0), FVector(Sc * 1.15, Sc * 1.15, Sc));
-                    // Track 1.2: SM_ArchKit_Skyline_FarTreeWall is 56 m * 1.35 = 75.6 m wide; placing every
-                    // 52 m (stride 2) + span tail preserves ~23.6 m overlap per segment (zero horizon gaps)
-                    // while removing redundant 3x wall overdraw in NaniteVisBuffer.
+                    const double ClusterScXY = Sc * 1.15;
+                    const double ClusterYaw = Rng.FRandRange(0.0, 360.0);
+                    if (IsFootprintClearOfCircuitCorridor(
+                            Survey, FVector2D(P.X, P.Y), ClusterYaw,
+                            FarGroveHalfXCm * ClusterScXY, FarGroveHalfYCm * ClusterScXY,
+                            TrackSceneryMetrics::SpaSkylineWallMinWallClearanceCm, &SpaMask))
+                    {
+                        FarClusters.Emplace(FRotator(0.0, ClusterYaw, 0.0),
+                            FVector(P.X, P.Y, TerZ - 55.0), FVector(ClusterScXY, ClusterScXY, Sc));
+                    }
+                    // Track 1.2 + Item 669: Gate EVERY retained SM_HybridSkyline_ConiferWall through exact OBB
+                    // footprint clearance across the entire closed-loop circuit (preventing non-adjacent leg
+                    // foldback intrusions such as Malmedy -> Speaker's Corner T9) and ForestExclusions.
                     if ((WallStepIdx % 2) == 0 || StM + 26.0 > S.EndM)
                     {
                         const FVector WPos = Survey.Line[Row] + Right * (double(S.Side) * (OffCm + 5500.0));
-                        const double WZ = EvalTerrainZCm(Survey, TerrainEval, WPos.X, WPos.Y, TerZ);
-                        HybridConiferSkylineWalls.Emplace(FRotator(0.0, Fwd.Rotation().Yaw, 0.0),
-                            FVector(WPos.X, WPos.Y, WZ - 110.0), FVector(1.30, 1.15, 1.32));
+                        const double WallYaw = Fwd.Rotation().Yaw;
+                        bool bWallExcluded = false;
+                        for (const FSpaExclusionBox& E : ForestExclusions)
+                        {
+                            const double D2 = FMath::Square(WPos.X - E.CenterCm.X) + FMath::Square(WPos.Y - E.CenterCm.Y);
+                            if (D2 < FMath::Square(E.RadiusCm + ScaledSkyWallHalfYCm))
+                            {
+                                bWallExcluded = true;
+                                break;
+                            }
+                        }
+                        if (!bWallExcluded && IsFootprintClearOfCircuitCorridor(
+                                Survey, FVector2D(WPos.X, WPos.Y), WallYaw,
+                                ScaledSkyWallHalfXCm, ScaledSkyWallHalfYCm,
+                                TrackSceneryMetrics::SpaSkylineWallMinWallClearanceCm, &SpaMask))
+                        {
+                            const double WZ = EvalTerrainZCm(Survey, TerrainEval, WPos.X, WPos.Y, TerZ);
+                            HybridConiferSkylineWalls.Emplace(FRotator(0.0, WallYaw, 0.0),
+                                FVector(WPos.X, WPos.Y, WZ - 110.0), FVector(SkyWallScaleX, SkyWallScaleY, SkyWallScaleZ));
+                        }
                     }
                 }
             }

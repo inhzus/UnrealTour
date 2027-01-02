@@ -461,6 +461,8 @@ namespace
             {TEXT("01-lasource"),     280.0,  -22.0, 17.0,   4200.0, 68.f, false},
             {TEXT("02-eaurouge"),     835.0,   -8.0, 13.0,   5200.0, 70.f, false},
             {TEXT("03-kemmel"),      1580.0,  -12.0, 14.0,   4800.0, 68.f, false},
+            {TEXT("03b-speakers-entry"), 3142.0, -4.0,  7.5, 2600.0, 66.f, false},
+            {TEXT("03c-speakers-exit"),  3268.0, -3.0,  7.5, 3000.0, 68.f, false},
             {TEXT("04-pouhon"),      3720.0,  -16.0, 20.0,   5800.0, 72.f, false},
             {TEXT("05-stavelot"),    4850.0,  -18.0, 18.0,   5000.0, 70.f, false},
             {TEXT("06-blanchimont"), 6020.0,  -12.0, 18.0,   5200.0, 72.f, false},

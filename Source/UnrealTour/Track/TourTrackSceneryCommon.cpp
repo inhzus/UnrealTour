@@ -1,9 +1,11 @@
 #include "TourTrackSceneryCommon.h"
+#include "TourCircuitBuilderCommon.h"
 #include "TourTrack.h"
 #include "TourTrackLiveSignals.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "StaticMeshResources.h"
 
 namespace TourCircuit
 {
@@ -1056,5 +1058,641 @@ FVector2D ResolveClearedHorizonPointCm(
 }
 
 } // namespace TourHorizonLayout
+
+// ============================================================================
+// General Footprint-Aware Circuit Corridor Clearance & 4-Circuit Foliage Audit
+// ============================================================================
+namespace
+{
+double PointToAabbDistSq2D(const FVector2D& P, double Hx, double Hy)
+{
+    const double Dx = FMath::Max(0.0, FMath::Abs(P.X) - Hx);
+    const double Dy = FMath::Max(0.0, FMath::Abs(P.Y) - Hy);
+    return Dx * Dx + Dy * Dy;
+}
+
+double PointToSegDistSq2D(const FVector2D& P, const FVector2D& A, const FVector2D& B)
+{
+    const FVector2D D = B - A;
+    const double LenSq = D.SizeSquared();
+    if (LenSq <= 1e-12)
+    {
+        return (P - A).SizeSquared();
+    }
+    const double T = FMath::Clamp(FVector2D::DotProduct(P - A, D) / LenSq, 0.0, 1.0);
+    return (P - (A + D * T)).SizeSquared();
+}
+
+double SegmentToAabbDistSq2D(
+    const FVector2D& A,
+    const FVector2D& B,
+    double Hx,
+    double Hy,
+    bool& bOutIntersects,
+    double& OutT0,
+    double& OutT1)
+{
+    const FVector2D D = B - A;
+    double TMin = 0.0;
+    double TMax = 1.0;
+
+    auto ClipAxis = [&](double Orig, double Dir, double HalfExt) -> bool
+    {
+        if (FMath::Abs(Dir) <= 1e-12)
+        {
+            return (Orig >= -HalfExt && Orig <= HalfExt);
+        }
+        double T0 = (-HalfExt - Orig) / Dir;
+        double T1 = ( HalfExt - Orig) / Dir;
+        if (T0 > T1)
+        {
+            Swap(T0, T1);
+        }
+        TMin = FMath::Max(TMin, T0);
+        TMax = FMath::Min(TMax, T1);
+        return TMin <= TMax;
+    };
+
+    if (ClipAxis(A.X, D.X, Hx) && ClipAxis(A.Y, D.Y, Hy))
+    {
+        bOutIntersects = true;
+        OutT0 = TMin;
+        OutT1 = TMax;
+        return 0.0;
+    }
+
+    bOutIntersects = false;
+    OutT0 = 0.0;
+    OutT1 = 0.0;
+
+    double BestD2 = FMath::Min(PointToAabbDistSq2D(A, Hx, Hy), PointToAabbDistSq2D(B, Hx, Hy));
+    BestD2 = FMath::Min(BestD2, PointToSegDistSq2D(FVector2D(-Hx, -Hy), A, B));
+    BestD2 = FMath::Min(BestD2, PointToSegDistSq2D(FVector2D( Hx, -Hy), A, B));
+    BestD2 = FMath::Min(BestD2, PointToSegDistSq2D(FVector2D( Hx,  Hy), A, B));
+    BestD2 = FMath::Min(BestD2, PointToSegDistSq2D(FVector2D(-Hx,  Hy), A, B));
+    return BestD2;
+}
+
+bool PointInTriangle2D(const FVector2D& P, const FVector2D& A, const FVector2D& B, const FVector2D& C)
+{
+    auto Cross2D = [](const FVector2D& U, const FVector2D& V) -> double
+    {
+        return U.X * V.Y - U.Y * V.X;
+    };
+    const double Area2 = Cross2D(B - A, C - A);
+    if (FMath::Abs(Area2) <= 1e-3)
+    {
+        return false;
+    }
+    const double C0 = Cross2D(B - A, P - A);
+    const double C1 = Cross2D(C - B, P - B);
+    const double C2 = Cross2D(A - C, P - C);
+    const bool bHasNeg = (C0 < 0.0) || (C1 < 0.0) || (C2 < 0.0);
+    const bool bHasPos = (C0 > 0.0) || (C1 > 0.0) || (C2 > 0.0);
+    return !(bHasNeg && bHasPos);
+}
+
+void EvaluateCorridorQuadClearanceCm(
+    int32 RowI,
+    const FVector2D& PtI,
+    const FVector2D& PtJ,
+    const FVector2D& RightI,
+    const FVector2D& RightJ,
+    double WallLI,
+    double WallRI,
+    double WallLJ,
+    double WallRJ,
+    const FVector2D& AI,
+    const FVector2D& BI,
+    const FVector2D& AJ,
+    const FVector2D& BJ,
+    const FVector2D& CenterCm,
+    const FVector2D& AxisU,
+    const FVector2D& AxisV,
+    double Hx,
+    double Hy,
+    const FVector2D (&WorldCorners)[4],
+    double& InOutBestClearanceCm,
+    int32& InOutBestRow)
+{
+    auto ToLocal = [&](const FVector2D& Pt) -> FVector2D
+    {
+        const FVector2D Rel = Pt - CenterCm;
+        return FVector2D(FVector2D::DotProduct(Rel, AxisU), FVector2D::DotProduct(Rel, AxisV));
+    };
+
+    const FVector2D aI = ToLocal(AI);
+    const FVector2D bI = ToLocal(BI);
+    const FVector2D aJ = ToLocal(AJ);
+    const FVector2D bJ = ToLocal(BJ);
+
+    bool bCrossHit = false, bLeftHit = false, bRightHit = false;
+    double CrossT0 = 0.0, CrossT1 = 0.0;
+    double LeftT0 = 0.0, LeftT1 = 0.0;
+    double RightT0 = 0.0, RightT1 = 0.0;
+
+    const double CrossD2 = SegmentToAabbDistSq2D(aI, bI, Hx, Hy, bCrossHit, CrossT0, CrossT1);
+    const double LeftD2  = SegmentToAabbDistSq2D(aI, aJ, Hx, Hy, bLeftHit,  LeftT0,  LeftT1);
+    const double RightD2 = SegmentToAabbDistSq2D(bI, bJ, Hx, Hy, bRightHit, RightT0, RightT1);
+
+    if (bCrossHit)
+    {
+        const double TDeep = FMath::Clamp(0.5, CrossT0, CrossT1);
+        const double Depth = -FMath::Min(TDeep, 1.0 - TDeep) * (WallLI + WallRI);
+        if (Depth < InOutBestClearanceCm)
+        {
+            InOutBestClearanceCm = Depth;
+            InOutBestRow = RowI;
+        }
+    }
+    if (bLeftHit && bRightHit)
+    {
+        const double MidDepth = -0.5 * FMath::Min(WallLI + WallRI, WallLJ + WallRJ);
+        if (MidDepth < InOutBestClearanceCm)
+        {
+            InOutBestClearanceCm = MidDepth;
+            InOutBestRow = RowI;
+        }
+    }
+    else if (bLeftHit || bRightHit)
+    {
+        if (0.0 < InOutBestClearanceCm)
+        {
+            InOutBestClearanceCm = 0.0;
+            InOutBestRow = RowI;
+        }
+    }
+
+    // Check whether OBB center or any of its 4 corners lies inside the corridor quad (AI, BI, BJ, AJ).
+    const FVector2D Seg = PtJ - PtI;
+    const double SegLenSq = Seg.SizeSquared();
+    auto TestPointInsideQuad = [&](const FVector2D& Q)
+    {
+        if (PointInTriangle2D(Q, AI, BI, BJ) || PointInTriangle2D(Q, AI, BJ, AJ))
+        {
+            const double Alpha = (SegLenSq > 1e-6)
+                ? FMath::Clamp(FVector2D::DotProduct(Q - PtI, Seg) / SegLenSq, 0.0, 1.0)
+                : 0.0;
+            const FVector2D PMid = FMath::Lerp(PtI, PtJ, Alpha);
+            FVector2D RMid = FMath::Lerp(RightI, RightJ, Alpha);
+            const double RLen = RMid.Size();
+            RMid = (RLen > 1e-6) ? (RMid / RLen) : RightI;
+            const double Lat = FVector2D::DotProduct(Q - PMid, RMid);
+            const double WL = FMath::Lerp(WallLI, WallLJ, Alpha);
+            const double WR = FMath::Lerp(WallRI, WallRJ, Alpha);
+            const double Depth = FMath::Min(0.0, (Lat >= 0.0) ? (Lat - WR) : ((-Lat) - WL));
+            if (Depth < InOutBestClearanceCm)
+            {
+                InOutBestClearanceCm = Depth;
+                InOutBestRow = RowI;
+            }
+        }
+    };
+    TestPointInsideQuad(CenterCm);
+    for (int32 K = 0; K < 4; ++K)
+    {
+        TestPointInsideQuad(WorldCorners[K]);
+    }
+
+    if (InOutBestClearanceCm > 0.0)
+    {
+        const double MinEdgeD2 = FMath::Min3(CrossD2, LeftD2, RightD2);
+        const double EdgeDist = FMath::Sqrt(MinEdgeD2);
+        if (EdgeDist < InOutBestClearanceCm)
+        {
+            InOutBestClearanceCm = EdgeDist;
+            InOutBestRow = RowI;
+        }
+    }
+}
+
+struct FCircuitCorridorAuditIndex
+{
+    static constexpr int32 ChunkSize = 32;
+
+    int32 N = 0;
+    TArray<FVector2D> Line2D;
+    TArray<FVector2D> Right2D;
+    TArray<double> WallL;
+    TArray<double> WallR;
+    TArray<FVector2D> LeftPt;
+    TArray<FVector2D> RightPt;
+    TArray<FBox2D> ChunkBounds;
+
+    void Build(const FTourCircuitSurvey& Survey, double BarrierWallThickCm)
+    {
+        N = Survey.NumSamples();
+        if (N < 3) return;
+        Line2D.SetNumUninitialized(N);
+        Right2D.SetNumUninitialized(N);
+        WallL.SetNumUninitialized(N);
+        WallR.SetNumUninitialized(N);
+        LeftPt.SetNumUninitialized(N);
+        RightPt.SetNumUninitialized(N);
+
+        for (int32 I = 0; I < N; ++I)
+        {
+            const FVector& P = Survey.Line[I];
+            const FVector Fwd = Survey.Along2D(I);
+            const FVector2D R(-Fwd.Y, Fwd.X);
+            const double WL = Survey.Wall(I, 0) + BarrierWallThickCm;
+            const double WR = Survey.Wall(I, 1) + BarrierWallThickCm;
+            Line2D[I] = FVector2D(P.X, P.Y);
+            Right2D[I] = R;
+            WallL[I] = WL;
+            WallR[I] = WR;
+            LeftPt[I] = Line2D[I] - R * WL;
+            RightPt[I] = Line2D[I] + R * WR;
+        }
+
+        const int32 NumChunks = (N + ChunkSize - 1) / ChunkSize;
+        ChunkBounds.SetNum(NumChunks);
+        for (int32 C = 0; C < NumChunks; ++C)
+        {
+            FBox2D Box(ForceInit);
+            const int32 Start = C * ChunkSize;
+            const int32 End = FMath::Min(N, Start + ChunkSize);
+            for (int32 I = Start; I < End; ++I)
+            {
+                const int32 J = (I + 1) % N;
+                Box += LeftPt[I];
+                Box += RightPt[I];
+                Box += LeftPt[J];
+                Box += RightPt[J];
+            }
+            ChunkBounds[C] = Box;
+        }
+    }
+
+    double QueryClearanceCm(
+        const FVector2D& CenterCm,
+        const FVector2D& AxisU,
+        const FVector2D& AxisV,
+        double Hx,
+        double Hy,
+        int32* OutNearestRow) const
+    {
+        if (N < 3)
+        {
+            if (OutNearestRow) *OutNearestRow = INDEX_NONE;
+            return TNumericLimits<double>::Max();
+        }
+
+        const FVector2D WorldCorners[4] = {
+            CenterCm + AxisU * Hx + AxisV * Hy,
+            CenterCm - AxisU * Hx + AxisV * Hy,
+            CenterCm - AxisU * Hx - AxisV * Hy,
+            CenterCm + AxisU * Hx - AxisV * Hy,
+        };
+
+        FBox2D ObbBox(ForceInit);
+        for (int32 K = 0; K < 4; ++K)
+        {
+            ObbBox += WorldCorners[K];
+        }
+
+        double BestClearanceCm = TNumericLimits<double>::Max();
+        int32 BestRow = INDEX_NONE;
+
+        auto BoxToBoxMinDistCm = [](const FBox2D& A, const FBox2D& B) -> double
+        {
+            const double Dx = FMath::Max(0.0, FMath::Max(A.Min.X - B.Max.X, B.Min.X - A.Max.X));
+            const double Dy = FMath::Max(0.0, FMath::Max(A.Min.Y - B.Max.Y, B.Min.Y - A.Max.Y));
+            return FMath::Sqrt(Dx * Dx + Dy * Dy);
+        };
+
+        const int32 NumChunks = ChunkBounds.Num();
+        for (int32 C = 0; C < NumChunks; ++C)
+        {
+            const double ChunkDist = BoxToBoxMinDistCm(ObbBox, ChunkBounds[C]);
+            if (BestClearanceCm >= 0.0 && ChunkDist > BestClearanceCm)
+            {
+                continue;
+            }
+            if (BestClearanceCm < 0.0 && ChunkDist > 0.0)
+            {
+                // Already found an intrusion; only chunks overlapping ObbBox can deepen it.
+                continue;
+            }
+
+            const int32 Start = C * ChunkSize;
+            const int32 End = FMath::Min(N, Start + ChunkSize);
+            for (int32 I = Start; I < End; ++I)
+            {
+                const int32 J = (I + 1) % N;
+                EvaluateCorridorQuadClearanceCm(
+                    I,
+                    Line2D[I], Line2D[J],
+                    Right2D[I], Right2D[J],
+                    WallL[I], WallR[I], WallL[J], WallR[J],
+                    LeftPt[I], RightPt[I], LeftPt[J], RightPt[J],
+                    CenterCm, AxisU, AxisV, Hx, Hy, WorldCorners,
+                    BestClearanceCm, BestRow);
+            }
+        }
+
+        if (OutNearestRow)
+        {
+            *OutNearestRow = BestRow;
+        }
+        return BestClearanceCm;
+    }
+};
+} // namespace
+
+FBox ComputeExactStaticMeshLocalBounds(const UStaticMesh* Asset)
+{
+    if (!Asset)
+    {
+        return FBox(FVector(-150.0, -150.0, 0.0), FVector(150.0, 150.0, 300.0));
+    }
+    if (const FStaticMeshRenderData* RenderData = Asset->GetRenderData())
+    {
+        if (!RenderData->LODResources.IsEmpty())
+        {
+            const FPositionVertexBuffer& PosVB = RenderData->LODResources[0].VertexBuffers.PositionVertexBuffer;
+            const uint32 NumVerts = PosVB.GetNumVertices();
+            if (NumVerts > 0)
+            {
+                FBox TightBounds(ForceInit);
+                for (uint32 V = 0; V < NumVerts; ++V)
+                {
+                    TightBounds += FVector(PosVB.VertexPosition(V));
+                }
+                if (TightBounds.IsValid)
+                {
+                    return TightBounds;
+                }
+            }
+        }
+    }
+    return Asset->GetBoundingBox();
+}
+
+double ComputeFootprintCorridorClearanceCm(
+    const FTourCircuitSurvey& Survey,
+    const FVector2D& CenterCm,
+    double YawDeg,
+    double HalfLenCm,
+    double HalfDepthCm,
+    double BarrierWallThickCm,
+    int32* OutNearestRow)
+{
+    const int32 N = Survey.NumSamples();
+    if (N < 3)
+    {
+        if (OutNearestRow) *OutNearestRow = INDEX_NONE;
+        return TNumericLimits<double>::Max();
+    }
+
+    const double Hx = FMath::Max(0.0, HalfLenCm);
+    const double Hy = FMath::Max(0.0, HalfDepthCm);
+    const double ObbRadius = FMath::Sqrt(Hx * Hx + Hy * Hy);
+    const double YawRad = FMath::DegreesToRadians(YawDeg);
+    const FVector2D AxisU(FMath::Cos(YawRad), FMath::Sin(YawRad));
+    const FVector2D AxisV(-AxisU.Y, AxisU.X);
+    const FVector2D WorldCorners[4] = {
+        CenterCm + AxisU * Hx + AxisV * Hy,
+        CenterCm - AxisU * Hx + AxisV * Hy,
+        CenterCm - AxisU * Hx - AxisV * Hy,
+        CenterCm + AxisU * Hx - AxisV * Hy,
+    };
+
+    const double SpacingMargin = FMath::Max(Survey.SpacingCm * 1.5, 400.0);
+    double BestClearanceCm = TNumericLimits<double>::Max();
+    int32 BestRow = INDEX_NONE;
+
+    for (int32 I = 0; I < N; ++I)
+    {
+        const int32 J = (I + 1) % N;
+        const FVector2D PtI(Survey.Line[I].X, Survey.Line[I].Y);
+        const double MaxWall = FMath::Max(
+            FMath::Max(Survey.Wall(I, 0), Survey.Wall(I, 1)),
+            FMath::Max(Survey.Wall(J, 0), Survey.Wall(J, 1))) + BarrierWallThickCm;
+
+        if (BestClearanceCm < 1.0e8)
+        {
+            const double SearchLimit = MaxWall + SpacingMargin + ObbRadius + FMath::Max(0.0, BestClearanceCm);
+            const double Dx = PtI.X - CenterCm.X;
+            const double Dy = PtI.Y - CenterCm.Y;
+            if (Dx * Dx + Dy * Dy > SearchLimit * SearchLimit)
+            {
+                continue;
+            }
+        }
+
+        const FVector2D PtJ(Survey.Line[J].X, Survey.Line[J].Y);
+        const FVector FwdI = Survey.Along2D(I);
+        const FVector FwdJ = Survey.Along2D(J);
+        const FVector2D RightI(-FwdI.Y, FwdI.X);
+        const FVector2D RightJ(-FwdJ.Y, FwdJ.X);
+
+        const double WallLI = Survey.Wall(I, 0) + BarrierWallThickCm;
+        const double WallRI = Survey.Wall(I, 1) + BarrierWallThickCm;
+        const double WallLJ = Survey.Wall(J, 0) + BarrierWallThickCm;
+        const double WallRJ = Survey.Wall(J, 1) + BarrierWallThickCm;
+
+        const FVector2D AI = PtI - RightI * WallLI;
+        const FVector2D BI = PtI + RightI * WallRI;
+        const FVector2D AJ = PtJ - RightJ * WallLJ;
+        const FVector2D BJ = PtJ + RightJ * WallRJ;
+
+        EvaluateCorridorQuadClearanceCm(
+            I, PtI, PtJ, RightI, RightJ,
+            WallLI, WallRI, WallLJ, WallRJ,
+            AI, BI, AJ, BJ,
+            CenterCm, AxisU, AxisV, Hx, Hy, WorldCorners,
+            BestClearanceCm, BestRow);
+    }
+
+    if (OutNearestRow)
+    {
+        *OutNearestRow = BestRow;
+    }
+    return BestClearanceCm;
+}
+
+bool IsFootprintClearOfCircuitCorridor(
+    const FTourCircuitSurvey& Survey,
+    const FVector2D& CenterCm,
+    double YawDeg,
+    double HalfLenCm,
+    double HalfDepthCm,
+    double MinClearOutsideWallCm,
+    const FCircuitGroundMask* OptionalMask)
+{
+    const double ClearReqCm = FMath::Max(0.0, MinClearOutsideWallCm);
+    const double ClearanceCm = ComputeFootprintCorridorClearanceCm(
+        Survey, CenterCm, YawDeg, HalfLenCm, HalfDepthCm,
+        TrackSceneryMetrics::BarrierWallThicknessCm, nullptr);
+    if (ClearanceCm < ClearReqCm)
+    {
+        return false;
+    }
+
+    if (OptionalMask && OptionalMask->bBuilt)
+    {
+        const double Hx = FMath::Max(0.0, HalfLenCm);
+        const double Hy = FMath::Max(0.0, HalfDepthCm);
+        const double YawRad = FMath::DegreesToRadians(YawDeg);
+        const FVector2D AxisU(FMath::Cos(YawRad), FMath::Sin(YawRad));
+        const FVector2D AxisV(-AxisU.Y, AxisU.X);
+
+        constexpr double SamplePitchCm = 400.0;
+        const int32 Nx = (Hx > 1.0) ? FMath::Max(2, FMath::CeilToInt((2.0 * Hx) / SamplePitchCm) + 1) : 1;
+        const int32 Ny = (Hy > 1.0) ? FMath::Max(2, FMath::CeilToInt((2.0 * Hy) / SamplePitchCm) + 1) : 1;
+        // Guard against FCircuitGroundMask's 60 m Chamfer saturation cap (55 m conservative ceiling).
+        const double MaskBarrierReqM = FMath::Min(ClearReqCm * 0.01, 55.0);
+
+        for (int32 Iy = 0; Iy < Ny; ++Iy)
+        {
+            const double Ly = (Ny == 1) ? 0.0 : FMath::Lerp(-Hy, Hy, double(Iy) / double(Ny - 1));
+            for (int32 Ix = 0; Ix < Nx; ++Ix)
+            {
+                const double Lx = (Nx == 1) ? 0.0 : FMath::Lerp(-Hx, Hx, double(Ix) / double(Nx - 1));
+                const FVector2D Pt = CenterCm + AxisU * Lx + AxisV * Ly;
+                if (Pt.X < OptionalMask->MinX || Pt.X > OptionalMask->MaxX ||
+                    Pt.Y < OptionalMask->MinY || Pt.Y > OptionalMask->MaxY)
+                {
+                    continue;
+                }
+                if (OptionalMask->SampleFlags(Pt.X, Pt.Y) != 0u)
+                {
+                    return false;
+                }
+                if (MaskBarrierReqM > 0.0 && double(OptionalMask->BarrierDistM(Pt.X, Pt.Y)) < MaskBarrierReqM)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+bool IsFoliageOrSkylineWallMeshName(const FString& MeshName)
+{
+    if (MeshName.IsEmpty())
+    {
+        return false;
+    }
+    // Exclude 360-deg hollow horizon amphitheater rings (world-centered) and RT-only canopy reflection proxies.
+    if (MeshName.Contains(TEXT("VistaRing"), ESearchCase::IgnoreCase) ||
+        MeshName.Contains(TEXT("ReflProxy"), ESearchCase::IgnoreCase))
+    {
+        return false;
+    }
+    if (MeshName.StartsWith(TEXT("SM_Hybrid")) ||
+        MeshName.StartsWith(TEXT("SM_Botanical")) ||
+        MeshName.StartsWith(TEXT("SM_FarCrown_")) ||
+        MeshName == TEXT("SM_SpaArdennesSpruce") ||
+        MeshName == TEXT("SM_SpaArdennesPine") ||
+        MeshName == TEXT("SM_ArchKit_Suzuka_BambooCluster") ||
+        MeshName == TEXT("SM_ArchKit_Skyline_FarTreeWall") ||
+        MeshName == TEXT("SM_ArchKit_Skyline_BroadleafTreeWall") ||
+        MeshName == TEXT("SM_HedgerowStrip"))
+    {
+        return true;
+    }
+    return false;
+}
+
+FFoliageClearanceAuditResult AuditTrackFoliageClearance(
+    const ATourTrack& Track,
+    const FTourCircuitSurvey& Survey,
+    double MinRequiredClearCm)
+{
+    FFoliageClearanceAuditResult Result;
+    FCircuitCorridorAuditIndex Corridor;
+    // Audit against exact Survey.Wall (0 cm barrier-thickness pad) so any intrusion onto carriageway,
+    // runoff, or inside the barrier line immediately registers as < 0 cm.
+    Corridor.Build(Survey, 0.0);
+    if (Corridor.N < 3)
+    {
+        return Result;
+    }
+
+    TArray<UInstancedStaticMeshComponent*> ISMs;
+    Track.GetComponents(ISMs);
+
+    for (const UInstancedStaticMeshComponent* ISM : ISMs)
+    {
+        if (!ISM || !ISM->GetStaticMesh() || !ISM->bRenderInMainPass)
+        {
+            continue;
+        }
+        const UStaticMesh* Mesh = ISM->GetStaticMesh();
+        const FString MeshName = Mesh->GetName();
+        if (!IsFoliageOrSkylineWallMeshName(MeshName))
+        {
+            continue;
+        }
+
+        const int32 Count = ISM->GetInstanceCount();
+        if (Count <= 0)
+        {
+            continue;
+        }
+
+        ++Result.ComponentsChecked;
+        const FBox LocalBox = ComputeExactStaticMeshLocalBounds(Mesh);
+        const FVector LocalCenterXY(
+            0.5 * (LocalBox.Min.X + LocalBox.Max.X),
+            0.5 * (LocalBox.Min.Y + LocalBox.Max.Y),
+            0.0);
+        const double LocalHalfX = 0.5 * (LocalBox.Max.X - LocalBox.Min.X);
+        const double LocalHalfY = 0.5 * (LocalBox.Max.Y - LocalBox.Min.Y);
+
+        for (int32 K = 0; K < Count; ++K)
+        {
+            FTransform Tx;
+            if (!ISM->GetInstanceTransform(K, Tx, true))
+            {
+                continue;
+            }
+            ++Result.InstancesChecked;
+
+            const FVector WorldCenter3D = Tx.TransformPosition(LocalCenterXY);
+            const FVector2D WorldCenter2D(WorldCenter3D.X, WorldCenter3D.Y);
+            const FVector AxisX3 = Tx.TransformVector(FVector::ForwardVector);
+            const FVector AxisY3 = Tx.TransformVector(FVector::RightVector);
+            const FVector2D AxisX2(AxisX3.X, AxisX3.Y);
+            const FVector2D AxisY2(AxisY3.X, AxisY3.Y);
+            const double ScaleX = AxisX2.Size();
+            const double ScaleY = AxisY2.Size();
+            const FVector2D UnitU = (ScaleX > 1e-6) ? (AxisX2 / ScaleX) : FVector2D(1.0, 0.0);
+            const FVector2D UnitV(-UnitU.Y, UnitU.X);
+            const double Hx = ScaleX * LocalHalfX;
+            const double Hy = ScaleY * LocalHalfY;
+
+            int32 NearestRow = INDEX_NONE;
+            const double ClearanceCm = Corridor.QueryClearanceCm(WorldCenter2D, UnitU, UnitV, Hx, Hy, &NearestRow);
+            if (ClearanceCm < Result.WorstClearanceCm)
+            {
+                Result.WorstClearanceCm = ClearanceCm;
+                Result.WorstMeshName = MeshName;
+            }
+            if (ClearanceCm < MinRequiredClearCm)
+            {
+                ++Result.ViolationCount;
+                if (Result.FirstViolation.InstanceIndex == INDEX_NONE)
+                {
+                    Result.FirstViolation.MeshName = MeshName;
+                    Result.FirstViolation.InstanceIndex = K;
+                    Result.FirstViolation.WorldCenterCm = WorldCenter3D;
+                    Result.FirstViolation.MinClearanceCm = ClearanceCm;
+                    Result.FirstViolation.NearestRow = NearestRow;
+                    Result.FirstViolation.NearestStationM =
+                        (NearestRow >= 0 && NearestRow < Survey.StationsCm.Num())
+                        ? (Survey.StationsCm[NearestRow] * 0.01)
+                        : 0.0;
+                }
+            }
+        }
+    }
+
+    return Result;
+}
 
 } // namespace TourCircuit

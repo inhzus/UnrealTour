@@ -4,6 +4,7 @@
 #include "TourTrack.h"
 #include "TourTrackCache.h"
 #include "TourTrackRegistry.h"
+#include "TourTrackSceneryCommon.h"
 #include "../Menu/TourCircuitDiagram.h"
 #include "../TourRaceRules.h"
 #include "../TourRoute.h"
@@ -271,6 +272,19 @@ bool FTourSuzukaCircuitTest::RunTest(const FString&)
             TestEqual(TEXT("Suzuka retired legacy origami SM_ArchKit_Skyline_FarTreeWall"), LegacyOrigamiWalls, 0);
             TestTrue(FString::Printf(TEXT("Suzuka Hybrid C+B trees in (500..7500] (got %d)"), HybridTrees), HybridTrees >= 500 && HybridTrees <= 7500);
             TestTrue(FString::Printf(TEXT("Suzuka HybridSkyline_ConiferWall deployed (%d)"), HybridSkylineWalls), HybridSkylineWalls >= 24);
+
+            // Item 669: Automated horizontal OBB footprint clearance regression test across all Suzuka foliage & skyline ISMs.
+            const FFoliageClearanceAuditResult FoliageAudit = AuditTrackFoliageClearance(*Env.Track, *Survey, 0.0);
+            AddInfo(FString::Printf(
+                TEXT("Suzuka foliage/skyline OBB clearance audit: comps=%d instances=%d worstClear=%.2f m (%s) violations=%d"),
+                FoliageAudit.ComponentsChecked, FoliageAudit.InstancesChecked,
+                FoliageAudit.WorstClearanceCm * 0.01, *FoliageAudit.WorstMeshName, FoliageAudit.ViolationCount));
+            TestTrue(TEXT("Suzuka foliage clearance audit inspected >= 5 ISM components"), FoliageAudit.ComponentsChecked >= 5);
+            TestTrue(TEXT("Suzuka foliage clearance audit inspected >= 500 instances"), FoliageAudit.InstancesChecked >= 500);
+            TestEqual(FString::Printf(TEXT("Suzuka ZERO foliage/skyline OBB intrusions inside Survey.Wall (first: %s#%d @ s=%.1fm clear=%.2fm)"),
+                *FoliageAudit.FirstViolation.MeshName, FoliageAudit.FirstViolation.InstanceIndex,
+                FoliageAudit.FirstViolation.NearestStationM, FoliageAudit.FirstViolation.MinClearanceCm * 0.01),
+                FoliageAudit.ViolationCount, 0);
         }
 
         TourDrive::FRoute Route;

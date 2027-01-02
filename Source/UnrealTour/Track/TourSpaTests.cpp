@@ -3,6 +3,7 @@
 #include "SpaCircuitBuilder.h"
 #include "TourCircuitSurvey.h"
 #include "TourTrackRegistry.h"
+#include "TourTrackSceneryCommon.h"
 #include "../Menu/TourCircuitDiagram.h"
 #include "../TourRoute.h"
 #include "../Vehicle/TourVehicleRegistry.h"
@@ -544,6 +545,50 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
         TestTrue(TEXT("Spa P1 Ardennes 3D conifer forest instanced (>=2000)"), ConiferInstances >= 2000);
         TestEqual(TEXT("Spa P2 ZERO floating Ardennes conifers on sculpted terrain"), FloatingTrees, 0);
         TestEqual(TEXT("Spa P2 ZERO floating Spa BigScreens on sculpted terrain"), FloatingScreens, 0);
+
+        // Item 669: Automated horizontal OBB footprint clearance regression test across all Spa foliage & skyline ISMs
+        // plus direct verification of IsFootprintClearOfCircuitCorridor against the historical T9 foldback failure modes.
+        {
+            const FFoliageClearanceAuditResult FoliageAudit = AuditTrackFoliageClearance(*Track, *Survey, 0.0);
+            AddInfo(FString::Printf(
+                TEXT("Spa foliage/skyline OBB clearance audit: comps=%d instances=%d worstClear=%.2f m (%s) violations=%d"),
+                FoliageAudit.ComponentsChecked, FoliageAudit.InstancesChecked,
+                FoliageAudit.WorstClearanceCm * 0.01, *FoliageAudit.WorstMeshName, FoliageAudit.ViolationCount));
+            TestTrue(TEXT("Spa foliage clearance audit inspected >= 5 ISM components"), FoliageAudit.ComponentsChecked >= 5);
+            TestTrue(TEXT("Spa foliage clearance audit inspected >= 2000 instances"), FoliageAudit.InstancesChecked >= 2000);
+            TestEqual(FString::Printf(TEXT("Spa ZERO foliage/skyline OBB intrusions inside Survey.Wall (first: %s#%d @ s=%.1fm clear=%.2fm)"),
+                *FoliageAudit.FirstViolation.MeshName, FoliageAudit.FirstViolation.InstanceIndex,
+                FoliageAudit.FirstViolation.NearestStationM, FoliageAudit.FirstViolation.MinClearanceCm * 0.01),
+                FoliageAudit.ViolationCount, 0);
+
+            // Prove general helper catches both direct center intrusion (src_s=2336, 2440) and rotated OBB tip
+            // intrusion where center is +16..29 m outside T9's wall (src_s=2492, 2544) on Malmedy -> Speaker's Corner.
+            const double TestWallHalfLenCm = TrackSceneryMetrics::HybridConiferSkylineWallHalfLenCm * 1.30;
+            const double TestWallHalfDepthCm = TrackSceneryMetrics::HybridConiferSkylineWallHalfDepthCm * 1.15;
+            for (double SrcStationM : {2336.0, 2440.0, 2492.0, 2544.0})
+            {
+                const int32 SrcRow = Survey->SampleIndex(SrcStationM * 100.0);
+                const FVector Fwd = Survey->Along2D(SrcRow);
+                const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+                const double WOffCm = Survey->Wall(SrcRow, 1) + 15500.0 + 5500.0;
+                const FVector WPos = Survey->Line[SrcRow] + Right * WOffCm;
+                TestFalse(FString::Printf(TEXT("IsFootprintClearOfCircuitCorridor rejects T9 foldback wall from src_s=%.0fm"), SrcStationM),
+                    IsFootprintClearOfCircuitCorridor(
+                        *Survey, FVector2D(WPos.X, WPos.Y), Fwd.Rotation().Yaw,
+                        TestWallHalfLenCm, TestWallHalfDepthCm,
+                        TrackSceneryMetrics::SpaSkylineWallMinWallClearanceCm, &MaskRef));
+            }
+
+            // Prove immunity to FCircuitGroundMask's 60 m Chamfer saturation and 160 m grid cutoff:
+            // a Band 1 horizon point >= 270 m outside track clears a 100 m (> 60 m) requirement cleanly.
+            const FVector2D Ctr(Survey->BoundsCm.GetCenter().X, Survey->BoundsCm.GetCenter().Y);
+            const FVector2D FarPt = TourHorizonLayout::ResolveClearedHorizonPointCm(
+                *Survey, Ctr, 0.0, TourHorizonLayout::TreelineFrontClearanceCm,
+                TourHorizonLayout::DefaultConiferWallHalfDepthCm);
+            TestTrue(TEXT("IsFootprintClearOfCircuitCorridor clears Band 1 horizon point at 100 m req (>60 m Chamfer cap, >160 m grid cutoff)"),
+                IsFootprintClearOfCircuitCorridor(
+                    *Survey, FarPt, 90.0, TestWallHalfLenCm, TestWallHalfDepthCm, 10000.0, &MaskRef));
+        }
     }
 
     // Verify Spa Stage 3 P0 materials & 2048x2048 GroundMask bindings on live runtime components

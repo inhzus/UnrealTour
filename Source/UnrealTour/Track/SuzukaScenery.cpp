@@ -1259,6 +1259,19 @@ void BuildSuzukaScenery(
             return true;
         };
 
+        constexpr double BroadBeechFallbackHalfExtentCm = 520.0;
+        constexpr double BroadBeechMinWallClearCm = 50.0;
+        const UStaticMesh* BroadBeechMesh = LoadObject<UStaticMesh>(
+            nullptr, TEXT("/Game/Track/HybridFoliage/SM_HybridBeech_Broad.SM_HybridBeech_Broad"));
+        double BroadBeechHalfXCm = BroadBeechFallbackHalfExtentCm;
+        double BroadBeechHalfYCm = BroadBeechFallbackHalfExtentCm;
+        if (BroadBeechMesh)
+        {
+            const FBox B = ComputeExactStaticMeshLocalBounds(BroadBeechMesh);
+            BroadBeechHalfXCm = FMath::Max(FMath::Abs(B.Min.X), FMath::Abs(B.Max.X));
+            BroadBeechHalfYCm = FMath::Max(FMath::Abs(B.Min.Y), FMath::Abs(B.Max.Y));
+        }
+
         auto TryPlantTree = [&](double X, double Y, double HeightCm, bool bCastShadow, bool bTryShrub)
         {
             if (TotalTreeCount >= SuzukaMaxAutumnTrees) return;
@@ -1296,8 +1309,18 @@ void BuildSuzukaScenery(
             {
                 if (SpeciesRoll < 0.16f)
                 {
-                    const FTransform Xf(Rot, Loc, FVector(ScaleXY * 0.96, ScaleXY * 0.96, ScaleZ * 0.90));
+                    const double MapleScaleXY = ScaleXY * 0.96;
+                    const FTransform Xf(Rot, Loc, FVector(MapleScaleXY, MapleScaleXY, ScaleZ * 0.90));
                     const bool bTall = (SpeciesRoll >= 0.08f);
+                    // Gate wide-crowned Momiji maples near track corridors so canopies never overhang Survey.Wall.
+                    if (!bTall && BorderM < 25.0 && !IsFootprintClearOfCircuitCorridor(
+                            Survey, FVector2D(X, Y), Rot.Yaw,
+                            BroadBeechHalfXCm * MapleScaleXY, BroadBeechHalfYCm * MapleScaleXY,
+                            BroadBeechMinWallClearCm, &SuzukaMask))
+                    {
+                        --TotalTreeCount;
+                        return;
+                    }
                     if (bCastShadow) (bTall ? NearMapleTall : NearMaple).Add(Xf);
                     else (bTall ? MidMapleTall : MidMaple).Add(Xf);
                     ++OutStats.AutumnMaples;

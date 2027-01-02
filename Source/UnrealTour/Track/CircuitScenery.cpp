@@ -19,37 +19,6 @@ namespace
 // P1.1-C2: 1 cm disable distance locks static Silverstone Nanite ISMs onto UE's 100% fixed-function raster path.
 constexpr int32 SilverstoneFixedFunctionNaniteWpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm;
 
-// Compute tight vertex AABB from LOD0 PositionVertexBuffer when available so Nanite cluster
-// bounding-box padding never inflates GroundMask footprints or TyreStackCollision radii (0.000 cm parity).
-FBox ComputeExactStaticMeshLocalBounds(const UStaticMesh* Asset)
-{
-    if (!Asset)
-    {
-        return FBox(FVector(-150., -150., 0.), FVector(150., 150., 300.));
-    }
-    if (const FStaticMeshRenderData* RenderData = Asset->GetRenderData())
-    {
-        if (!RenderData->LODResources.IsEmpty())
-        {
-            const FPositionVertexBuffer& PosVB = RenderData->LODResources[0].VertexBuffers.PositionVertexBuffer;
-            const uint32 NumVerts = PosVB.GetNumVertices();
-            if (NumVerts > 0)
-            {
-                FBox TightBounds(ForceInit);
-                for (uint32 V = 0; V < NumVerts; ++V)
-                {
-                    TightBounds += FVector(PosVB.VertexPosition(V));
-                }
-                if (TightBounds.IsValid)
-                {
-                    return TightBounds;
-                }
-            }
-        }
-    }
-    return Asset->GetBoundingBox();
-}
-
 struct FRoadside
 {
     // Wave 2 Hybrid C+B Silverstone UK Parkland Nanite Foliage:

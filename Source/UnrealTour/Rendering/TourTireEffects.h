@@ -10,6 +10,8 @@
 class UTourVfxQuadMeshComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
+class UNiagaraComponent;
+class UNiagaraSystem;
 class ATourDriver;
 
 namespace TourTireEffects
@@ -112,7 +114,9 @@ namespace TourTireEffects
 		inline constexpr const TCHAR* SmokeMaterialPath          = TEXT("/Game/Surface/M_TireSmokePlume.M_TireSmokePlume");
 		inline constexpr const TCHAR* WetSprayMaterialPath       = TEXT("/Game/Rendering/M_TireWetSpray.M_TireWetSpray");
 		inline constexpr const TCHAR* WetSprayNoiseLutPath       = TEXT("/Game/Rendering/T_TireWetSpray_NoiseLUT.T_TireWetSpray_NoiseLUT");
+		inline constexpr const TCHAR* SprayDropletNiagaraPath    = TEXT("/Game/UnrealTour/VFX/NS_TourSprayDropletsGPU.NS_TourSprayDropletsGPU");
 		inline constexpr const TCHAR* UndertraySparksMaterialPath= TEXT("/Game/Surface/M_UndertraySparks.M_UndertraySparks");
+		inline constexpr int32 MaxSprayRearLampCars              = 4; // 4 nearest active cars for live 3D analytical ruby scatter & GPU droplets
 
 		// Visuals 3.1B: Physically gated dry-tarmac FIA GT3 titanium undertray bottoming sparks (1 DC when active, 0 when idle).
 		inline constexpr int32 MaxSparkStreaks         = 128;
@@ -159,6 +163,31 @@ namespace TourTireEffects
 		float VortexRadiusScale = 1.0f; // DiffuserVortex EndRadius scale (1.0 for focus & nearest 1-2)
 		int32 EffectivePoolCap  = Constants::MaxWetSprayPuffs;
 		bool  bSkipEmission     = false;
+	};
+
+	// Route B-v3: Live 3D world-space rear-lamp emitter for analytical inverse-square/HG spray ruby backscatter (0 clamping).
+	struct FWetSprayRearLampSample
+	{
+		FVector RearLampPosCm = FVector(0.0, 0.0, -50000.0);
+		FVector RearDir = FVector(-1.0, 0.0, 0.0); // unit vector pointing aft behind car
+		float RubyPower = 0.0f;                    // combined continuous idle taillight + brake + 4 Hz FIA rain strobe
+		float HalfWidthCm = 58.0f;                 // half spacing between dual tail bars
+	};
+
+	// Route B-v3: Per-car wheel kinematics & puddle depth driving NS_TourSprayDropletsGPU (10.5k ballistic droplets & bow-waves).
+	struct FWetSprayGpuCarSample
+	{
+		FVector RearLeftCm = FVector(0.0, 0.0, -50000.0);
+		FVector RearRightCm = FVector(0.0, 0.0, -50000.0);
+		FVector FrontLeftCm = FVector(0.0, 0.0, -50000.0);
+		FVector FrontRightCm = FVector(0.0, 0.0, -50000.0);
+		FVector CarFwd = FVector::ForwardVector;
+		FVector CarRight = FVector::RightVector;
+		float SpeedCmS = 0.0f;
+		float WetIntensity = 0.0f;
+		float PuddleNorm = 0.0f;
+		float RubyPower = 0.0f;
+		bool bIsFocusCar = false;
 	};
 
 	// Visuals 3.1B: Read-only physical underbody bottoming & suspension packer state driving dry-track sparks.
@@ -600,6 +629,10 @@ public:
 	void StepCarUndertraySparks(uint32 CarId, const TourTireEffects::FUndertrayBottomingSample& Sample,
 		float DistanceToCameraCm, float DeltaSeconds);
 	void SetWetSprayAdaptivePackPoolCap(int32 PackPoolCap);
+	void PushWetSprayRearLamps(TArrayView<const TourTireEffects::FWetSprayRearLampSample> Lamps);
+	void UpdateGpuSprayDroplets(const FVector& CameraPosCm, float CameraFovDeg,
+		const FVector3f& WindVelocityMps, const FLinearColor& SunAndSkyTint,
+		TArrayView<const TourTireEffects::FWetSprayGpuCarSample> Cars, bool bWantActive);
 	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds,
 		const FVector3f& WindVelocityMps = FVector3f::ZeroVector);
 
@@ -640,6 +673,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SmokeMesh;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> WetSprayMesh;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> UndertraySparksMesh;
+	UPROPERTY(Transient) TObjectPtr<UNiagaraComponent> SprayDropletNiagaraComp;
+	UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> SprayDropletNiagaraSystem;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SkidmarkMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SmokeMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> WetSprayMID;
@@ -652,6 +687,9 @@ private:
 	TourSettings::EQualityPreset AppliedQuality = TourSettings::EQualityPreset::Epic;
 	bool bInitialized = false;
 	bool bEffectsEnabled = true;
+	bool bSprayNiagaraInitialized = false;
+	bool bSprayNiagaraActive = false;
+	bool bWetSprayRearLampsActive = false;
 	int32 SunSyncUpdateCount = 0;
 	FLinearColor LastSyncedSunColor = FLinearColor(-1.f, -1.f, -1.f, -1.f);
 	FLinearColor LastSyncedSkyTint  = FLinearColor(-1.f, -1.f, -1.f, -1.f);

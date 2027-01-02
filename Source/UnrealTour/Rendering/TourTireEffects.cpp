@@ -15,6 +15,10 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -1951,20 +1955,20 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 			Puff.PosCm = CurAnchor + SideAxis * (SideSign * (R0 - 0.5) * 14.0);
 			Puff.RibbonPrevPosCm = PrevAnchor + SideAxis * (SideSign * (R1 - 0.5) * 14.0);
 			Puff.RibbonUpAxis = SheetUp;
-			Puff.SheetHeightCm = FMath::Lerp(28.f, 54.f, Intensity01) * (bRearWheel ? 1.18f : 0.68f) * (1.0f + 0.24f * Puddle);
+			Puff.SheetHeightCm = FMath::Lerp(32.f, 60.f, Intensity01) * (bRearWheel ? (bIsFocusCar ? 1.24f : 1.15f) : 0.68f) * (1.0f + 0.28f * Puddle);
 			// High-velocity rearward liquid sheet trajectory settling quickly under gravity
-			Puff.VelCmS = HubVelCmS * 0.22 + Normal * (20.f + 34.f * Intensity01) + SideAxis * (SideSign * (24.f + 36.f * R0));
+			Puff.VelCmS = HubVelCmS * 0.22 + Normal * (22.f + 36.f * Intensity01) + SideAxis * (SideSign * (24.f + 38.f * R0));
 			Puff.AgeS = 0.f;
 			Puff.LifetimeS = FMath::Lerp(0.18f, 0.30f, 0.5f * Intensity01 + 0.5f * R1);
 			Puff.StartRadiusCm = 16.f;
 			Puff.EndRadiusCm = Puff.SheetHeightCm;
-			Puff.BuoyancyCmS2 = -155.f;
+			Puff.BuoyancyCmS2 = -165.f;
 			Puff.RotationRad = 0.f;
 			Puff.SpinRateRadS = 0.f;
 			Puff.SeedPhase = R3 * 0.98f;
 			const float SheetRedScale = bIsFocusCar ? 0.18f : 0.45f;
 			Puff.BaseRgb = ComputeSprayRgb(bRearWheel, BrakeRedDrive, SheetRedScale, R0);
-			Puff.PeakAlpha = FMath::Clamp(FMath::Lerp(0.18f, AlphaCap * 0.96f, Intensity01) * (0.90f + 0.26f * Puddle), 0.10f, AlphaCap * 0.96f);
+			Puff.PeakAlpha = FMath::Clamp(FMath::Lerp(0.20f, AlphaCap * 0.98f, Intensity01) * (0.92f + 0.28f * Puddle), 0.12f, AlphaCap * 0.98f);
 			++TotalPuffsSpawned;
 			++SpawnedByLayer[static_cast<int32>(TourTireEffects::EWetSprayLayer::ContactSplash)];
 		}
@@ -2015,19 +2019,20 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 				Puff.LifetimeS = bRearWheel
 					? FMath::Lerp(0.48f, 0.90f, 0.55f * Intensity01 + 0.45f * R1)
 					: FMath::Lerp(0.28f, 0.50f, 0.55f * Intensity01 + 0.45f * R1);
-				Puff.StartRadiusCm = bRearWheel ? (22.f + R0 * 8.f) : (14.f + R0 * 5.f);
+				Puff.StartRadiusCm = bRearWheel ? (20.f + R0 * 7.f) : (13.f + R0 * 4.f);
 				Puff.EndRadiusCm = bRearWheel
-					? FMath::Lerp(88.f, 138.f, Intensity01)
-					: FMath::Lerp(54.f, 88.f, Intensity01);
-				Puff.BuoyancyCmS2 = bRearWheel ? -22.f : -36.f;
+					? FMath::Lerp(74.f, 122.f, Intensity01)
+					: FMath::Lerp(48.f, 76.f, Intensity01);
+				Puff.BuoyancyCmS2 = bRearWheel ? -42.f : -54.f;
 				Puff.RotationRad = R1 * UE_TWO_PI;
-				Puff.SpinRateRadS = SideSign * (0.35f + 0.55f * R2);
+				Puff.SpinRateRadS = SideSign * (0.30f + 0.45f * R2);
 				Puff.SeedPhase = R3 * 0.98f;
 				const float RoosterRedScale = bIsFocusCar ? 0.35f : 0.78f;
 				Puff.BaseRgb = ComputeSprayRgb(bRearWheel, BrakeRedDrive, RoosterRedScale, R0);
 
-				const float RawPeak = FMath::Lerp(0.18f, AlphaCap, Intensity01) * (bRearWheel ? 1.0f : 0.65f) * CloseFollowBoost;
-				Puff.PeakAlpha = FMath::Clamp(RawPeak, 0.08f, AlphaCap);
+				// Streamlined core mist veil paired with 10.5k NS_TourSprayDropletsGPU liquid droplets
+				const float RawPeak = FMath::Lerp(0.15f, AlphaCap * 0.86f, Intensity01) * (bRearWheel ? 1.0f : 0.60f) * CloseFollowBoost;
+				Puff.PeakAlpha = FMath::Clamp(RawPeak, 0.06f, AlphaCap);
 
 				++TotalPuffsSpawned;
 				++SpawnedByLayer[static_cast<int32>(TourTireEffects::EWetSprayLayer::RoosterTail)];
@@ -2069,18 +2074,17 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 					+ SideAxis * (SideSign * FMath::Lerp(6.f, 22.f, R0));
 				Puff.AgeS = 0.f;
 				Puff.LifetimeS = FMath::Lerp(0.82f, 1.45f, 0.55f * Intensity01 + 0.45f * R1);
-				Puff.StartRadiusCm = 30.f + R0 * 10.f;
-				Puff.EndRadiusCm = FMath::Lerp(118.f, 178.f, Intensity01) * (bIsFocusCar ? 0.72f : (0.96f * QuotaVortexRadiusScale));
-				Puff.BuoyancyCmS2 = -26.f;
+				Puff.StartRadiusCm = 26.f + R0 * 8.f;
+				Puff.EndRadiusCm = FMath::Lerp(98.f, 148.f, Intensity01) * (bIsFocusCar ? 0.68f : (0.94f * QuotaVortexRadiusScale));
+				Puff.BuoyancyCmS2 = -36.f;
 				Puff.RotationRad = R1 * UE_TWO_PI;
-				Puff.SpinRateRadS = SideSign * (0.45f + 0.65f * R2);
+				Puff.SpinRateRadS = SideSign * (0.35f + 0.55f * R2);
 				Puff.SeedPhase = R3 * 0.98f;
-				// Concentrated HDR crimson core right behind diffuser & FIA rain light
 				const float VortexRedScale = bIsFocusCar ? 0.55f : 1.12f;
 				Puff.BaseRgb = ComputeSprayRgb(true, DiffuserRedDrive, VortexRedScale, R0);
 
-				const float RawVortexAlpha = FMath::Lerp(0.20f, AlphaCap, Intensity01) * CloseFollowBoost;
-				Puff.PeakAlpha = FMath::Clamp(RawVortexAlpha, 0.08f, AlphaCap);
+				const float RawVortexAlpha = FMath::Lerp(0.16f, AlphaCap * 0.88f, Intensity01) * CloseFollowBoost;
+				Puff.PeakAlpha = FMath::Clamp(RawVortexAlpha, 0.07f, AlphaCap);
 
 				++TotalPuffsSpawned;
 				++SpawnedByLayer[static_cast<int32>(TourTireEffects::EWetSprayLayer::DiffuserVortex)];
@@ -2132,13 +2136,15 @@ void FTourWetSprayPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh,
 		Puff.VelCmS *= DragDecay;
 		Puff.VelCmS.Z += Puff.BuoyancyCmS2 * SafeDt;
 
-		// Route B: Tightened grounded diffuser twin-vortex curl (keeps wake hugging rear wing, kills V-wing clouds!)
+		// Route B-v3: Eliminate symmetric curling U-shaped smoke horns (05_spa_bumper_heavyrain.png)!
+		// Replace deterministic sin/cos horn curl with gentle streamwise turbulent eddy dispersion
+		// and natural gravity settling; fine liquid arcs are simulated by NS_TourSprayDropletsGPU.
 		if (FMath::Abs(Puff.VortexSign) > 0.01f)
 		{
-			const float Theta = U * UE_PI * 1.15f;
-			const float OutCurlCmS = Puff.VortexSign * FMath::Sin(Theta) * 58.0f;
-			const float VertCurlCmS = FMath::Cos(Theta) * 28.0f;
-			Puff.PosCm += (Puff.VortexSideAxis * double(OutCurlCmS) + FVector(0.0, 0.0, double(VertCurlCmS))) * double(SafeDt);
+			const float Phase = Puff.SeedPhase * UE_TWO_PI + U * 5.2f;
+			const float LatEddyCmS = FMath::Sin(Phase) * (18.0f + 16.0f * U);
+			const float VertEddyCmS = FMath::Cos(Phase * 1.37f) * 10.0f - 14.0f * U;
+			Puff.PosCm += (Puff.VortexSideAxis * double(LatEddyCmS) + FVector(0.0, 0.0, double(VertEddyCmS))) * double(SafeDt);
 		}
 
 		// Advect mist smoothly with live dynamic storm wind gusts (stronger on older wake clouds)
@@ -2741,6 +2747,21 @@ ATourTireEffectsManager::ATourTireEffectsManager()
 	UndertraySparksMesh->SetupAttachment(SkidmarkMesh);
 	ConfigureVfxMeshComponent(UndertraySparksMesh);
 	UndertraySparksMesh->TranslucencySortPriority = 2;
+
+	SprayDropletNiagaraComp = CreateDefaultSubobject<UNiagaraComponent>(TEXT("WetSprayDropletsNiagara"));
+	SprayDropletNiagaraComp->SetupAttachment(SkidmarkMesh);
+	SprayDropletNiagaraComp->SetMobility(EComponentMobility::Movable);
+	SprayDropletNiagaraComp->bAutoActivate = false;
+	SprayDropletNiagaraComp->SetCastShadow(false);
+	SprayDropletNiagaraComp->bCastContactShadow = false;
+	SprayDropletNiagaraComp->bAffectDistanceFieldLighting = false;
+	SprayDropletNiagaraComp->bAffectDynamicIndirectLighting = false;
+	SprayDropletNiagaraComp->bVisibleInRayTracing = false;
+	SprayDropletNiagaraComp->bRenderInDepthPass = false;
+	SprayDropletNiagaraComp->SetReceivesDecals(false);
+	SprayDropletNiagaraComp->TranslucencySortPriority = 2;
+	SprayDropletNiagaraComp->SetVisibility(false, false);
+	SprayDropletNiagaraComp->SetComponentTickEnabled(false);
 }
 
 void ATourTireEffectsManager::ConfigureVfxMeshComponent(UTourVfxQuadMeshComponent* Mesh)
@@ -2914,6 +2935,13 @@ void ATourTireEffectsManager::ResetEffects()
 	SmokePool.StepSimulationAndCommit(SmokeMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
 	WetSprayPool.StepSimulationAndCommit(WetSprayMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
 	UndertraySparksPool.StepSimulationAndCommit(UndertraySparksMesh, FVector::ZeroVector, 0.f, false);
+	if (bSprayNiagaraActive && SprayDropletNiagaraComp)
+	{
+		SprayDropletNiagaraComp->DeactivateImmediate();
+		SprayDropletNiagaraComp->SetVisibility(false, false);
+		SprayDropletNiagaraComp->SetComponentTickEnabled(false);
+		bSprayNiagaraActive = false;
+	}
 }
 
 void ATourTireEffectsManager::SetEffectsEnabled(bool bEnabled)
@@ -2945,6 +2973,13 @@ void ATourTireEffectsManager::SetEffectsEnabled(bool bEnabled)
 		SmokePool.StepSimulationAndCommit(SmokeMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
 		WetSprayPool.StepSimulationAndCommit(WetSprayMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
 		UndertraySparksPool.StepSimulationAndCommit(UndertraySparksMesh, FVector::ZeroVector, 0.f, false);
+		if (bSprayNiagaraActive && SprayDropletNiagaraComp)
+		{
+			SprayDropletNiagaraComp->DeactivateImmediate();
+			SprayDropletNiagaraComp->SetVisibility(false, false);
+			SprayDropletNiagaraComp->SetComponentTickEnabled(false);
+			bSprayNiagaraActive = false;
+		}
 	}
 }
 
@@ -3013,6 +3048,145 @@ void ATourTireEffectsManager::StepCarUndertraySparks(uint32 CarId,
 void ATourTireEffectsManager::SetWetSprayAdaptivePackPoolCap(int32 PackPoolCap)
 {
 	WetSprayPool.SetAdaptivePackPoolCap(PackPoolCap);
+}
+
+void ATourTireEffectsManager::PushWetSprayRearLamps(TArrayView<const TourTireEffects::FWetSprayRearLampSample> Lamps)
+{
+	using namespace TourTireEffects::Constants;
+	if (!WetSprayMID)
+	{
+		return;
+	}
+	const bool bHasAny = !Lamps.IsEmpty();
+	if (!bHasAny && !bWetSprayRearLampsActive)
+	{
+		return;
+	}
+	bWetSprayRearLampsActive = bHasAny;
+	static const FName PosNames[MaxSprayRearLampCars] = {
+		TEXT("RearLampPos0"), TEXT("RearLampPos1"), TEXT("RearLampPos2"), TEXT("RearLampPos3")
+	};
+	static const FName DirNames[MaxSprayRearLampCars] = {
+		TEXT("RearLampDir0"), TEXT("RearLampDir1"), TEXT("RearLampDir2"), TEXT("RearLampDir3")
+	};
+	for (int32 K = 0; K < MaxSprayRearLampCars; ++K)
+	{
+		if (K < Lamps.Num() && Lamps[K].RubyPower > 1.e-3f)
+		{
+			const TourTireEffects::FWetSprayRearLampSample& L = Lamps[K];
+			WetSprayMID->SetVectorParameterValue(PosNames[K],
+				FLinearColor(float(L.RearLampPosCm.X), float(L.RearLampPosCm.Y), float(L.RearLampPosCm.Z), L.RubyPower));
+			WetSprayMID->SetVectorParameterValue(DirNames[K],
+				FLinearColor(float(L.RearDir.X), float(L.RearDir.Y), float(L.RearDir.Z), L.HalfWidthCm));
+		}
+		else
+		{
+			WetSprayMID->SetVectorParameterValue(PosNames[K], FLinearColor(0.f, 0.f, -50000.f, 0.f));
+			WetSprayMID->SetVectorParameterValue(DirNames[K], FLinearColor(-1.f, 0.f, 0.f, 58.f));
+		}
+	}
+}
+
+void ATourTireEffectsManager::UpdateGpuSprayDroplets(const FVector& CameraPosCm, float CameraFovDeg,
+	const FVector3f& WindVelocityMps, const FLinearColor& SunAndSkyTint,
+	TArrayView<const TourTireEffects::FWetSprayGpuCarSample> Cars, bool bWantActive)
+{
+	using namespace TourTireEffects::Constants;
+	if (!SprayDropletNiagaraComp)
+	{
+		return;
+	}
+	const bool bAllowByQuality = (AppliedQuality != TourSettings::EQualityPreset::Low);
+	const bool bActivate = bEffectsEnabled && bWantActive && bAllowByQuality && !Cars.IsEmpty();
+
+	if (!bSprayNiagaraInitialized && bActivate)
+	{
+		bSprayNiagaraInitialized = true;
+		SprayDropletNiagaraSystem = LoadObject<UNiagaraSystem>(nullptr, SprayDropletNiagaraPath);
+		if (SprayDropletNiagaraSystem)
+		{
+			SprayDropletNiagaraComp->SetAsset(SprayDropletNiagaraSystem);
+		}
+	}
+
+	if (!bActivate || !SprayDropletNiagaraSystem)
+	{
+		if (bSprayNiagaraActive)
+		{
+			SprayDropletNiagaraComp->DeactivateImmediate();
+			SprayDropletNiagaraComp->SetVisibility(false, false);
+			SprayDropletNiagaraComp->SetComponentTickEnabled(false);
+			bSprayNiagaraActive = false;
+		}
+		return;
+	}
+
+	SprayDropletNiagaraComp->SetWorldLocation(CameraPosCm);
+	if (!bSprayNiagaraActive)
+	{
+		SprayDropletNiagaraComp->SetComponentTickEnabled(true);
+		SprayDropletNiagaraComp->SetVisibility(true, false);
+		SprayDropletNiagaraComp->Activate(true);
+		bSprayNiagaraActive = true;
+	}
+
+	const float FovScale = FMath::Clamp(CameraFovDeg / 75.0f, 0.25f, 1.35f);
+	const float QualityRateScale = (AppliedQuality == TourSettings::EQualityPreset::Medium) ? 0.55f
+		: ((AppliedQuality == TourSettings::EQualityPreset::High) ? 0.78f : 1.0f);
+
+	float MaxWetDrive = 0.0f;
+	float MaxPuddleDrive = 0.0f;
+	for (const TourTireEffects::FWetSprayGpuCarSample& C : Cars)
+	{
+		const float Spd01 = FMath::Clamp((C.SpeedCmS - 700.0f) / 3600.0f, 0.0f, 1.25f);
+		MaxWetDrive = FMath::Max(MaxWetDrive, C.WetIntensity * Spd01);
+		MaxPuddleDrive = FMath::Max(MaxPuddleDrive, FMath::Clamp((C.PuddleNorm - 0.16f) / 0.55f, 0.0f, 1.0f) * Spd01);
+	}
+
+	// Ultra/Epic budget: ~8,000 ballistic micro-droplets + ~2,500 puddle bow-wave splash arcs = 10,500 GPU particles (1 DC)
+	const float DropletRate = 16000.0f * FMath::Clamp(MaxWetDrive, 0.0f, 1.0f) * QualityRateScale;
+	const float BowWaveRate = 10000.0f * FMath::Clamp(MaxPuddleDrive, 0.0f, 1.0f) * QualityRateScale;
+
+	SprayDropletNiagaraComp->SetVariableVec3(TEXT("User.CameraPos"), CameraPosCm);
+	SprayDropletNiagaraComp->SetVariableFloat(TEXT("User.CameraFovScale"), FovScale);
+	SprayDropletNiagaraComp->SetVariableVec3(TEXT("User.WindVelocity"), FVector(WindVelocityMps) * 100.0);
+	SprayDropletNiagaraComp->SetVariableLinearColor(TEXT("User.SunAndSkyTint"), SunAndSkyTint);
+	SprayDropletNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateDroplets"), DropletRate);
+	SprayDropletNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateBowWaves"), BowWaveRate);
+
+	static const FName RearLNames[MaxSprayRearLampCars]  = { TEXT("User.Car0RearL"),  TEXT("User.Car1RearL"),  TEXT("User.Car2RearL"),  TEXT("User.Car3RearL") };
+	static const FName RearRNames[MaxSprayRearLampCars]  = { TEXT("User.Car0RearR"),  TEXT("User.Car1RearR"),  TEXT("User.Car2RearR"),  TEXT("User.Car3RearR") };
+	static const FName FrontLNames[MaxSprayRearLampCars] = { TEXT("User.Car0FrontL"), TEXT("User.Car1FrontL"), TEXT("User.Car2FrontL"), TEXT("User.Car3FrontL") };
+	static const FName FrontRNames[MaxSprayRearLampCars] = { TEXT("User.Car0FrontR"), TEXT("User.Car1FrontR"), TEXT("User.Car2FrontR"), TEXT("User.Car3FrontR") };
+	static const FName FwdNames[MaxSprayRearLampCars]    = { TEXT("User.Car0Fwd"),    TEXT("User.Car1Fwd"),    TEXT("User.Car2Fwd"),    TEXT("User.Car3Fwd") };
+	static const FName RightNames[MaxSprayRearLampCars]  = { TEXT("User.Car0Right"),  TEXT("User.Car1Right"),  TEXT("User.Car2Right"),  TEXT("User.Car3Right") };
+	static const FName ParamNames[MaxSprayRearLampCars]  = { TEXT("User.Car0Params"), TEXT("User.Car1Params"), TEXT("User.Car2Params"), TEXT("User.Car3Params") };
+
+	for (int32 K = 0; K < MaxSprayRearLampCars; ++K)
+	{
+		if (K < Cars.Num())
+		{
+			const TourTireEffects::FWetSprayGpuCarSample& C = Cars[K];
+			SprayDropletNiagaraComp->SetVariableVec3(RearLNames[K], C.RearLeftCm);
+			SprayDropletNiagaraComp->SetVariableVec3(RearRNames[K], C.RearRightCm);
+			SprayDropletNiagaraComp->SetVariableVec3(FrontLNames[K], C.FrontLeftCm);
+			SprayDropletNiagaraComp->SetVariableVec3(FrontRNames[K], C.FrontRightCm);
+			SprayDropletNiagaraComp->SetVariableVec3(FwdNames[K], C.CarFwd);
+			SprayDropletNiagaraComp->SetVariableVec3(RightNames[K], C.CarRight);
+			SprayDropletNiagaraComp->SetVariableLinearColor(ParamNames[K],
+				FLinearColor(C.SpeedCmS, C.WetIntensity, C.PuddleNorm, C.RubyPower));
+		}
+		else
+		{
+			SprayDropletNiagaraComp->SetVariableVec3(RearLNames[K], FVector(0.0, 0.0, -50000.0));
+			SprayDropletNiagaraComp->SetVariableVec3(RearRNames[K], FVector(0.0, 0.0, -50000.0));
+			SprayDropletNiagaraComp->SetVariableVec3(FrontLNames[K], FVector(0.0, 0.0, -50000.0));
+			SprayDropletNiagaraComp->SetVariableVec3(FrontRNames[K], FVector(0.0, 0.0, -50000.0));
+			SprayDropletNiagaraComp->SetVariableVec3(FwdNames[K], FVector::ForwardVector);
+			SprayDropletNiagaraComp->SetVariableVec3(RightNames[K], FVector::RightVector);
+			SprayDropletNiagaraComp->SetVariableLinearColor(ParamNames[K], FLinearColor(0.f, 0.f, 0.f, 0.f));
+		}
+	}
 }
 
 void ATourTireEffectsManager::CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds,
@@ -3240,6 +3414,16 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 		true, ForwardRivals.Num(), INDEX_NONE, false, BaseWetSprayBudget).EffectivePoolCap;
 	Mgr->SetWetSprayAdaptivePackPoolCap(PackPoolCap);
 
+	// Route B-v3: Collect up to 4 nearest wet moving cars for live 3D analytical rear-lamp scattering & GPU droplets.
+	struct FCandidateSprayCar
+	{
+		float SortKey = 0.f;
+		TourTireEffects::FWetSprayRearLampSample Lamp;
+		TourTireEffects::FWetSprayGpuCarSample Gpu;
+	};
+	TArray<FCandidateSprayCar, TInlineAllocator<TourTireEffects::Constants::MaxTrackedCars>> WetCarCandidates;
+	const bool bRenderStabilityFrozen = FParse::Param(FCommandLine::Get(), TEXT("TourStability"));
+
 	for (int32 I = 0; I < DriverCount; ++I)
 	{
 		ATourDriver* D = Drivers[I];
@@ -3349,6 +3533,55 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 				bIsFocus, ForwardRivals.Num(), ForwardRivalRank[I], bRivalBehindCam[I], BaseWetSprayBudget);
 			Mgr->StepCarWetSpray(D->GetUniqueID(), D->WheelSlipState, bIsFocus, DistCm, CamFovDeg,
 				WheelWet, WheelPuddle, WheelDryLine, bRainLightTint, DeltaTime, BrakeRedDrive, PackQuota, RainStrobeDrive);
+
+			// Route B-v3: Populate live 3D rear-lamp emitter & GPU droplet kinematics (continuous idle ruby + brake + 4Hz strobe!)
+			const float CarSpeedMps = FMath::Abs(D->WheelSlipState[2].RoadSpeedMps);
+			const float EffMeanWet = 0.5f * (WheelWet[2] * (1.f - 0.85f * WheelDryLine[2]) + WheelWet[3] * (1.f - 0.85f * WheelDryLine[3]));
+			const float MaxWheelPuddle = FMath::Max(
+				FMath::Max(WheelPuddle[0] * (1.f - WheelDryLine[0]), WheelPuddle[1] * (1.f - WheelDryLine[1])),
+				FMath::Max(WheelPuddle[2] * (1.f - WheelDryLine[2]), WheelPuddle[3] * (1.f - WheelDryLine[3])));
+			if (EffMeanWet > 0.08f && !bRivalBehindCam[I] && DistCm < 15000.f)
+			{
+				const FVector CarPos = D->GetActorLocation();
+				const FVector CarFwd = D->GetActorForwardVector().GetSafeNormal(1e-4, FVector::ForwardVector);
+				const FVector CarRight = D->GetActorRightVector().GetSafeNormal(1e-4, FVector::RightVector);
+				const FVector CarUp = D->GetActorUpVector().GetSafeNormal(1e-4, FVector::UpVector);
+				// Continuous non-braking idle taillight ruby power + braking + 4 Hz FIA rain strobe
+				// Focus car uses restrained own-spray backlight (0.34x) so Chase foreground plumes stay natural dark-slate
+				// softly kissed by taillights, while rivals ahead glow with vivid volumetric ruby backscatter (0.85x)!
+				const float IdleRuby = (bRainLightTint || GlobalWet > 0.15f) ? 0.54f : 0.0f;
+				const float RawRubyPower = IdleRuby + BrakeRedDrive * 1.10f + RainStrobeDrive * 1.10f;
+				const float LiveRubyPower = RawRubyPower * (bIsFocus ? 0.34f : 0.85f);
+
+				FCandidateSprayCar Cand;
+				Cand.SortKey = bIsFocus ? -1000.0f : DistCm;
+				Cand.Lamp.RearLampPosCm = CarPos - CarFwd * 222.0 + CarUp * 34.0;
+				Cand.Lamp.RearDir = -CarFwd;
+				Cand.Lamp.RubyPower = LiveRubyPower;
+				Cand.Lamp.HalfWidthCm = 58.0f;
+
+				auto ResolveWheelPos = [&](int32 Corner, double DefX, double DefY) -> FVector
+				{
+					const FVector Raw(D->WheelSlipState[Corner].ContactPointCm);
+					if (D->WheelSlipState[Corner].bSupported != 0 && TourTireEffects::IsFiniteVec(Raw))
+					{
+						return Raw;
+					}
+					return CarPos + CarFwd * DefX + CarRight * DefY - CarUp * 34.0;
+				};
+				Cand.Gpu.FrontLeftCm  = ResolveWheelPos(0,  140.0, -86.0);
+				Cand.Gpu.FrontRightCm = ResolveWheelPos(1,  140.0,  86.0);
+				Cand.Gpu.RearLeftCm   = ResolveWheelPos(2, -138.0, -88.0);
+				Cand.Gpu.RearRightCm  = ResolveWheelPos(3, -138.0,  88.0);
+				Cand.Gpu.CarFwd       = CarFwd;
+				Cand.Gpu.CarRight     = CarRight;
+				Cand.Gpu.SpeedCmS     = CarSpeedMps * 100.0f;
+				Cand.Gpu.WetIntensity = FMath::Clamp(EffMeanWet, 0.0f, 1.0f);
+				Cand.Gpu.PuddleNorm   = FMath::Clamp(MaxWheelPuddle, 0.0f, 1.0f);
+				Cand.Gpu.RubyPower    = LiveRubyPower;
+				Cand.Gpu.bIsFocusCar  = bIsFocus;
+				WetCarCandidates.Add(Cand);
+			}
 		}
 
 		// Mirror per-wheel physical WheelOmegaRad into ATourCarBody spin sheen whenever
@@ -3656,5 +3889,28 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 #endif
 
 	const FVector3f LiveWindMps = WxSub ? WxSub->GetVisualState().WindVelocityMps : FVector3f::ZeroVector;
+	const FLinearColor LiveSkyTint = WxSub ? WxSub->GetVisualState().SunAndSkyTint : FLinearColor(0.45f, 0.52f, 0.62f, 1.0f);
+	if (!WetCarCandidates.IsEmpty())
+	{
+		WetCarCandidates.Sort([](const FCandidateSprayCar& A, const FCandidateSprayCar& B) { return A.SortKey < B.SortKey; });
+		const int32 NumUse = FMath::Min(WetCarCandidates.Num(), TourTireEffects::Constants::MaxSprayRearLampCars);
+		TArray<TourTireEffects::FWetSprayRearLampSample, TInlineAllocator<TourTireEffects::Constants::MaxSprayRearLampCars>> LampList;
+		TArray<TourTireEffects::FWetSprayGpuCarSample, TInlineAllocator<TourTireEffects::Constants::MaxSprayRearLampCars>> GpuList;
+		for (int32 K = 0; K < NumUse; ++K)
+		{
+			LampList.Add(WetCarCandidates[K].Lamp);
+			if (WetCarCandidates[K].Gpu.SpeedCmS >= 700.0f)
+			{
+				GpuList.Add(WetCarCandidates[K].Gpu);
+			}
+		}
+		Mgr->PushWetSprayRearLamps(LampList);
+		Mgr->UpdateGpuSprayDroplets(CamPos, CamFovDeg, LiveWindMps, LiveSkyTint, GpuList, !bRenderStabilityFrozen && !GpuList.IsEmpty());
+	}
+	else
+	{
+		Mgr->PushWetSprayRearLamps({});
+		Mgr->UpdateGpuSprayDroplets(CamPos, CamFovDeg, LiveWindMps, LiveSkyTint, {}, false);
+	}
 	Mgr->CommitFrame(CamPos, CamRot, DeltaTime, LiveWindMps);
 }

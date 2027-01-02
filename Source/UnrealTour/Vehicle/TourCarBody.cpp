@@ -2237,69 +2237,63 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 	switch (Model)
 	{
 	case ETourVehicleId::Su7Ultra:
-		// Xiaomi SU7 Ultra: collimated rear halo lightbar (kills wide diffuse salmon patch on wet tarmac)
 		Spec.bDualBars = false;
 		Spec.LocalOffsetCm = FVector(-257.0, 0.0, 38.0);
 		Spec.SourceWidthCm = 132.0f;
-		Spec.SourceHeightCm = 3.5f;
-		Spec.PitchDeg = -1.2f;
+		Spec.SourceHeightCm = 4.0f;
+		Spec.PitchDeg = -2.4f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.002f;
+		Spec.DiffuseScale = 0.018f;
 		break;
 
 	case ETourVehicleId::Porsche992Gt3R:
-		// Porsche 911 GT3 R (992): collimated slim 992 horizontal lightbar (eliminates wide salmon blob in c01!)
 		Spec.bDualBars = false;
 		Spec.LocalOffsetCm = FVector(-208.0, 0.0, 32.0);
 		Spec.SourceWidthCm = 132.0f;
-		Spec.SourceHeightCm = 3.5f;
-		Spec.PitchDeg = -1.2f;
+		Spec.SourceHeightCm = 4.0f;
+		Spec.PitchDeg = -2.4f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.002f;
+		Spec.DiffuseScale = 0.018f;
 		break;
 
 	case ETourVehicleId::HuracanGt3:
-		// Lamborghini Huracan GT3 EVO2: symmetric dual narrow horizontal Y-motif bars (body rear X ~= -199 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-202.0, 56.0, 28.0);
-		Spec.SourceWidthCm = 34.0f;
-		Spec.SourceHeightCm = 3.5f;
-		Spec.PitchDeg = -1.2f;
+		Spec.SourceWidthCm = 42.0f;
+		Spec.SourceHeightCm = 4.0f;
+		Spec.PitchDeg = -2.6f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.002f;
+		Spec.DiffuseScale = 0.018f;
 		break;
 
 	case ETourVehicleId::MercedesAmgGt3Evo:
-		// Mercedes-AMG GT3 Evo: symmetric dual slim horizontal rear blades (body rear X ~= -237 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-240.0, 58.0, 31.0);
-		Spec.SourceWidthCm = 36.0f;
-		Spec.SourceHeightCm = 3.5f;
-		Spec.PitchDeg = -1.2f;
+		Spec.SourceWidthCm = 44.0f;
+		Spec.SourceHeightCm = 4.0f;
+		Spec.PitchDeg = -2.6f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.002f;
+		Spec.DiffuseScale = 0.018f;
 		break;
 
 	case ETourVehicleId::BmwM4Gt3:
-		// BMW M4 GT3: symmetric dual G82 OLED rear blades (body rear X ~= -254 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-257.0, 58.0, 35.0);
-		Spec.SourceWidthCm = 36.0f;
-		Spec.SourceHeightCm = 3.5f;
-		Spec.PitchDeg = -1.4f;
+		Spec.SourceWidthCm = 44.0f;
+		Spec.SourceHeightCm = 4.0f;
+		Spec.PitchDeg = -2.6f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.002f;
+		Spec.DiffuseScale = 0.018f;
 		break;
 
 	case ETourVehicleId::McLaren720SGt3:
-		// McLaren 720S GT3: symmetric dual ultra-slim curved LED tail blades (body rear X ~= -190 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-193.0, 56.0, 30.0);
-		Spec.SourceWidthCm = 34.0f;
-		Spec.SourceHeightCm = 3.5f;
-		Spec.PitchDeg = -1.2f;
+		Spec.SourceWidthCm = 42.0f;
+		Spec.SourceHeightCm = 4.0f;
+		Spec.PitchDeg = -2.6f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.002f;
+		Spec.DiffuseScale = 0.018f;
 		break;
 
 	default:
@@ -2491,6 +2485,190 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 	bHeadlightHalosVisible = false;
 }
 
+void ATourCarBody::EnsureHeadlightVolumetricCones()
+{
+	if (HeadlightVolumetricConeMesh)
+	{
+		return;
+	}
+	// Route B-v3: Dedicated 1-DC 3D Fresnel-faded twin volumetric LED beam cones (+0 MB RT Pool)
+	// with exact pixel-shader LeadClipDistCm plane so Dusk pack headlights carve unmistakable Tyndall
+	// shafts through rain right up to the lead car's wake without blowing out its rear bumper!
+	HeadlightVolumetricConeMesh = NewObject<UTourVfxQuadMeshComponent>(this, TEXT("HeadlightVolumetricCones"));
+	USceneComponent* ConeParent = (bUsingStaticMeshes && StaticShell) ? static_cast<USceneComponent*>(StaticShell.Get()) : GetRootComponent();
+	HeadlightVolumetricConeMesh->SetupAttachment(ConeParent);
+	if (bUsingStaticMeshes && StaticShell)
+	{
+		HeadlightVolumetricConeMesh->SetRelativeLocation(-StaticShellLiftOffsetCm);
+		HeadlightVolumetricConeMesh->bUseAttachParentBound = true;
+	}
+	HeadlightVolumetricConeMesh->SetMobility(EComponentMobility::Movable);
+	HeadlightVolumetricConeMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HeadlightVolumetricConeMesh->SetGenerateOverlapEvents(false);
+	HeadlightVolumetricConeMesh->SetCastShadow(false);
+	HeadlightVolumetricConeMesh->bCastContactShadow = false;
+	HeadlightVolumetricConeMesh->bAffectDistanceFieldLighting = false;
+	HeadlightVolumetricConeMesh->bAffectDynamicIndirectLighting = false;
+	HeadlightVolumetricConeMesh->bVisibleInRayTracing = false;
+	HeadlightVolumetricConeMesh->bRenderInDepthPass = false;
+	HeadlightVolumetricConeMesh->bUseAsOccluder = false;
+	HeadlightVolumetricConeMesh->bTreatAsBackgroundForOcclusion = true;
+	HeadlightVolumetricConeMesh->SetReceivesDecals(false);
+	HeadlightVolumetricConeMesh->TranslucencySortPriority = 1;
+	HeadlightVolumetricConeMesh->SetUnlitCompactVertexUpdate(false);
+
+	TArray<FVector> Verts;
+	TArray<int32> Indices;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UV0;
+	TArray<FVector2D> UV1;
+	TArray<FLinearColor> Colors;
+
+	const FVector MountCm = Vehicle().HeadlightLocalOffsetCm;
+	constexpr int32 Sides = 12;
+	constexpr double ConeLenCm = 2400.0;
+	constexpr double NearRadCm = 11.0;
+	constexpr double FarRadYCm = 265.0;
+	constexpr double FarRadZCm = 155.0;
+	constexpr double DipTan = -0.068; // ~-3.9 deg grounded dip
+	const FLinearColor ConeTint(0.92f, 0.965f, 1.0f, 1.0f);
+
+	for (const double SideSign : { -1.0, 1.0 })
+	{
+		const FVector Origin(MountCm.X + 8.0, SideSign * MountCm.Y, MountCm.Z);
+		const FVector EndCenter(Origin.X + ConeLenCm, Origin.Y + SideSign * 55.0, Origin.Z + ConeLenCm * DipTan);
+		for (int32 S = 0; S < Sides; ++S)
+		{
+			const double A0 = (double(S) / double(Sides)) * UE_TWO_PI;
+			const double A1 = (double(S + 1) / double(Sides)) * UE_TWO_PI;
+			const double C0 = FMath::Cos(A0), S0 = FMath::Sin(A0);
+			const double C1 = FMath::Cos(A1), S1 = FMath::Sin(A1);
+
+			const FVector P00 = Origin    + FVector(0.0, C0 * NearRadCm, S0 * NearRadCm);
+			const FVector P01 = Origin    + FVector(0.0, C1 * NearRadCm, S1 * NearRadCm);
+			const FVector P11 = EndCenter + FVector(0.0, C1 * FarRadYCm, S1 * FarRadZCm);
+			const FVector P10 = EndCenter + FVector(0.0, C0 * FarRadYCm, S0 * FarRadZCm);
+			const FVector N0 = FVector(-0.10, C0, S0).GetSafeNormal();
+			const FVector N1 = FVector(-0.10, C1, S1).GetSafeNormal();
+
+			const int32 Base = Verts.Num();
+			Verts.Append({ P00, P01, P11, P10 });
+			Normals.Append({ N0, N1, N1, N0 });
+			// UV0.x = axial fraction [0..1], UV0.y = radial wrap; UV1.x = exact axial cm from headlamp for LeadClipDistCm
+			UV0.Append({ FVector2D(0.0, double(S) / Sides), FVector2D(0.0, double(S + 1) / Sides),
+			             FVector2D(1.0, double(S + 1) / Sides), FVector2D(1.0, double(S) / Sides) });
+			UV1.Append({ FVector2D(0.0, 0.0), FVector2D(0.0, 0.0), FVector2D(ConeLenCm, 0.0), FVector2D(ConeLenCm, 0.0) });
+			Colors.Append({ ConeTint, ConeTint, ConeTint, ConeTint });
+			Indices.Append({ Base + 0, Base + 1, Base + 2, Base + 0, Base + 2, Base + 3 });
+		}
+	}
+
+	HeadlightVolumetricConeMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, UV1, Colors, false);
+	if (UMaterialInterface* ConeMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Rendering/M_HeadlightVolumetricCone.M_HeadlightVolumetricCone")))
+	{
+		HeadlightVolumetricConeMID = UMaterialInstanceDynamic::Create(ConeMat, this);
+		if (HeadlightVolumetricConeMID)
+		{
+			HeadlightVolumetricConeMID->SetScalarParameterValue(TEXT("ConeIntensity"), 0.0f);
+			HeadlightVolumetricConeMID->SetScalarParameterValue(TEXT("LeadClipDistCm"), 3000.0f);
+			HeadlightVolumetricConeMesh->SetMaterial(0, HeadlightVolumetricConeMID);
+		}
+	}
+	HeadlightVolumetricConeMesh->SetVisibility(false, false);
+	if (GetWorld())
+	{
+		HeadlightVolumetricConeMesh->RegisterComponent();
+	}
+	bHeadlightVolumetricConesVisible = false;
+}
+
+void ATourCarBody::EnsureRainLightWetHalos()
+{
+	if (RainLightHaloMesh)
+	{
+		return;
+	}
+	// Route B-v3: Dedicated 1-DC additive wet-air radial halo quads at FIA rain light & rear tail bars
+	// synced to 4 Hz FIA strobe & braking (+0 MB RT Pool, strictly hidden when dry/Showroom).
+	RainLightHaloMesh = NewObject<UTourVfxQuadMeshComponent>(this, TEXT("RainLightWetHalos"));
+	USceneComponent* HaloParent = (bUsingStaticMeshes && StaticShell) ? static_cast<USceneComponent*>(StaticShell.Get()) : GetRootComponent();
+	RainLightHaloMesh->SetupAttachment(HaloParent);
+	if (bUsingStaticMeshes && StaticShell)
+	{
+		RainLightHaloMesh->SetRelativeLocation(-StaticShellLiftOffsetCm);
+		RainLightHaloMesh->bUseAttachParentBound = true;
+	}
+	RainLightHaloMesh->SetMobility(EComponentMobility::Movable);
+	RainLightHaloMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RainLightHaloMesh->SetGenerateOverlapEvents(false);
+	RainLightHaloMesh->SetCastShadow(false);
+	RainLightHaloMesh->bCastContactShadow = false;
+	RainLightHaloMesh->bAffectDistanceFieldLighting = false;
+	RainLightHaloMesh->bAffectDynamicIndirectLighting = false;
+	RainLightHaloMesh->bVisibleInRayTracing = false;
+	RainLightHaloMesh->bRenderInDepthPass = false;
+	RainLightHaloMesh->bUseAsOccluder = false;
+	RainLightHaloMesh->bTreatAsBackgroundForOcclusion = true;
+	RainLightHaloMesh->SetReceivesDecals(false);
+	RainLightHaloMesh->TranslucencySortPriority = 2;
+	RainLightHaloMesh->SetUnlitCompactVertexUpdate(false);
+
+	const FTourRearTaillightRectSpec TailSpec = ResolveRearTaillightRectSpec(Vehicle().Model);
+	TArray<FVector> Verts;
+	TArray<int32> Indices;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UV0;
+	TArray<FVector2D> UV1;
+	TArray<FLinearColor> Colors;
+
+	auto AddHaloQuad = [&](const FVector& Center, float HalfSizeCm, float IsFiaRainLamp)
+	{
+		const int32 Base = Verts.Num();
+		Verts.Append({ Center, Center, Center, Center });
+		Normals.Append({ -FVector::ForwardVector, -FVector::ForwardVector, -FVector::ForwardVector, -FVector::ForwardVector });
+		UV0.Append({ FVector2D(0.0, 0.0), FVector2D(1.0, 0.0), FVector2D(1.0, 1.0), FVector2D(0.0, 1.0) });
+		UV1.Append({ FVector2D(HalfSizeCm, IsFiaRainLamp), FVector2D(HalfSizeCm, IsFiaRainLamp),
+		             FVector2D(HalfSizeCm, IsFiaRainLamp), FVector2D(HalfSizeCm, IsFiaRainLamp) });
+		const FLinearColor Col(1.0f, 0.0f, 0.025f, IsFiaRainLamp);
+		Colors.Append({ Col, Col, Col, Col });
+		Indices.Append({ Base + 0, Base + 1, Base + 2, Base + 0, Base + 2, Base + 3 });
+	};
+
+	if (IsGT3())
+	{
+		// Central FIA 4 Hz rain light mounted low center directly on diffuser rain lamp
+		AddHaloQuad(FVector(TailSpec.LocalOffsetCm.X - 3.0, 0.0, TailSpec.LocalOffsetCm.Z - 34.0), 12.0f, 1.0f);
+	}
+	if (TailSpec.bDualBars)
+	{
+		AddHaloQuad(FVector(TailSpec.LocalOffsetCm.X - 2.0, -FMath::Abs(TailSpec.LocalOffsetCm.Y), TailSpec.LocalOffsetCm.Z), 16.0f, 0.0f);
+		AddHaloQuad(FVector(TailSpec.LocalOffsetCm.X - 2.0,  FMath::Abs(TailSpec.LocalOffsetCm.Y), TailSpec.LocalOffsetCm.Z), 16.0f, 0.0f);
+	}
+	else
+	{
+		AddHaloQuad(FVector(TailSpec.LocalOffsetCm.X - 2.0, -34.0, TailSpec.LocalOffsetCm.Z), 18.0f, 0.0f);
+		AddHaloQuad(FVector(TailSpec.LocalOffsetCm.X - 2.0,  34.0, TailSpec.LocalOffsetCm.Z), 18.0f, 0.0f);
+	}
+
+	RainLightHaloMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, UV1, Colors, false);
+	if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Rendering/M_RainLightWetHalo.M_RainLightWetHalo")))
+	{
+		RainLightHaloMID = UMaterialInstanceDynamic::Create(Mat, this);
+		if (RainLightHaloMID)
+		{
+			RainLightHaloMID->SetScalarParameterValue(TEXT("BrakeDrive"), 0.0f);
+			RainLightHaloMID->SetScalarParameterValue(TEXT("StrobeDrive"), 0.0f);
+			RainLightHaloMesh->SetMaterial(0, RainLightHaloMID);
+		}
+	}
+	RainLightHaloMesh->SetVisibility(false, false);
+	if (GetWorld())
+	{
+		RainLightHaloMesh->RegisterComponent();
+	}
+	bRainLightHalosVisible = false;
+}
+
 void ATourCarBody::SetWeatherLightingState(
 	int32 InCarIndex,
 	bool bInIsFocusCar,
@@ -2621,12 +2799,23 @@ void ATourCarBody::SetWeatherLightingState(
 				FMath::Clamp((EffBoost - 1.35f) / 0.35f, 0.0f, 1.0f)) * DrySolarAtten);
 		const float TargetIntensity = BaseCandelas * LeadAtten;
 		const float RainBoost01 = FMath::Clamp((EffBoost - 1.0f) / 1.6f, 0.0f, 1.0f);
-		// Contender A P1-4: Stronger volumetric Tyndall headlight cones in rain VolumetricFog (g=0.84)
-		const float TargetVolScatter = bInEnableVolumetricHeadlights ? FMath::Lerp(11.0f, 18.5f, RainBoost01) : 0.0f;
-		for (USpotLightComponent* Spot : { HeadlightSpotL.Get(), HeadlightSpotR.Get() })
+		// Route B-v3: Steeper road-grazing dip when drafting closely (-4.2 -> -6.2 deg) keeps wet-road
+		// headlight reflections bright beneath/beside the lead car without blasting its rear bumper!
+		const float CloseFollow01 = (InLeadCarDistCm > 0.0f && InLeadCarDistCm < FocusHeadlightLeadFarDistCm)
+			? (1.0f - FMath::Clamp((InLeadCarDistCm - FocusHeadlightLeadCloseDistCm) / LeadSpanCm, 0.0f, 1.0f))
+			: 0.0f;
+		const float TargetDipPitchDeg = FMath::Lerp(FocusHeadlightDipPitchDeg, -6.2f, CloseFollow01);
+		const float TargetVolScatter = bInEnableVolumetricHeadlights ? FMath::Lerp(12.0f, 20.0f, RainBoost01) : 0.0f;
+		for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
 		{
+			USpotLightComponent* Spot = (SideIdx == 0) ? HeadlightSpotL.Get() : HeadlightSpotR.Get();
 			if (!Spot) continue;
 			if (!Spot->IsVisible()) Spot->SetVisibility(true, false);
+			const float TargetYaw = (SideIdx == 0) ? -1.0f : 1.0f;
+			if (!FMath::IsNearlyEqual(Spot->GetRelativeRotation().Pitch, TargetDipPitchDeg, 0.08f))
+			{
+				Spot->SetRelativeRotation(FRotator(TargetDipPitchDeg, TargetYaw, 0.0f));
+			}
 			// Visuals 3.0 Wave 2: Physical TourRadiometry low-beam candelas + restrained dry SpecularScale (0.25)
 			// allow subtle asphalt/barrier reflection on Dry Dusk without Item 553 pit-wall blowout.
 			if (!Spot->bAffectReflection)
@@ -2650,6 +2839,41 @@ void ATourCarBody::SetWeatherLightingState(
 				Spot->SetVolumetricScatteringIntensity(TargetVolScatter);
 			}
 		}
+
+		// Route B-v3: Dedicated 3D Fresnel-faded twin volumetric LED beam cones with exact pixel-shader LeadClipDistCm
+		const bool bWantVolCones = bWetRoad && bInEnableVolumetricHeadlights;
+		if (bWantVolCones)
+		{
+			EnsureHeadlightVolumetricCones();
+			if (HeadlightVolumetricConeMesh)
+			{
+				if (!bHeadlightVolumetricConesVisible)
+				{
+					HeadlightVolumetricConeMesh->SetVisibility(true, false);
+					bHeadlightVolumetricConesVisible = true;
+				}
+				if (HeadlightVolumetricConeMID)
+				{
+					const float TargetConeInt = FMath::Lerp(0.45f, 1.0f, RainBoost01);
+					const float TargetLeadClip = (InLeadCarDistCm > 180.0f) ? FMath::Clamp(InLeadCarDistCm - 180.0f, 320.0f, 2600.0f) : 2600.0f;
+					if (!FMath::IsNearlyEqual(AppliedConeIntensity, TargetConeInt, 0.01f))
+					{
+						HeadlightVolumetricConeMID->SetScalarParameterValue(TEXT("ConeIntensity"), TargetConeInt);
+						AppliedConeIntensity = TargetConeInt;
+					}
+					if (!FMath::IsNearlyEqual(AppliedConeLeadClipCm, TargetLeadClip, 15.0f))
+					{
+						HeadlightVolumetricConeMID->SetScalarParameterValue(TEXT("LeadClipDistCm"), TargetLeadClip);
+						AppliedConeLeadClipCm = TargetLeadClip;
+					}
+				}
+			}
+		}
+		else if (HeadlightVolumetricConeMesh && bHeadlightVolumetricConesVisible)
+		{
+			HeadlightVolumetricConeMesh->SetVisibility(false, false);
+			bHeadlightVolumetricConesVisible = false;
+		}
 	}
 	else
 	{
@@ -2662,6 +2886,11 @@ void ATourCarBody::SetWeatherLightingState(
 				Spot->SetVolumetricScatteringIntensity(0.0f);
 				Spot->SetVisibility(false, false);
 			}
+		}
+		if (HeadlightVolumetricConeMesh && bHeadlightVolumetricConesVisible)
+		{
+			HeadlightVolumetricConeMesh->SetVisibility(false, false);
+			bHeadlightVolumetricConesVisible = false;
 		}
 	}
 
@@ -2677,9 +2906,9 @@ void ATourCarBody::SetWeatherLightingState(
 				? RivalHeadlightWetCandelas
 				: (RivalHeadlightDryDuskCandelas * DrySolarAtten);
 			const float TargetRivalSpec = bWetRoad
-				? (FocusHeadlightWetSpecularScale * 0.85f)
+				? (FocusHeadlightWetSpecularScale * 0.80f)
 				: (FocusHeadlightDrySpecularScale * 0.80f * DrySolarAtten);
-			const float TargetRivalVol = bInEnableVolumetricHeadlights ? 9.0f : 0.0f;
+			const float TargetRivalVol = bInEnableVolumetricHeadlights ? 14.0f : 0.0f;
 			if (!RSpot->IsVisible()) RSpot->SetVisibility(true, false);
 			if (bool(RSpot->bAffectReflection) != bWetRoad) RSpot->SetAffectReflection(bWetRoad);
 			if (!FMath::IsNearlyEqual(RSpot->SpecularScale, TargetRivalSpec, 1.e-3f)) RSpot->SetSpecularScale(TargetRivalSpec);
@@ -2748,6 +2977,42 @@ void ATourCarBody::SetWeatherLightingState(
 			Rect->SetVolumetricScatteringIntensity(0.0f);
 			Rect->SetVisibility(false, false);
 		}
+	}
+
+	// 4c. Route B-v3: Dedicated additive wet-air radial halo quads on FIA rain light & rear tail bars
+	//     (strictly gated on active rain outdoors; 0 cost & hidden when dry or Showroom).
+	const bool bWantRainLightHalos = !bSuppressed && bWetRoad && (EffRainLight > 0.5f);
+	if (bWantRainLightHalos)
+	{
+		EnsureRainLightWetHalos();
+		if (RainLightHaloMesh)
+		{
+			if (!bRainLightHalosVisible)
+			{
+				RainLightHaloMesh->SetVisibility(true, false);
+				bRainLightHalosVisible = true;
+			}
+			if (RainLightHaloMID)
+			{
+				const float SafeB = FMath::Clamp(ResolvedBrake, 0.0f, 1.0f);
+				const float SafeS = FMath::Clamp(ResolvedStrobe, 0.0f, 1.0f);
+				if (!FMath::IsNearlyEqual(AppliedRainHaloBrake, SafeB, 0.01f))
+				{
+					RainLightHaloMID->SetScalarParameterValue(TEXT("BrakeDrive"), SafeB);
+					AppliedRainHaloBrake = SafeB;
+				}
+				if (!FMath::IsNearlyEqual(AppliedRainHaloStrobe, SafeS, 0.01f))
+				{
+					RainLightHaloMID->SetScalarParameterValue(TEXT("StrobeDrive"), SafeS);
+					AppliedRainHaloStrobe = SafeS;
+				}
+			}
+		}
+	}
+	else if (RainLightHaloMesh && bRainLightHalosVisible)
+	{
+		RainLightHaloMesh->SetVisibility(false, false);
+		bRainLightHalosVisible = false;
 	}
 
 	// 5. Directional lens glare cards + subtle wet ground pools on non-focus rivals in rain (0 dynamic lights).

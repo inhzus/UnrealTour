@@ -51,9 +51,11 @@ namespace TourRainNiagaraBuilder
 	inline constexpr const TCHAR* MinimalEmitterPath     = TEXT("/Niagara/DefaultAssets/Templates/Emitters/Minimal.Minimal");
 	inline constexpr const TCHAR* SpawnRateModulePath    = TEXT("/Niagara/Modules/Emitter/SpawnRate.SpawnRate");
 
-	inline constexpr const TCHAR* DropMaterialPath       = TEXT("/Game/UnrealTour/VFX/M_TourRainDropParticle.M_TourRainDropParticle");
-	inline constexpr const TCHAR* BokehMaterialPath      = TEXT("/Game/UnrealTour/VFX/M_TourRainBokehParticle.M_TourRainBokehParticle");
-	inline constexpr const TCHAR* SplashMaterialPath     = TEXT("/Game/UnrealTour/VFX/M_TourRainMicroSplash.M_TourRainMicroSplash");
+	inline constexpr const TCHAR* DropMaterialPath         = TEXT("/Game/UnrealTour/VFX/M_TourRainDropParticle.M_TourRainDropParticle");
+	inline constexpr const TCHAR* BokehMaterialPath        = TEXT("/Game/UnrealTour/VFX/M_TourRainBokehParticle.M_TourRainBokehParticle");
+	inline constexpr const TCHAR* SplashMaterialPath       = TEXT("/Game/UnrealTour/VFX/M_TourRainMicroSplash.M_TourRainMicroSplash");
+	inline constexpr const TCHAR* SprayDropletMaterialPath = TEXT("/Game/UnrealTour/VFX/M_TourSprayDropletParticle.M_TourSprayDropletParticle");
+	inline constexpr const TCHAR* SpraySystemAssetName     = TEXT("NS_TourSprayDropletsGPU");
 
 	// Ultra default spawn rates (particles/s) matching 20,000 active GPU particles:
 	//   NearBokeh:   2667/s * 0.60 s =  1,600
@@ -458,15 +460,15 @@ bool bUnderBridge = (Pos.x >= User.ShelterMin.x && Pos.x <= User.ShelterMax.x &&
 
 float LifeNorm = saturate(Particles.Age / max(Particles.Lifetime, 0.05));
 float LifeFade = smoothstep(0.0, 0.18, LifeNorm) * (1.0 - smoothstep(0.75, 1.0, LifeNorm));
-// Radial velocity-stretched near-field rain wisps (1.4 m .. 6.2 m)
-float NearFade = smoothstep(135.0, 230.0, DistCm) * (1.0 - smoothstep(460.0, 640.0, DistCm));
-float FovAtten = lerp(0.35, 1.0, saturate(User.CameraFovScale));
-float3 RelNearVel = Vel - User.CameraVel * 0.72;
+float NearFade = smoothstep(160.0, 260.0, DistCm) * (1.0 - smoothstep(460.0, 640.0, DistCm));
+float FovAtten = lerp(0.55, 1.0, saturate(User.CameraFovScale));
+// Route B-v3: Curb radial hyperspace camera-vel coupling (0.72 -> 0.18) for clean wind-slanted wisps
+float3 RelNearVel = Vel - User.CameraVel * 0.18;
 float RelNearSpd = max(length(RelNearVel), 160.0);
-float StreakLenCm = clamp(RelNearSpd * 0.016, 12.0, 38.0);
-float StreakWidthCm = max(0.55, DistCm * 0.00055);
+float StreakLenCm = clamp(RelNearSpd * 0.012, 8.0, 22.0);
+float StreakWidthCm = max(0.85, DistCm * 0.0011);
 Particles.SpriteSize = float2(StreakWidthCm, StreakLenCm);
-float Alpha = (bOccludedByDepth || bUnderBridge) ? 0.0 : (LifeFade * NearFade * FovAtten * lerp(0.025, 0.068, saturate(User.RainIntensity)));
+float Alpha = (bOccludedByDepth || bUnderBridge) ? 0.0 : (LifeFade * NearFade * FovAtten * lerp(0.020, 0.052, saturate(User.RainIntensity)));
 
 Particles.Position = Pos;
 Particles.Velocity = RelNearVel;
@@ -673,13 +675,14 @@ if (bHitSurface || bBelowGround)
     Pos.z = BoxCenter.z + 0.48 * BoxSize.z;
 }
 
-// 5. Route B (Gap 4): Long razor-thin velocity-converging driving rain needles (42..128 cm)
-//    Sprite width holds 3 vertically staggered hairline sub-filaments in M_TourRainDropParticle (~2.6x density, 0 extra particles!)
-float3 RelCamVel = Vel - User.CameraVel * 0.68;
-float RelSpeedCmS = max(length(RelCamVel), 180.0);
-float ShutterLengthCm = clamp(RelSpeedCmS * 0.044, 42.0, 128.0);
-float BaseWidthCm = lerp(1.65, 2.75, DropClass);
-float MinPixelWidthCm = DistCm * 0.00125 * lerp(0.72, 1.0, saturate(User.CameraFovScale));
+// 5. Route B-v3: Low-CameraVel (0.15) wind-slanted sleek Hermite rain needles (22..52 cm) with Nyquist width floor
+//    Eliminates "Star Wars hyperspace" radial explosions & dotted TAA triple-tracks while keeping
+//    bOutputTranslucentVelocity=false intact!
+float3 RelCamVel = Vel - User.CameraVel * 0.15;
+float RelSpeedCmS = max(length(RelCamVel), 240.0);
+float ShutterLengthCm = clamp(RelSpeedCmS * 0.028, 22.0, 52.0);
+float BaseWidthCm = lerp(0.82, 1.38, DropClass);
+float MinPixelWidthCm = DistCm * 0.00155 * clamp(User.CameraFovScale, 0.32, 1.0);
 Particles.SpriteSize = float2(max(BaseWidthCm, MinPixelWidthCm), ShutterLengthCm);
 
 // 6. World-space Focus Car Headlight Cone Mie Forward-Scattering
@@ -698,17 +701,17 @@ if (HeadEnable > 0.01)
         float latSq = (perp.x * perp.x + perp.y * perp.y) / max(hSpread * hSpread, 1.0);
         float vertSq = (perp.z * perp.z) / max(vSpread * vSpread, 1.0);
         float cone = exp(-(latSq + vertSq) * 2.1) * smoothstep(120.0, 420.0, along) * pow(1.0 - saturate(along / 4800.0), 1.5);
-        Tint += float3(0.95, 1.02, 1.12) * (cone * HeadEnable * 1.15);
+        Tint += float3(0.95, 1.02, 1.12) * (cone * HeadEnable * 0.42);
     }
 }
 
-float NearFade = smoothstep(160.0, 420.0, DistCm);
+float NearFade = smoothstep(230.0, 520.0, DistCm);
 float FarFade = 1.0 - smoothstep(1700.0, 2400.0, DistCm);
-float FovAtten = lerp(0.45, 1.0, saturate(User.CameraFovScale));
-float ClassAlpha = lerp(0.62, 1.0, DropClass);
+float FovAtten = lerp(0.74, 1.0, saturate(User.CameraFovScale));
+float ClassAlpha = lerp(0.50, 0.84, DropClass);
 float Alpha = (bHitSurface || bBelowGround || bUnderBridge)
     ? 0.0
-    : (NearFade * FarFade * FovAtten * ClassAlpha * lerp(0.42, 0.78, saturate(User.RainIntensity)));
+    : (NearFade * FarFade * FovAtten * ClassAlpha * lerp(0.18, 0.36, saturate(User.RainIntensity)));
 
 Particles.Position = Pos;
 Particles.Velocity = RelCamVel; // drives VelocityAligned sprite orientation cleanly
@@ -755,7 +758,10 @@ float3 Gust = float3(sin(pf.y + t) * 180.0, cos(pf.x - t * 0.8) * 180.0, 0.0);
 Vel = lerp(Vel, float3(User.WindVelocity.x * 1.15, User.WindVelocity.y * 1.15, Vel.z) + Gust, saturate(dt * 3.0));
 Pos += Vel * dt;
 
-float3 BoxCenter = User.CameraPos + User.CameraFwd * 1800.0 + float3(0.0, 0.0, 420.0);
+// Route B-v3: Inverse-FOV telephoto focal-zone shift (shifts FarCurtain to 50..150 m on TV cams!)
+float TeleScale = 1.0 / clamp(User.CameraFovScale, 0.28, 1.0);
+float ForwardOffsetCm = 1800.0 * lerp(1.0, TeleScale, smoothstep(0.78, 0.42, User.CameraFovScale));
+float3 BoxCenter = User.CameraPos + User.CameraFwd * ForwardOffsetCm + float3(0.0, 0.0, 420.0);
 float3 BoxSize = float3(4800.0, 4800.0, 2200.0);
 float3 Rel = Pos - BoxCenter;
 Rel = frac(Rel / BoxSize + 0.5) * BoxSize - 0.5 * BoxSize;
@@ -766,10 +772,16 @@ bool bUnderBridge = (Pos.x >= User.ShelterMin.x && Pos.x <= User.ShelterMax.x &&
                      Pos.y >= User.ShelterMin.y && Pos.y <= User.ShelterMax.y &&
                      Pos.z <= User.ShelterMax.z && Pos.z >= User.ShelterMin.z);
 
-float NearFade = smoothstep(1400.0, 2200.0, DistCm);
-float FarFade = 1.0 - smoothstep(3800.0, 4700.0, DistCm);
-float FovAtten = clamp(User.CameraFovScale * User.CameraFovScale, 0.20, 1.0);
-float Alpha = bUnderBridge ? 0.0 : (NearFade * FarFade * FovAtten * lerp(0.20, 0.42, saturate(User.RainIntensity)));
+float NearStart = 1200.0 * lerp(1.0, TeleScale * 0.75, smoothstep(0.78, 0.42, User.CameraFovScale));
+float FarEnd = ForwardOffsetCm + 2800.0;
+float NearFade = smoothstep(NearStart * 0.75, NearStart, DistCm);
+float FarFade = 1.0 - smoothstep(FarEnd - 900.0, FarEnd, DistCm);
+// Telephoto optical depth compression boosts distant rain density cleanly on TV Broadcast (silv_03)!
+float TeleBoost = lerp(1.75, 0.85, saturate(User.CameraFovScale));
+float MinWidth = DistCm * 0.00175 * clamp(User.CameraFovScale, 0.30, 1.0);
+float LenCm = clamp(lerp(36.0, 74.0, saturate(TeleBoost - 0.7)), 32.0, 78.0);
+Particles.SpriteSize = float2(max(1.5, MinWidth), LenCm);
+float Alpha = bUnderBridge ? 0.0 : saturate(NearFade * FarFade * TeleBoost * lerp(0.16, 0.34, saturate(User.RainIntensity)));
 
 Particles.Position = Pos;
 Particles.Velocity = Vel;
@@ -844,22 +856,24 @@ bool bUnderBridge = (HitPosW.x >= User.ShelterMin.x && HitPosW.x <= User.Shelter
                      HitPosW.z <= User.ShelterMax.z && HitPosW.z >= User.ShelterMin.z);
 bool bValidSurface = bInsideView && (SceneDepth > 180.0) && (SceneDepth < 2600.0) && (HitNormalW.z > 0.45) && !bUnderBridge;
 
-if (bValidSurface)
+float CamSpeedCmS = length(User.CameraVel);
+float SpeedGate = 1.0 - smoothstep(1400.0, 2800.0, CamSpeedCmS);
+if (bValidSurface && SpeedGate > 0.02)
 {
-    // Route B (Gap 4): Delicate ground-hugging rebound micro-splash fizz (kills bright white tarmac ticks!)
-    Particles.Position = HitPosW + HitNormalW * 0.9;
+    // Route B-v3: Velocity-gated jewel-crisp micro-splash crowns (100% eliminates high-speed grey confetti smears!)
+    Particles.Position = HitPosW + HitNormalW * 0.6;
     float Angle = h3 * 6.2831853;
-    float HorizSpd = lerp(10.0, 24.0, h1);
-    float UpSpd = lerp(10.0, 26.0, h2);
+    float HorizSpd = lerp(8.0, 18.0, h1);
+    float UpSpd = lerp(12.0, 28.0, h2);
     float3 Radial = float3(cos(Angle) * HorizSpd, sin(Angle) * HorizSpd, 0.0);
-    Particles.Velocity = HitNormalW * UpSpd + Radial + User.WindVelocity * 0.06;
-    Particles.Lifetime = lerp(0.11, 0.20, h0);
+    Particles.Velocity = HitNormalW * UpSpd + Radial + User.WindVelocity * 0.04;
+    Particles.Lifetime = lerp(0.08, 0.15, h0);
     Particles.Age = 0.0;
-    float WidthCm = lerp(5.5, 10.5, h3);
-    float HeightCm = lerp(2.2, 4.8, h1);
+    float WidthCm = lerp(1.8, 3.4, h3);
+    float HeightCm = lerp(1.2, 2.4, h1);
     Particles.SpriteSize = float2(WidthCm, HeightCm);
-    float DistFade = smoothstep(200.0, 450.0, SceneDepth) * (1.0 - smoothstep(1300.0, 2200.0, SceneDepth));
-    float BaseAlpha = DistFade * lerp(0.09, 0.18, saturate(User.RainIntensity));
+    float DistFade = smoothstep(180.0, 380.0, SceneDepth) * (1.0 - smoothstep(1100.0, 1800.0, SceneDepth));
+    float BaseAlpha = DistFade * SpeedGate * lerp(0.14, 0.26, saturate(User.RainIntensity));
     Particles.Color = float4(User.SunAndSkyTint.rgb, BaseAlpha);
     Particles.Mass = BaseAlpha;
 }
@@ -1201,6 +1215,400 @@ Particles.Color = float4(User.SunAndSkyTint.rgb, Particles.Mass * Fade);
 		}
 		return true;
 	}
+
+	// =========================================================================
+	// Route B-v3: Dedicated GPU Niagara Atomized Spray Micro-Droplet & Puddle Bow-Wave System
+	//   /Game/UnrealTour/VFX/NS_TourSprayDropletsGPU (10,500 GPU particles, 1 DC, +0 MB RT Pool)
+	// =========================================================================
+
+	static FString BuildSprayDropletsSpawnHlsl()
+	{
+		return TEXT(R"HLSL(
+// AtomizedSprayDroplets Spawn: 8,000 ballistic glittering liquid micro-droplets off Focus + 3 rival tires
+float Seed = float(ExecIndex()) + frac(Engine.Time * 1.73) * 30000.0;
+float h0 = frac(sin(Seed * 12.9898 + 1.17) * 43758.5453);
+float h1 = frac(sin(Seed * 78.2330 + 3.41) * 24634.6345);
+float h2 = frac(sin(Seed * 39.4250 + 5.83) * 19384.2917);
+float h3 = frac(sin(Seed * 93.7110 + 7.29) * 61239.8123);
+float h4 = frac(sin(Seed * 51.1370 + 9.61) * 37123.5193);
+
+// Pick car slot [0..3] weighted toward active moving wet cars
+float4 p0 = User.Car0Params;
+float4 p1 = User.Car1Params;
+float4 p2 = User.Car2Params;
+float4 p3 = User.Car3Params;
+float w0 = saturate((p0.x - 650.0) / 2800.0) * p0.y * 1.30;
+float w1 = saturate((p1.x - 650.0) / 2800.0) * p1.y * 1.45;
+float w2 = saturate((p2.x - 650.0) / 2800.0) * p2.y * 1.15;
+float w3 = saturate((p3.x - 650.0) / 2800.0) * p3.y * 0.95;
+float wSum = w0 + w1 + w2 + w3;
+
+if (wSum <= 0.01)
+{
+    Particles.Position = User.CameraPos - float3(0.0, 0.0, 50000.0);
+    Particles.Velocity = float3(0.0, 0.0, 0.0);
+    Particles.Lifetime = 0.02;
+    Particles.Age = 0.02;
+    Particles.SpriteSize = float2(0.0, 0.0);
+    Particles.Color = float4(0.0, 0.0, 0.0, 0.0);
+    Particles.Mass = 0.0;
+}
+else
+{
+    float pick = h0 * wSum;
+    float3 rL = User.Car0RearL; float3 rR = User.Car0RearR;
+    float3 fL = User.Car0FrontL; float3 fR = User.Car0FrontR;
+    float3 fwd = User.Car0Fwd; float3 right = User.Car0Right;
+    float4 cp = p0;
+    if (pick > w0 && pick <= (w0 + w1))
+    {
+        rL = User.Car1RearL; rR = User.Car1RearR; fL = User.Car1FrontL; fR = User.Car1FrontR;
+        fwd = User.Car1Fwd; right = User.Car1Right; cp = p1;
+    }
+    else if (pick > (w0 + w1) && pick <= (w0 + w1 + w2))
+    {
+        rL = User.Car2RearL; rR = User.Car2RearR; fL = User.Car2FrontL; fR = User.Car2FrontR;
+        fwd = User.Car2Fwd; right = User.Car2Right; cp = p2;
+    }
+    else if (pick > (w0 + w1 + w2))
+    {
+        rL = User.Car3RearL; rR = User.Car3RearR; fL = User.Car3FrontL; fR = User.Car3FrontR;
+        fwd = User.Car3Fwd; right = User.Car3Right; cp = p3;
+    }
+
+    // 76% rear wheels (vivid rooster tails & focus-car rear fans), 24% front wheels
+    bool bRear = (h1 < 0.76);
+    bool bRightSide = (h2 >= 0.5);
+    float sideSign = bRightSide ? 1.0 : -1.0;
+    float3 wheelPos = bRear ? (bRightSide ? rR : rL) : (bRightSide ? fR : fL);
+    float3 up = float3(0.0, 0.0, 1.0);
+    float speed = cp.x;
+    float wet = saturate(cp.y);
+    float puddle = saturate(cp.z);
+    float rubyPower = cp.w;
+
+    // Eject tangentially off spinning wet tire tread into rear slipstream wake
+    float backOff = bRear ? lerp(18.0, 62.0, h3) : lerp(10.0, 34.0, h3);
+    float latJitter = (h4 - 0.5) * 34.0 + sideSign * lerp(2.0, 18.0, h3);
+    float zJitter = lerp(4.0, bRear ? 44.0 : 22.0, h2 * h2);
+    Particles.Position = wheelPos - fwd * backOff + right * latJitter + up * zJitter;
+
+    float carryFrac = bRear ? lerp(0.18, 0.52, h3) : lerp(0.12, 0.36, h3);
+    float upLaunch = bRear ? lerp(75.0, 265.0, h4) * (0.75 + 0.55 * puddle) : lerp(35.0, 130.0, h4);
+    float outLaunch = sideSign * lerp(28.0, 155.0, h1) * (0.75 + 0.50 * puddle);
+    Particles.Velocity = fwd * (speed * carryFrac) + up * upLaunch + right * outLaunch;
+
+    Particles.Lifetime = bRear ? lerp(0.28, 0.62, h4) : lerp(0.18, 0.36, h4);
+    Particles.Age = 0.0;
+
+    // Multi-scale glittering micro-droplet sizes (1.4..4.4 cm stretched along motion)
+    float dropSize = lerp(1.4, 4.4, h3 * h3);
+    float dropLen = clamp(dropSize * lerp(2.8, 7.2, saturate(speed / 4500.0)), 4.5, 28.0);
+    Particles.SpriteSize = float2(dropSize, dropLen);
+
+    // Pack base alpha & seed in Mass (Color.rgb carries live 32-bit float ruby scatter + glint!)
+    float baseAlpha = saturate(lerp(0.24, 0.68, wet * (0.75 + 0.45 * puddle)) * (bRear ? 1.0 : 0.72));
+    Particles.Mass = baseAlpha;
+    Particles.Color = float4(rubyPower * (bRear ? 0.65 : 0.0), 0.75 + 0.25 * h4, puddle, baseAlpha);
+}
+)HLSL");
+	}
+
+	static FString BuildSprayDropletsUpdateHlsl()
+	{
+		return TEXT(R"HLSL(
+float dt = max(Engine.DeltaTime, 0.0001);
+float3 Pos = Particles.Position;
+float3 Vel = Particles.Velocity;
+
+// 3D divergence-free curl-noise turbulence + aerodynamic drag + real -9.8 m/s^2 gravity
+float t = Engine.Time * 3.2;
+float3 pf = Pos * 0.0085;
+float3 Curl = float3(
+    sin(pf.y + t) * cos(pf.z * 1.3 - t * 0.8),
+    cos(pf.z + t * 1.1) * sin(pf.x * 1.2 + t * 0.7),
+    sin(pf.x - pf.y + t * 0.9) * 0.45) * 165.0;
+
+Vel *= max(0.0, 1.0 - dt * 2.15);
+Vel.z -= 980.0 * dt;
+Vel += (Curl + User.WindVelocity * 0.35) * dt;
+Pos += Vel * dt;
+
+// Live 3D world-space analytical ruby backlight from all 4 active cars' rear lamps (0 8-bit clamping!)
+float rubyScatter = 0.0;
+{
+    float3 carRearPos[4] = {
+        0.5 * (User.Car0RearL + User.Car0RearR) - User.Car0Fwd * 78.0 + float3(0.0, 0.0, 62.0),
+        0.5 * (User.Car1RearL + User.Car1RearR) - User.Car1Fwd * 78.0 + float3(0.0, 0.0, 62.0),
+        0.5 * (User.Car2RearL + User.Car2RearR) - User.Car2Fwd * 78.0 + float3(0.0, 0.0, 62.0),
+        0.5 * (User.Car3RearL + User.Car3RearR) - User.Car3Fwd * 78.0 + float3(0.0, 0.0, 62.0)
+    };
+    float3 carRearDir[4] = { -User.Car0Fwd, -User.Car1Fwd, -User.Car2Fwd, -User.Car3Fwd };
+    float carRuby[4] = { User.Car0Params.w, User.Car1Params.w, User.Car2Params.w, User.Car3Params.w };
+    [unroll]
+    for (int k = 0; k < 4; ++k)
+    {
+        if (carRuby[k] > 0.01)
+        {
+            float3 d = Pos - carRearPos[k];
+            float distSq = dot(d, d);
+            if (distSq < 900.0 * 900.0)
+            {
+                float dist = sqrt(max(distSq, 100.0));
+                float along = dot(d, carRearDir[k]);
+                if (along > -45.0)
+                {
+                    float cone = smoothstep(0.15, 0.82, along / dist);
+                    float falloff = 1.0 / (1.0 + distSq * 0.000018);
+                    rubyScatter += carRuby[k] * cone * falloff;
+                }
+            }
+        }
+    }
+}
+
+float LifeNorm = saturate(Particles.Age / max(Particles.Lifetime, 0.05));
+float Env = smoothstep(0.0, 0.08, LifeNorm) * pow(1.0 - LifeNorm, 1.35);
+float DistToCam = max(length(Pos - User.CameraPos), 1.0);
+float CamSafeFade = smoothstep(105.0, 210.0, DistToCam);
+float TeleBoost = lerp(1.35, 1.0, saturate(User.CameraFovScale));
+float MinWidth = DistToCam * 0.0014 * clamp(User.CameraFovScale, 0.30, 1.0);
+Particles.SpriteSize = float2(max(Particles.SpriteSize.x, MinWidth), Particles.SpriteSize.y);
+Particles.Position = Pos;
+Particles.Velocity = Vel;
+Particles.Color = float4(min(rubyScatter * 2.2, 4.0), Particles.Color.g, Particles.Color.b, saturate(Particles.Mass * Env * CamSafeFade * TeleBoost));
+)HLSL");
+	}
+
+	static FString BuildPuddleBowWavesSpawnHlsl()
+	{
+		return TEXT(R"HLSL(
+// PuddleBowWaves Spawn: 2,500 energetic lateral/upward curved splash sheets bursting sideways off wheels in standing puddles!
+float Seed = float(ExecIndex()) + frac(Engine.Time * 2.31) * 35000.0;
+float h0 = frac(sin(Seed * 12.9898 + 2.37) * 43758.5453);
+float h1 = frac(sin(Seed * 78.2330 + 4.91) * 24634.6345);
+float h2 = frac(sin(Seed * 39.4250 + 6.17) * 19384.2917);
+float h3 = frac(sin(Seed * 93.7110 + 8.73) * 61239.8123);
+float h4 = frac(sin(Seed * 51.1370 + 1.59) * 37123.5193);
+
+float4 p0 = User.Car0Params; float4 p1 = User.Car1Params; float4 p2 = User.Car2Params; float4 p3 = User.Car3Params;
+float w0 = saturate((p0.x - 800.0) / 2600.0) * saturate((p0.z - 0.18) / 0.45);
+float w1 = saturate((p1.x - 800.0) / 2600.0) * saturate((p1.z - 0.18) / 0.45) * 1.3;
+float w2 = saturate((p2.x - 800.0) / 2600.0) * saturate((p2.z - 0.18) / 0.45);
+float w3 = saturate((p3.x - 800.0) / 2600.0) * saturate((p3.z - 0.18) / 0.45);
+float wSum = w0 + w1 + w2 + w3;
+
+if (wSum <= 0.01)
+{
+    Particles.Position = User.CameraPos - float3(0.0, 0.0, 50000.0);
+    Particles.Velocity = float3(0.0, 0.0, 0.0);
+    Particles.Lifetime = 0.02;
+    Particles.Age = 0.02;
+    Particles.SpriteSize = float2(0.0, 0.0);
+    Particles.Color = float4(0.0, 0.0, 0.0, 0.0);
+    Particles.Mass = 0.0;
+}
+else
+{
+    float pick = h0 * wSum;
+    float3 rL = User.Car0RearL; float3 rR = User.Car0RearR;
+    float3 fL = User.Car0FrontL; float3 fR = User.Car0FrontR;
+    float3 fwd = User.Car0Fwd; float3 right = User.Car0Right;
+    float4 cp = p0;
+    if (pick > w0 && pick <= (w0 + w1))
+    {
+        rL = User.Car1RearL; rR = User.Car1RearR; fL = User.Car1FrontL; fR = User.Car1FrontR;
+        fwd = User.Car1Fwd; right = User.Car1Right; cp = p1;
+    }
+    else if (pick > (w0 + w1) && pick <= (w0 + w1 + w2))
+    {
+        rL = User.Car2RearL; rR = User.Car2RearR; fL = User.Car2FrontL; fR = User.Car2FrontR;
+        fwd = User.Car2Fwd; right = User.Car2Right; cp = p2;
+    }
+    else if (pick > (w0 + w1 + w2))
+    {
+        rL = User.Car3RearL; rR = User.Car3RearR; fL = User.Car3FrontL; fR = User.Car3FrontR;
+        fwd = User.Car3Fwd; right = User.Car3Right; cp = p3;
+    }
+
+    // 55% front tires (classic lateral bow-wave water fan!) + 45% rear tires
+    bool bRear = (h1 < 0.45);
+    bool bRightSide = (h2 >= 0.5);
+    float sideSign = bRightSide ? 1.0 : -1.0;
+    float3 wheelPos = bRear ? (bRightSide ? rR : rL) : (bRightSide ? fR : fL);
+    float3 up = float3(0.0, 0.0, 1.0);
+    float speed = cp.x;
+    float puddle = saturate(cp.z);
+
+    // Energetic lateral curved splash jet bursting outward & upward from tire contact patch
+    Particles.Position = wheelPos + right * (sideSign * lerp(14.0, 28.0, h3)) + up * lerp(3.0, 14.0, h4) - fwd * lerp(0.0, 24.0, h3);
+    float outSpd = sideSign * lerp(240.0, 520.0, h3) * (0.75 + 0.55 * puddle);
+    float upSpd = lerp(165.0, 390.0, h4) * (0.75 + 0.55 * puddle);
+    Particles.Velocity = fwd * (speed * lerp(0.28, 0.48, h2)) + right * outSpd + up * upSpd;
+    Particles.Lifetime = lerp(0.18, 0.34, h4);
+    Particles.Age = 0.0;
+
+    float sz = lerp(2.8, 6.8, h3);
+    Particles.SpriteSize = float2(sz, sz * lerp(2.6, 5.2, h4));
+    float baseAlpha = saturate(lerp(0.28, 0.62, puddle));
+    Particles.Mass = baseAlpha;
+    Particles.Color = float4(0.0, 1.0, 1.0, baseAlpha);
+}
+)HLSL");
+	}
+
+	static FString BuildPuddleBowWavesUpdateHlsl()
+	{
+		return TEXT(R"HLSL(
+float dt = max(Engine.DeltaTime, 0.0001);
+float3 Pos = Particles.Position;
+float3 Vel = Particles.Velocity;
+
+Vel *= max(0.0, 1.0 - dt * 1.45);
+Vel.z -= 1180.0 * dt; // fast ballistic water-arc settling back onto tarmac
+Pos += Vel * dt;
+
+float LifeNorm = saturate(Particles.Age / max(Particles.Lifetime, 0.05));
+float Env = smoothstep(0.0, 0.10, LifeNorm) * pow(1.0 - LifeNorm, 1.25);
+float DistToCam = max(length(Pos - User.CameraPos), 1.0);
+float CamSafeFade = smoothstep(115.0, 220.0, DistToCam);
+Particles.Position = Pos;
+Particles.Velocity = Vel;
+Particles.Color = float4(Particles.Color.r, 1.0, 1.0, saturate(Particles.Mass * Env * CamSafeFade));
+)HLSL");
+	}
+
+	static bool BuildAndSaveTourSprayNiagaraSystem(FAutomationTestBase* Test)
+	{
+		UNiagaraEmitter* MinimalEmitter = LoadObject<UNiagaraEmitter>(nullptr, MinimalEmitterPath);
+		UNiagaraScript* SpawnRateScript = LoadObject<UNiagaraScript>(nullptr, SpawnRateModulePath);
+		UMaterialInterface* SprayDropMat = LoadObject<UMaterialInterface>(nullptr, SprayDropletMaterialPath);
+
+		if (!MinimalEmitter || !SpawnRateScript || !SprayDropMat)
+		{
+			if (Test)
+			{
+				Test->AddError(FString::Printf(
+					TEXT("Missing prerequisites for NS_TourSprayDropletsGPU (Minimal=%d SpawnRate=%d SprayDropMat=%d). Run CreateRainV21Assets.py first."),
+					MinimalEmitter != nullptr, SpawnRateScript != nullptr, SprayDropMat != nullptr));
+			}
+			return false;
+		}
+
+		UNiagaraScript* DropSpawnMod = CreateCustomHlslModuleScript(TEXT("NMS_TourSprayDropSpawn"), BuildSprayDropletsSpawnHlsl(), false, Test);
+		UNiagaraScript* DropUpdateMod = CreateCustomHlslModuleScript(TEXT("NMS_TourSprayDropUpdate"), BuildSprayDropletsUpdateHlsl(), false, Test);
+		UNiagaraScript* BowSpawnMod = CreateCustomHlslModuleScript(TEXT("NMS_TourSprayBowSpawn"), BuildPuddleBowWavesSpawnHlsl(), false, Test);
+		UNiagaraScript* BowUpdateMod = CreateCustomHlslModuleScript(TEXT("NMS_TourSprayBowUpdate"), BuildPuddleBowWavesUpdateHlsl(), false, Test);
+		if (!DropSpawnMod || !DropUpdateMod || !BowSpawnMod || !BowUpdateMod)
+		{
+			return false;
+		}
+
+		const FString SystemPkgPath = FString::Printf(TEXT("%s/%s"), VfxPackageRoot, SpraySystemAssetName);
+		UPackage* OldPkg = FindPackage(nullptr, *SystemPkgPath);
+		if (!OldPkg)
+		{
+			OldPkg = LoadPackage(nullptr, *SystemPkgPath, LOAD_Quiet | LOAD_NoWarn);
+		}
+		if (OldPkg)
+		{
+			OldPkg->FullyLoad();
+			if (UObject* OldObj = FindObject<UObject>(OldPkg, SpraySystemAssetName))
+			{
+				OldObj->ClearFlags(RF_Public | RF_Standalone);
+				OldObj->Rename(nullptr, GetTransientPackage(), REN_DontCreateRedirectors | REN_NonTransactional);
+			}
+		}
+
+		FNiagaraExternalEditContext CreateCtx;
+		UNiagaraSystem* System = UNiagaraExternalEditUtilities::CreateNiagaraSystem(
+			SpraySystemAssetName, VfxPackageRoot, nullptr, CreateCtx);
+		if (!System || CreateCtx.HasErrors())
+		{
+			return false;
+		}
+
+		System->SetWarmupTime(0.0f);
+		System->bFixedBounds = true;
+		System->SetFixedBounds(FBox(FVector(-16000.0), FVector(16000.0)));
+
+		FNiagaraExternalEditContext Ctx(System);
+		TArray<FNiagaraExt_UserVariable> UserVars = {
+			MakeUserVec3(TEXT("User.CameraPos"),         FVector3f::ZeroVector),
+			MakeUserFloat(TEXT("User.CameraFovScale"),   1.0f),
+			MakeUserVec3(TEXT("User.WindVelocity"),      FVector3f::ZeroVector),
+			MakeUserColor(TEXT("User.SunAndSkyTint"),    FLinearColor(0.45f, 0.52f, 0.62f, 1.0f)),
+			MakeUserFloat(TEXT("User.SpawnRateDroplets"),16000.0f),
+			MakeUserFloat(TEXT("User.SpawnRateBowWaves"),10000.0f),
+		};
+		for (int32 K = 0; K < 4; ++K)
+		{
+			UserVars.Add(MakeUserVec3(FName(*FString::Printf(TEXT("User.Car%dRearL"),  K)), FVector3f(0.f, 0.f, -50000.f)));
+			UserVars.Add(MakeUserVec3(FName(*FString::Printf(TEXT("User.Car%dRearR"),  K)), FVector3f(0.f, 0.f, -50000.f)));
+			UserVars.Add(MakeUserVec3(FName(*FString::Printf(TEXT("User.Car%dFrontL"), K)), FVector3f(0.f, 0.f, -50000.f)));
+			UserVars.Add(MakeUserVec3(FName(*FString::Printf(TEXT("User.Car%dFrontR"), K)), FVector3f(0.f, 0.f, -50000.f)));
+			UserVars.Add(MakeUserVec3(FName(*FString::Printf(TEXT("User.Car%dFwd"),    K)), FVector3f(1.f, 0.f, 0.f)));
+			UserVars.Add(MakeUserVec3(FName(*FString::Printf(TEXT("User.Car%dRight"),  K)), FVector3f(0.f, 1.f, 0.f)));
+			UserVars.Add(MakeUserColor(FName(*FString::Printf(TEXT("User.Car%dParams"),K)), FLinearColor(0.f, 0.f, 0.f, 0.f)));
+		}
+		for (const FNiagaraExt_UserVariable& Var : UserVars)
+		{
+			UNiagaraExternalEditUtilities::AddUserVariable(System, Var, Ctx);
+		}
+
+		bool bOk = true;
+		bOk &= ConfigureGpuEmitter(System, TEXT("AtomizedSprayDroplets"), MinimalEmitter, SpawnRateScript,
+			DropSpawnMod, DropUpdateMod, TEXT("User.SpawnRateDroplets"), SprayDropMat,
+			ENiagaraSpriteAlignment::VelocityAligned, 8500, Ctx, Test);
+		bOk &= ConfigureGpuEmitter(System, TEXT("PuddleBowWaves"), MinimalEmitter, SpawnRateScript,
+			BowSpawnMod, BowUpdateMod, TEXT("User.SpawnRateBowWaves"), SprayDropMat,
+			ENiagaraSpriteAlignment::VelocityAligned, 3000, Ctx, Test);
+
+		if (!bOk || Ctx.HasErrors())
+		{
+			for (const FText& Err : Ctx.Errors)
+			{
+				if (Test) Test->AddError(FString::Printf(TEXT("Spray Niagara builder error: %s"), *Err.ToString()));
+			}
+			return false;
+		}
+
+		System->RequestCompile(false);
+		System->WaitForCompilationComplete(true, true);
+
+		FNiagaraExt_SystemCompileState CompileState;
+		UNiagaraExternalEditUtilities::GetSystemCompileState(System, CompileState, Ctx);
+		if (CompileState.bHasErrors)
+		{
+			for (const FNiagaraExt_ScriptCompileInfo& Info : CompileState.Scripts)
+			{
+				for (const FNiagaraExt_CompileEvent& Ev : Info.CompileEvents)
+				{
+					if (Ev.Severity == ENiagaraExt_CompileEventSeverity::Error && Test)
+					{
+						Test->AddError(FString::Printf(
+							TEXT("Spray Niagara compile ERROR [%s/%s]: %s"),
+							*Info.EmitterName.ToString(), *Info.ScriptName.ToString(), *Ev.Message));
+					}
+				}
+			}
+			return false;
+		}
+
+		if (!SaveAssetPackage(System->GetOutermost(), System, SpraySystemAssetName))
+		{
+			if (Test) Test->AddError(TEXT("Failed to save NS_TourSprayDropletsGPU.uasset"));
+			return false;
+		}
+
+		if (Test)
+		{
+			Test->AddInfo(FString::Printf(
+				TEXT("Built & compiled NS_TourSprayDropletsGPU cleanly: %d GPU emitters, 0 errors, warnings=%d"),
+				System->GetNumEmitters(), CompileState.bHasWarnings ? 1 : 0));
+		}
+		return true;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourRainV21BuildNiagaraTest, "UnrealTour.Visuals.RainV21.BuildNiagaraAssets",
@@ -1213,7 +1621,9 @@ bool FTourRainV21BuildNiagaraTest::RunTest(const FString&)
 	{
 		return true;
 	}
-	return TourRainNiagaraBuilder::BuildAndSaveTourRainNiagaraSystem(this);
+	bool bOk = TourRainNiagaraBuilder::BuildAndSaveTourRainNiagaraSystem(this);
+	bOk &= TourRainNiagaraBuilder::BuildAndSaveTourSprayNiagaraSystem(this);
+	return bOk;
 }
 
 #endif

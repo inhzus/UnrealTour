@@ -1315,8 +1315,9 @@ void ATourStormSquallRingActor::InitializeRing()
 	}
 	bRingInitialized = true;
 
-	// Build 2 staggered 8-panel panoramic distant storm squall rings (175 m inner & 285 m outer)
-	// in 1 single draw call so Ardennes hills & distant grandstands sit behind drifting rain curtains.
+	// Route B-v3: Build 3 staggered valley-aware patchy storm-cell squall rings (65 m foreground valley shaft,
+	// 130 m mid-hillside veil, 240 m distant ridge squall) in 1 single draw call so Spa Ardennes hills & Suzuka
+	// grandstands display drifting rain-shaft curtains weaving IN FRONT of ridges with clear azimuthal gaps!
 	TArray<FVector> Verts;
 	TArray<int32> Indices;
 	TArray<FVector> Normals;
@@ -1324,19 +1325,20 @@ void ATourStormSquallRingActor::InitializeRing()
 	TArray<FVector2D> UV1;
 	TArray<FLinearColor> Colors;
 
-	constexpr int32 PanelsPerRing = 8;
-	const double RingRadiiCm[2] = { 17500.0, 28500.0 };
-	const double RingBaseZCm[2] = { -2200.0, -3200.0 };
-	const double RingTopZCm[2]  = {  8500.0, 12500.0 };
-	const float  RingAlpha[2]   = { 0.85f, 1.0f };
+	constexpr int32 PanelsPerRing = 10;
+	constexpr int32 NumRings = 3;
+	const double RingRadiiCm[NumRings] = {  6500.0, 13000.0, 24000.0 };
+	const double RingBaseZCm[NumRings] = { -1600.0, -2400.0, -3400.0 };
+	const double RingTopZCm[NumRings]  = {  5200.0,  8600.0, 12800.0 };
+	const float  RingAlpha[NumRings]   = {   0.62f,   0.86f,   1.00f };
 
-	for (int32 RingIdx = 0; RingIdx < 2; ++RingIdx)
+	for (int32 RingIdx = 0; RingIdx < NumRings; ++RingIdx)
 	{
 		const double Radius = RingRadiiCm[RingIdx];
 		const double Z0 = RingBaseZCm[RingIdx];
 		const double Z1 = RingTopZCm[RingIdx];
-		const double AngleOffset = (RingIdx == 1) ? (UE_PI / double(PanelsPerRing)) : 0.0;
-		const double HalfArc = (UE_TWO_PI / double(PanelsPerRing)) * 0.62;
+		const double AngleOffset = (RingIdx == 1) ? (UE_PI / double(PanelsPerRing)) : ((RingIdx == 2) ? (UE_PI * 0.5 / double(PanelsPerRing)) : 0.0);
+		const double HalfArc = (UE_TWO_PI / double(PanelsPerRing)) * 0.58;
 
 		for (int32 P = 0; P < PanelsPerRing; ++P)
 		{
@@ -1349,14 +1351,15 @@ void ATourStormSquallRingActor::InitializeRing()
 			const FVector P01(FMath::Cos(A0) * Radius, FMath::Sin(A0) * Radius, Z1);
 			const FVector InNorm(-FMath::Cos(CenterAng), -FMath::Sin(CenterAng), 0.0);
 			const float Seed = float(P + RingIdx * PanelsPerRing) * 0.371f;
-			const float ScaleVar = (RingIdx == 0) ? 0.35f : 0.78f;
-			const FLinearColor Col(1.f, 1.f, 1.f, RingAlpha[RingIdx]);
+			// Azimuthal patchy storm-cell density variation (thick shafts alternating with dark clear breaks)
+			const float CellPatch = 0.42f + 0.58f * FMath::Abs(FMath::Sin(float(CenterAng * 2.5 + double(RingIdx) * 1.17)));
+			const FLinearColor Col(1.f, 1.f, 1.f, RingAlpha[RingIdx] * CellPatch);
 
 			const int32 Base = Verts.Num();
 			Verts.Append({ P00, P10, P11, P01 });
 			Normals.Append({ InNorm, InNorm, InNorm, InNorm });
 			UV0.Append({ FVector2D(0.0, 0.0), FVector2D(1.0, 0.0), FVector2D(1.0, 1.0), FVector2D(0.0, 1.0) });
-			UV1.Append({ FVector2D(Seed, ScaleVar), FVector2D(Seed, ScaleVar), FVector2D(Seed, ScaleVar), FVector2D(Seed, ScaleVar) });
+			UV1.Append({ FVector2D(Seed, CellPatch), FVector2D(Seed, CellPatch), FVector2D(Seed, CellPatch), FVector2D(Seed, CellPatch) });
 			Colors.Append({ Col, Col, Col, Col });
 			Indices.Append({ Base + 0, Base + 1, Base + 2, Base + 0, Base + 2, Base + 3 });
 		}
@@ -2980,31 +2983,60 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 	bCamCameraCut = false;
 	VisualState.CameraFovScale = ComputeCameraFovScale(CamFovDeg);
 
-	// Compute trailing draft spray exposure when focus car follows closely behind a rival in wet conditions.
+	// Route B-v3: Asymmetric fast-attack (0.18 s) / slow-decay (1.40 s) wake-corridor spray burst envelope
+	// sampling actual lead-car speed, per-wheel spray & local wetness/puddle exposure (0 in dry/Showroom/Stability).
 	const ATourDriver* FocusCar = PrimaryDriver ? PrimaryDriver->GetFocusedCar() : (Drivers.Num() > 0 ? Drivers[0] : nullptr);
-	float DraftSpray = 0.0f;
-	if (FocusCar && !bInMenu && VisualState.GlobalWetness > DraftSprayMinWetness && Drivers.Num() > 1)
+	float RawDraftSpray = 0.0f;
+	if (FocusCar && !bInMenu && !bInShowroom && !bRenderStabilityActive && VisualState.GlobalWetness > DraftSprayMinWetness && Drivers.Num() > 1)
 	{
 		const FVector FocusPos = FocusCar->GetActorLocation();
-		const FVector FocusFwd = FocusCar->GetActorForwardVector();
+		const FVector FocusFwd = FocusCar->GetActorForwardVector().GetSafeNormal(1e-4, FVector::ForwardVector);
+		const FVector FocusRight = FocusCar->GetActorRightVector().GetSafeNormal(1e-4, FVector::RightVector);
 		for (const ATourDriver* Other : Drivers)
 		{
 			if (!IsValid(Other) || Other == FocusCar) continue;
 			const FVector ToOther = Other->GetActorLocation() - FocusPos;
 			const double DistCm = ToOther.Size();
-			if (DistCm > DraftSprayMinDistCm && DistCm < DraftSprayMaxDistCm)
+			if (DistCm > DraftSprayMinDistCm && DistCm < 3200.0)
 			{
-				const double AheadDot = FVector::DotProduct(ToOther / DistCm, FocusFwd);
-				if (AheadDot > DraftSprayMinAheadDot)
+				const double AheadCm = FVector::DotProduct(ToOther, FocusFwd);
+				const double LatCm = FMath::Abs(FVector::DotProduct(ToOther, FocusRight));
+				// Real wake corridor expands gently behind lead car (~1.6 m at bumper -> ~3.4 m at 30 m)
+				const double CorridorHalfW = 165.0 + FMath::Clamp(AheadCm / 3000.0, 0.0, 1.0) * 180.0;
+				if (AheadCm > DraftSprayMinDistCm && LatCm < CorridorHalfW)
 				{
-					const float Proximity = 1.0f - FMath::Clamp(
-						float((DistCm - DraftSprayNearDistCm) / DraftSprayFalloffSpanCm), 0.0f, 1.0f);
-					DraftSpray = FMath::Max(DraftSpray, Proximity * VisualState.GlobalWetness);
+					const float LeadSpeedMps = FMath::Clamp(float(FMath::Abs(Other->Speed)) * (1.0f / 3.6f), 0.0f, 100.0f);
+					const float SpeedFactor = FMath::Clamp((LeadSpeedMps - 10.0f) / 34.0f, 0.0f, 1.0f);
+					float RearWheelSpray = 0.0f;
+					for (int32 C = 2; C < 4; ++C)
+					{
+						const TourSlip::FWheelSlipVfxAudioState& W = Other->WheelSlipState[C];
+						if (W.bSupported != 0)
+						{
+							const float WSp = (W.SurfaceKind == TourSlip::ESurfaceKind::WetAsphalt)
+								? FMath::Max(0.55f, W.WetSprayIntensity) : W.WetSprayIntensity;
+							RearWheelSpray = FMath::Max(RearWheelSpray, WSp);
+						}
+					}
+					const float WakeWetDrive = FMath::Max(VisualState.GlobalWetness * (0.65f + 0.55f * VisualState.GlobalPuddleLevel), RearWheelSpray);
+					const float LongProx = 1.0f - FMath::Clamp(float((AheadCm - 450.0) / 2600.0), 0.0f, 1.0f);
+					const float LatCenter = 1.0f - FMath::SmoothStep(float(CorridorHalfW * 0.45), float(CorridorHalfW), float(LatCm));
+					RawDraftSpray = FMath::Max(RawDraftSpray, FMath::Clamp(LongProx * LatCenter * SpeedFactor * WakeWetDrive * 1.35f, 0.0f, 1.0f));
 				}
 			}
 		}
 	}
-	VisualState.DraftSprayExposure = DraftSpray;
+	if (bInShowroom || bRenderStabilityActive || VisualState.GlobalWetness <= DraftSprayMinWetness)
+	{
+		SmoothedDraftSpray = 0.0f;
+	}
+	else if (SafeDt > 0.0f)
+	{
+		const float TauS = (RawDraftSpray > SmoothedDraftSpray) ? 0.18f : 1.40f;
+		const float Alpha = 1.0f - FMath::Exp(-SafeDt / TauS);
+		SmoothedDraftSpray = FMath::Lerp(SmoothedDraftSpray, RawDraftSpray, Alpha);
+	}
+	VisualState.DraftSprayExposure = FMath::Clamp(SmoothedDraftSpray, 0.0f, 1.0f);
 
 	// Item 446 Q3: Sync real live PDE water depth & wetness onto PrimaryDriver->Instruments.Weather for
 	// BOTH static rain (LightRain / HeavyRain) and dynamic weather so HUD never shows stale hardcoded 2.6 mm.
@@ -3272,6 +3304,22 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 					ActiveAtmos.TimeOfDay,
 					CircuitId,
 					bCloudsVisible);
+			}
+			// Route B-v3: Pre-load M_PP_RainLens once on wet outdoor races so first slipstream wake burst
+			// in LightRain never hits a 1-frame async LoadObject DefaultPostProcessMaterial border flash.
+			if (!RainLensMID && !bInMenu && !bInShowroom && !bInCircuitShowcase && !bRenderStabilityActive
+				&& VisualState.GlobalWetness > DraftSprayMinWetness)
+			{
+				if (UMaterialInterface* PreloadMat = LoadObject<UMaterialInterface>(nullptr, RainLensMatPath))
+				{
+					PreloadMat->EnsureIsComplete();
+					RainLensMID = UMaterialInstanceDynamic::Create(PreloadMat, this);
+					AppliedRainLensWeight = -1.f;
+					AppliedRainLensClearRadius = -1.f;
+					AppliedRainLensDraftSpray = -1.f;
+					AppliedRainLensBlendWeight = -1.f;
+					AppliedRainLensOnboardMode = 0.0f;
+				}
 			}
 			EnsureRainLensOnCamera(DriverCam, BlendWeight, LensWeight, ClearRadius, VisualState.DraftSprayExposure, bCamIsOnboardView);
 		}

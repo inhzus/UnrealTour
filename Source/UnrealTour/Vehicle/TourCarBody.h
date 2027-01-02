@@ -172,12 +172,12 @@ public:
 		FVector LocalOffsetCm = FVector(-220.0, 56.0, 30.0); // cm, chassis-local rear mount (+Y = half-spacing)
 		float SourceWidthCm = 38.0f;         // cm, tightened horizontal emitting bar width (kills bottom-screen red carpet)
 		float SourceHeightCm = 3.8f;         // cm, ultra-slim vertical height (3.5..6.5 cm)
-		float PitchDeg = -1.5f;              // deg, low grazing rear pitch in [-6..0] deg (eliminates ground disc)
-		float BarnDoorAngleDeg = 22.0f;      // deg, Route B tight barn-doors collimate specular into sharp vertical columns
+		float PitchDeg = -2.4f;              // deg, low grazing rear pitch in [-6..0] deg (eliminates ground disc)
+		float BarnDoorAngleDeg = 29.0f;      // deg, Route B-v3 cohesive ruby columns + wet diffuser spill
 		float BarnDoorLengthCm = 34.0f;      // cm, virtual optical lens housing depth
-		float AttenuationRadiusCm = 760.0f;  // cm (7.6 m), long stretched wet-road specular reflection columns
+		float AttenuationRadiusCm = 820.0f;  // cm (8.2 m), long stretched wet-road specular reflection columns
 		float SpecularScale = 1.00f;         // full grazing specular highlight column on wet asphalt (UE clamps [0..1])
-		float DiffuseScale = 0.01f;          // 100:1 specular-to-diffuse ratio (strictly zero red floor wash!)
+		float DiffuseScale = 0.018f;         // restrained wet diffuser spill without ground wash
 	};
 
 	// Named photometric constants for physical inverse-squared rear taillight RectLights (Candelas).
@@ -215,12 +215,12 @@ public:
 	static constexpr float RivalHeadlightDryDuskCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::RivalHeadlightDryDuskPhysicalCd);
 	static constexpr float RivalHeadlightWetCandelas = TourRadiometry::PhysicalCandelasToEngine(TourRadiometry::RivalHeadlightWetPhysicalCd);
 	static constexpr float RivalHeadlightRadiusCm = 2800.0f;        // cm (28 m), close-rival forward road pool
-	static constexpr float FocusHeadlightWetSpecularScale = 0.45f;  // restrained wet specular (no wall/wing blowout)
+	static constexpr float FocusHeadlightWetSpecularScale = 0.90f;  // Route B-v3 crisp wet-tarmac LED beam reflections
 	static constexpr float FocusHeadlightDrySpecularScale = 0.25f;  // subtle dry low-beam specular (Wave 2 reflection enabled)
 	static constexpr float FocusHeadlightWetReflectThresh = 0.10f;  // [0..1], wet vs dry road threshold
 	static constexpr float FocusHeadlightLeadCloseDistCm = 1000.0f; // cm (10 m), min close-following attenuation floor
 	static constexpr float FocusHeadlightLeadFarDistCm = 2000.0f;   // cm (20 m), full unattenuated beam distance
-	static constexpr float FocusHeadlightLeadMinAtten = 0.08f;      // 8% floor prevents blowing out leading car rear
+	static constexpr float FocusHeadlightLeadMinAtten = 0.38f;      // Route B-v3 grazing-dip close-follow preserves tarmac beam without bumper washout
 
 	// Wave 2A / Item 446 / Item 458 / Item 484 Q2 / Item 553 Option 2A / Visuals 3.0 Wave 2 weather lighting:
 	void SetWeatherLightingState(
@@ -352,6 +352,8 @@ private:
 	void EnsureRivalHeadlightSpot();
 	void EnsureRearTaillightRectLights();
 	void EnsureRivalHeadlightHalos();
+	void EnsureHeadlightVolumetricCones();
+	void EnsureRainLightWetHalos();
 	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1, bool bEnableWheelShadows = true);
 	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
 	void InitializeWheelBlurDiscs();
@@ -403,6 +405,10 @@ private:
 	UPROPERTY(Transient) TObjectPtr<URectLightComponent> RearTaillightRectLightR;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> HeadlightHaloMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> HeadlightHaloMID;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> HeadlightVolumetricConeMesh;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> HeadlightVolumetricConeMID;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> RainLightHaloMesh;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> RainLightHaloMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Su7GlazingMaterial;
 	TWeakObjectPtr<UMaterialInstanceDynamic> ContactAOMID;
 	FVector PrevContactAOActorLoc = FVector::ZeroVector;
@@ -423,6 +429,12 @@ private:
 	bool bHeadlightsBoostedForRain = false;
 	bool bHeadlightHalosVisible = false;
 	bool bExternalBatchedHalosActive = false;
+	bool bHeadlightVolumetricConesVisible = false;
+	float AppliedConeIntensity = -1.f;
+	float AppliedConeLeadClipCm = -1.f;
+	bool bRainLightHalosVisible = false;
+	float AppliedRainHaloBrake = -1.f;
+	float AppliedRainHaloStrobe = -1.f;
 	float AppliedHaloIntensity = -1.f;
 	uint64 HaloMidParamWriteCount = 0;
 	float AppliedRainLightPhaseOffset = -1.f;

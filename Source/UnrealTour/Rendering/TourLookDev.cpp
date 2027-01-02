@@ -1083,21 +1083,22 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudLayerHeightKm = 2.6f;
 		R.CloudTracingMaxDistanceKm = RainCloudTracingMaxDistanceKm;
 		R.SunIntensityLux = BaseSunLux * TourRadiometry::HeavyRainCloudTransmittance;
-		// Preserve deep wet charcoal tarmac contrast at Noon (0.86) while retaining diffuser legibility at Dusk (0.72)
+		// Preserve deep wet charcoal tarmac contrast at Noon (0.86) while lifting shadow floor at Dusk (0.48)
 		R.LocalExposureShadowContrast = FMath::Min(
 			R.LocalExposureShadowContrast,
-			(TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 0.72f : 0.86f);
+			(TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 0.48f : 0.86f);
+		R.LocalExposureHighlightContrast = (TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 0.88f : R.LocalExposureHighlightContrast;
 		R.SunSourceAngleDeg = HeavyRainSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.04f;
 		R.CloudAOStrength = 0.30f;
-		R.OnTrackAutoExposureMinBrightness = -2.10f;
+		R.OnTrackAutoExposureMinBrightness = (TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? -2.55f : -2.10f;
 		R.OnTrackFilmToe = 0.40f;
 		R.OnTrackBloomThreshold = 0.85f;
 		R.OnTrackBloomIntensity = 0.54f;
 		R.OnTrackBloomSizeScale = 4.2f;
 		R.LowerHemisphereColor = ScaleLowerHemisphere(
 			(TimeOfDay == ETourResolvedTimeOfDay::Dusk)
-			? FLinearColor(0.078f, 0.084f, 0.102f)
+			? FLinearColor(0.112f, 0.118f, 0.136f)
 			: FLinearColor(0.104f, 0.110f, 0.122f));
 		// Physical SkyAtmosphere heavy storm air: kills navy Rayleigh zenith & yellow-green horizon Mie spike
 		R.RayleighScale = 0.0115f;
@@ -1141,19 +1142,21 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		}
 		else if (TimeOfDay == ETourResolvedTimeOfDay::Dusk)
 		{
-			// Clean atmospheric separation from Noon HeavyRain: brooding blue-hour storm twilight
-			// with vivid headlamp cones & ruby taillight/venue bounce.
-			R.SunColor = FLinearColor(0.84f, 0.82f, 0.86f);
-			R.SkyLightColor = FLinearColor(0.78f, 0.84f, 0.98f);
-			R.SkyLuminanceFactor = FLinearColor(0.24f, 0.29f, 0.40f);
-			R.StormRayleighColor = FLinearColor(0.46f, 0.54f, 0.68f);
-			R.StormMieColor = FLinearColor(0.58f, 0.64f, 0.76f);
-			R.FogMaxOpacity = 0.36f;
-			R.SecondFogDensity = (P.FogBaseHeightCm > 500.0f) ? 0.0024f : 0.0012f;
+			// Route B-v3 Shadow-Floor Twilight Grading: preserve moody blue-hour storm sky while
+			// lifting wet car contours, pine ridges, and tarmac grain via Local Exposure + FilmToe + cool ShadowGamma.
+			R.SunColor = FLinearColor(0.86f, 0.84f, 0.89f);
+			R.SkyLightColor = FLinearColor(0.80f, 0.86f, 0.99f);
+			R.SkyLuminanceFactor = FLinearColor(0.36f, 0.42f, 0.56f);
+			R.StormRayleighColor = FLinearColor(0.50f, 0.58f, 0.74f);
+			R.StormMieColor = FLinearColor(0.62f, 0.68f, 0.80f);
+			R.FogMaxOpacity = 0.34f;
+			R.SecondFogDensity = (P.FogBaseHeightCm > 500.0f) ? 0.0022f : 0.0011f;
 			R.AerialViewDistanceScale = (P.FogBaseHeightCm > 500.0f) ? 1.06f : 1.02f;
-			R.CloudAlbedoColor = FLinearColor(0.48f, 0.53f, 0.64f, 0.99f);
-			// Cap Dusk+HeavyRain OnTrackExposureBiasDelta <= +0.24 EV.
-			R.OnTrackExposureBiasDelta = 0.12f;
+			R.CloudAlbedoColor = FLinearColor(0.56f, 0.62f, 0.74f, 0.99f);
+			R.ContrastScale = 1.040f;
+			R.ShadowGammaTint = FLinearColor(1.075f, 1.095f, 1.135f);
+			// Strictly <= MaxDuskRainOnTrackExposureBiasDelta (+0.24 EV).
+			R.OnTrackExposureBiasDelta = 0.23f;
 			R.AmbientTempC = 12.0f;
 			R.TrackTempC = 13.5f;
 		}

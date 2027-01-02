@@ -172,6 +172,10 @@ def build_wheel_tire_opaque(tex):
     brake_dust = scalar(mat, "BrakeDust01", 0.0, -540, 760)
     disc_norm = scalar(mat, "BrakeDiscTempNorm", 0.0, -980, 740)
     disc_enable = scalar(mat, "BrakeDiscGlowEnable", 0.0, -980, 840)
+    weather_mpc = vwet.load_weather_mpc()
+    mpc_wet = expression(mat, "CollectionParameter", -980, 940, collection=weather_mpc, parameter_name="GlobalWetness")
+    mpc_show = expression(mat, "CollectionParameter", -980, 1020, collection=weather_mpc, parameter_name="ShowroomMask")
+    mpc_time = expression(mat, "CollectionParameter", -980, 1100, collection=weather_mpc, parameter_name="WeatherTime")
 
     wpos = expression(mat, "WorldPosition", -1240, 960)
     local_pos = expression(
@@ -189,13 +193,13 @@ def build_wheel_tire_opaque(tex):
     wire(norm_ws, local_nrm, "")
 
     b_inputs = []
-    for pname in ("BaseTex", "UV0", "LP", "LN", "Spin", "BlurA", "Dust", "GlowEnable"):
+    for pname in ("BaseTex", "UV0", "LP", "LN", "Spin", "BlurA", "Dust", "GlowEnable", "GlobalWet", "Showroom"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         b_inputs.append(pin)
     base_dusted = expression(
         mat, "Custom", -240, -340,
-        description="Visuals 3.1B Tire sidewall azimuthal speed blur, static-spoke blur handover & brake dust",
+        description="Visuals 3.1B + Route B-v3 3-Zone wet tire/sidewall/alloy BaseColor, sidewall blur & brake dust",
         inputs=b_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
         code="""
@@ -203,13 +207,13 @@ float3 col = Texture2DSample(BaseTex, BaseTexSampler, UV0).rgb;
 float r = length(LP.xz);
 float spinBlur = smoothstep(0.16, 0.78, saturate(Spin));
 float blurA = saturate(BlurA);
+float3 nLoc = normalize(LN + float3(0.0, 1e-5, 0.0));
 
 // 1. Tire Sidewall Azimuthal Speed Blur (GlowEnable < 0.5):
 //    Dissolves frozen yellow Pirelli sidewall lettering into a continuous concentric motorsport blur ring
 //    via exact screen-space Jacobian tangent taps + mip-biased rubber average (0 change at rest/Showroom).
 if (GlowEnable < 0.5 && spinBlur > 1e-3)
 {
-    float3 nLoc = normalize(LN + float3(0.0, 1e-5, 0.0));
     float sidewallMask = smoothstep(0.45, 0.72, abs(nLoc.y)) * smoothstep(20.5, 22.8, r) * (1.0 - smoothstep(32.0, 35.0, r));
     if (sidewallMask > 1e-3)
     {
@@ -255,6 +259,14 @@ if (GlowEnable >= 0.5 && blurA > 1e-3)
     col *= lerp(1.0, 0.24, blurA * spokeMask);
 }
 
+float wet = saturate(GlobalWet * Showroom);
+if (wet > 1e-4)
+{
+    float isTread = (GlowEnable < 0.5) ? saturate(smoothstep(29.0, 31.8, r) + (1.0 - smoothstep(0.35, 0.65, abs(nLoc.y)))) : 0.0;
+    float wetDark = (GlowEnable >= 0.5) ? 0.86 : lerp(0.74, 0.58, isTread);
+    col *= lerp(1.0, wetDark, wet);
+}
+
 float d = saturate(Dust) * step(0.5, GlowEnable);
 return saturate(col * lerp(float3(1.0, 1.0, 1.0), float3(0.74, 0.72, 0.70), d));
 """,
@@ -267,16 +279,18 @@ return saturate(col * lerp(float3(1.0, 1.0, 1.0), float3(0.74, 0.72, 0.70), d));
     wire(blur_alpha, base_dusted, "BlurA")
     wire(brake_dust, base_dusted, "Dust")
     wire(disc_enable, base_dusted, "GlowEnable")
+    wire(mpc_wet, base_dusted, "GlobalWet")
+    wire(mpc_show, base_dusted, "Showroom")
     output(base_dusted, "BASE_COLOR")
 
     r_inputs = []
-    for pname in ("Rough", "Floor", "Spin", "BlurA", "LP", "Dust", "GlowEnable"):
+    for pname in ("Rough", "Floor", "Spin", "BlurA", "LP", "LN", "Dust", "GlowEnable", "GlobalWet", "Showroom"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         r_inputs.append(pin)
     rough = expression(
         mat, "Custom", -240, 60,
-        description="Roughness floor with high-RPM wheel radial sheen, spoke blur damping & Wave 4 brake dust",
+        description="Roughness floor with Route B-v3 3-Zone wet tire/sidewall/alloy hydro-sheen",
         inputs=r_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
         code="""
@@ -288,7 +302,22 @@ if (GlowEnable >= 0.5 && BlurA > 1e-3)
     float spokeMask = smoothstep(7.5, 10.5, r) * (1.0 - smoothstep(22.2, 24.8, r)) * smoothstep(3.2, 7.2, abs(LP.y));
     rSpin = lerp(rSpin, max(rSpin, 0.80), saturate(BlurA) * spokeMask);
 }
-return clamp(rSpin + saturate(Dust) * step(0.5, GlowEnable) * 0.14, 0.04, 0.98);
+float outR = rSpin + saturate(Dust) * step(0.5, GlowEnable) * 0.14;
+float wet = saturate(GlobalWet * Showroom);
+if (wet > 1e-4)
+{
+    float3 nLoc = normalize(LN + float3(0.0, 1e-5, 0.0));
+    if (GlowEnable >= 0.5)
+    {
+        outR = lerp(outR, max(0.08, outR * 0.55), wet);
+    }
+    else
+    {
+        float isTread = saturate(smoothstep(29.0, 31.8, r) + (1.0 - smoothstep(0.35, 0.65, abs(nLoc.y))));
+        outR = lerp(outR, min(outR, lerp(0.28, 0.18, isTread)), wet);
+    }
+}
+return clamp(outR, 0.04, 0.98);
 """,
     )
     wire(mr, rough, "Rough", "G")
@@ -296,8 +325,11 @@ return clamp(rSpin + saturate(Dust) * step(0.5, GlowEnable) * 0.14, 0.04, 0.98);
     wire(spin, rough, "Spin")
     wire(blur_alpha, rough, "BlurA")
     wire(local_pos, rough, "LP")
+    wire(local_nrm, rough, "LN")
     wire(brake_dust, rough, "Dust")
     wire(disc_enable, rough, "GlowEnable")
+    wire(mpc_wet, rough, "GlobalWet")
+    wire(mpc_show, rough, "Showroom")
     output(rough, "ROUGHNESS")
 
     m_inputs = []
@@ -332,13 +364,13 @@ return m;
     # Visuals 2.2B Wave 2 + Visuals 3.0 Wave 4: Physical brake-disc thermal blackbody glow
     # + analytic warm crimson-orange reflection/bounce inside wheel rim barrel & inner spokes (zero extra lights).
     disc_inputs = []
-    for pname in ("LP", "LN", "BaseRGB", "TempNorm", "GlowEnable"):
+    for pname in ("LP", "LN", "BaseRGB", "TempNorm", "GlowEnable", "GlobalWet", "Showroom", "WxTime"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         disc_inputs.append(pin)
     disc_glow = expression(
         mat, "Custom", -240, 840,
-        description="Physical GT3 brake-disc radial blackbody thermal glow",
+        description="Physical GT3 brake-disc thermal glow + Route B-v3 hot-rotor rain-quench steam glow",
         inputs=disc_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
         code="""
@@ -386,6 +418,14 @@ if (rimZone > 1e-4 && discMask < 0.85)
     float metallicReflect = lerp(0.45, 1.05, saturate(dot(BaseRGB, float3(0.30, 0.59, 0.11)) * 2.5));
     float bounceInt = lerp(0.06, 0.72, pow(t, 1.60)) * smoothstep(0.0, 0.10, t);
     rimBounce = bounceCol * (bounceInt * rimZone * (1.0 - discMask) * inwardFace * invSq * metallicReflect);
+
+    float wetSteam = saturate(GlobalWet * Showroom) * smoothstep(0.25, 0.75, t);
+    if (wetSteam > 1e-3)
+    {
+        float wisp = 0.5 + 0.5 * sin(LP.x * 0.45 + LP.z * 0.35 - WxTime * 6.5) * cos(LP.y * 0.60 + WxTime * 4.2);
+        float upperBarrel = smoothstep(-6.0, 14.0, LP.z);
+        rimBounce += float3(0.95, 0.48, 0.24) * (wetSteam * upperBarrel * wisp * 0.24 * rimZone * (1.0 - discMask));
+    }
 }
 return directGlow + rimBounce;
 """,
@@ -395,6 +435,9 @@ return directGlow + rimBounce;
     wire(base_dusted, disc_glow, "BaseRGB")
     wire(disc_norm, disc_glow, "TempNorm")
     wire(disc_enable, disc_glow, "GlowEnable")
+    wire(mpc_wet, disc_glow, "GlobalWet")
+    wire(mpc_show, disc_glow, "Showroom")
+    wire(mpc_time, disc_glow, "WxTime")
     output(disc_glow, "EMISSIVE_COLOR")
     finish_material(mat, "M_GT3WheelTire")
 

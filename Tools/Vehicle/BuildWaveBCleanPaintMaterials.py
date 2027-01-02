@@ -350,11 +350,12 @@ cleanRgb = lerp(cleanRgb, carbonRgb, gCarbon);
 cleanRgb = lerp(cleanRgb, CleanBase, aEmblem);
 
 float3 finalRgb = lerp(heroRgb, cleanRgb, rp);
-// Route B (Gap 6): Deeper water-film internal absorption on satin/matte & carbon panels in rain (0 change when dry)
+// Route B-v3: Pure ClearCoat Micro-Lens Paint Beads — ZERO bead-mask albedo darkening (kills dark-olive smudges!)
+// Apply only a gentle uniform wet-film richness across the panel so beads sparkle as clear water domes!
 if (Wet.w > 1e-4)
 {
-    float wetDark = lerp(0.84, 0.66, saturate(gCarbon + (1.0 - glossFactor) * 0.52));
-    finalRgb *= lerp(1.0, wetDark, Wet.w * (0.68 + 0.32 * Wet.z));
+    float wetFilmDark = lerp(0.93, 0.80, saturate(gCarbon * 0.85 + (1.0 - glossFactor) * 0.30));
+    finalRgb *= lerp(1.0, wetFilmDark, Wet.w);
 }
 // Visuals 3.0 Wave 4: Subtle progressive lower-sill / rear-wake race-stint grime & rubber patina (0 in Showroom)
 if (Grime > 1e-4)
@@ -463,12 +464,13 @@ float outCoatR = lerp(hCoatR, cCoatR, rp);
 if (Wet.w > 1e-4 && isMirrorChrome < 0.5)
 {{
     float wetCoverage = saturate(Wet.w * (1.0 - gCarbon * 0.42));
-    float targetWaterR = 0.014;
+    float targetWaterR = 0.012;
     float substrateFloor = lerp(targetWaterR, {vpbr.AUTOCLAVE_CARBON_WET_MIN_ROUGHNESS:.2f}, gCarbon);
-    float beadCoatR = lerp(0.034, 0.010, saturate(Wet.z * 1.35));
+    // Route B-v3: High specular sharpness contrast (0.008 crystal bead domes over 0.055 satin wet sheet!)
+    float beadCoatR = lerp(0.055, 0.008, saturate(Wet.z * 1.45));
     outCoat = lerp(outCoat, max(outCoat, 1.0 - gCarbon * 0.85), wetCoverage);
     outCoatR = lerp(outCoatR, max(substrateFloor, beadCoatR), wetCoverage);
-    outRough = lerp(outRough, max(substrateFloor, min(outRough, 0.10)), wetCoverage * 0.72);
+    outRough = lerp(outRough, max(substrateFloor, min(outRough, 0.12)), wetCoverage * 0.70);
 }}
 
 // Visuals 3.0 Wave 4: Progressive lower-sill stint grime subtly raises base & clearcoat roughness (0 in Showroom)
@@ -531,6 +533,36 @@ return float4(outMetal, outRough, outCoat, outCoatR);
     wet_nrm = vwet.apply_wetness_to_normal(mat, (nrm, "RGB"), veh_wet, x=140, y=220)
     output(wet_nrm, "NORMAL")
     vflake.wire_clearcoat_bottom_normal(mat, bottom_nrm, 140, 440)
+
+    # Route B-v3: Dual-Crescent Convex Water-Dome Micro-Lens Optics (strictly 0 when dry/Showroom!)
+    # Upper sky-facing Fresnel meniscus glint + lower internal-reflection paint-hue caustic!
+    sky_dist_paint = expression(mat, "SkyAtmosphereDistantLightScatteredLuminance", -220, 740)
+    bead_optics = custom(
+        mat, 140, 660, "Route B-v3 Dual-Crescent Convex Paint Water-Dome Micro-Lens Optics (0 dry/Showroom)", """
+if (Wet.w <= 1e-4 || Wet.z <= 1e-4) return float3(0.0, 0.0, 0.0);
+float slopeLen = length(Wet.xy);
+float rim = smoothstep(0.04, 0.28, slopeLen) * saturate(Wet.z) * saturate(Wet.w);
+if (rim <= 1e-4) return float3(0.0, 0.0, 0.0);
+
+// Upper meniscus catches crisp sky Fresnel reflection; lower meniscus focuses internal caustic in paint's own hue!
+float2 sDir = Wet.xy / max(slopeLen, 1e-4);
+float upperCrescent = pow(saturate(sDir.y * 0.65 - sDir.x * 0.35 + 0.35), 2.8) * rim;
+float lowerCaustic = pow(saturate(-sDir.y * 0.65 + sDir.x * 0.35 + 0.30), 2.6) * rim;
+float ndv = saturate(dot(normalize(N), normalize(V)));
+float fresnel = 0.14 + 0.86 * pow(1.0 - ndv, 3.2);
+float3 physSky = clamp(SkyDist, float3(0.02, 0.025, 0.035), float3(1.15, 1.22, 1.32));
+float3 skyGlint = physSky * (upperCrescent * (0.42 + 0.72 * fresnel));
+float3 paintCaustic = BaseCol * (lowerCaustic * (0.35 + 0.35 * dot(physSky, float3(0.2126, 0.7152, 0.0722))));
+return clamp(skyGlint + paintCaustic, 0.0, 2.2);
+""",
+        3,
+        Wet=veh_wet,
+        N=normal_ws,
+        V=cam_vec,
+        SkyDist=(sky_dist_paint, ""),
+        BaseCol=base_color,
+    )
+    output(bead_optics, "EMISSIVE_COLOR")
 
     assert assets.save_loaded_asset(mat, False), f"Failed saving {mat_path}"
     u.log(f"[WaveBMat] Saved upgraded Visuals 3.0 OPAQUE dual-normal material {mat_path}")

@@ -687,6 +687,8 @@ private:
 	uint64 LastSteppedWetnessGen = 0;
 	bool bRenderStabilityActive = false;
 	bool bRenderStabilityChecked = false;
+	// Route B-v3: Asymmetric fast-attack (0.18 s) / slow-decay (1.40 s) wake-corridor spray burst envelope
+	float SmoothedDraftSpray = 0.0f;
 	// Visuals 3.2B: Opt-in continuous daylight-to-dusk race solar-arc drift (default 0.0 = OFF).
 	bool bSolarDriftCliChecked = false;
 	float SolarDriftDegPerMin = 0.0f;

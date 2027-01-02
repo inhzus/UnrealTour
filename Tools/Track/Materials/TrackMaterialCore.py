@@ -642,22 +642,63 @@ return float2(frac(UV2.x + dStation), clamp(UV2.y + dLat, 0.008, 0.992));
         wet4 = self.shader(
             400,
             -680,
-            "Route B 3-tap longitudinal Gaussian filter on TrackWetnessField DryLineClear (kills 3.42 m Spa scalloping)",
+            "Route B-v3 3-tap DryLine filter + pure-shader Suzuka Crossover wind-feathered portal & wet tire drag-in",
             """
 float4 s0 = Texture2DSampleLevel(WetTex, WetTexSampler, UV2W, 0.0);
-if (Showroom <= 0.01 || s0.r <= 1e-4) return s0;
-// 3-tap longitudinal smoothing along station axis (U +/- 0.60/2048) dissolves 3.42 m stair-stepped tire tracks
+if (Showroom <= 0.01) return s0;
+// 3-tap longitudinal smoothing along station axis dissolves 3.42 m stair-stepped tire tracks
 float du = 0.000293;
 float4 sL = Texture2DSampleLevel(WetTex, WetTexSampler, float2(frac(UV2W.x - du), UV2W.y), 0.0);
 float4 sR = Texture2DSampleLevel(WetTex, WetTexSampler, float2(frac(UV2W.x + du), UV2W.y), 0.0);
 float smoothDry = s0.b * 0.46 + (sL.b + sR.b) * 0.27;
 float smoothDepth = s0.g * 0.60 + (sL.g + sR.g) * 0.20;
-return float4(s0.r, smoothDepth, smoothDry, s0.a);
+float outWetR = s0.r;
+
+// Pure-shader shelter portal transition feathering (Suzuka Crossover / Monza Sopraelevata):
+// Strictly fires only where a longitudinal wetness cliff exists; ZERO PDE physics change!
+float portalSpan = 0.00145; // ~8.5 m probe span
+float4 sBack = Texture2DSampleLevel(WetTex, WetTexSampler, float2(frac(UV2W.x - portalSpan), UV2W.y), 0.0);
+float4 sFwd  = Texture2DSampleLevel(WetTex, WetTexSampler, float2(frac(UV2W.x + portalSpan), UV2W.y), 0.0);
+float neighborWet = max(max(sL.r, sR.r), max(sBack.r, sFwd.r));
+float portalCliff = abs(sBack.r - sFwd.r);
+[branch]
+if (portalCliff > 0.12 && neighborWet > 0.15)
+{
+    float2 wpM = WPos.xy * 0.01;
+    float2 nPortal = Texture2DSampleLevel(WetLut, WetLutSampler, wpM * 0.11, 0.0).rg * 2.0 - 1.0;
+    float2 nFine   = Texture2DSampleLevel(WetLut, WetLutSampler, wpM * 0.37, 0.0).rg * 2.0 - 1.0;
+    // Wind-blown irregular rain incursion (+/- 4.2 m longitudinal warp along portal boundary)
+    float warpU = (nPortal.x * 0.65 + nFine.y * 0.35) * 0.00072;
+    float4 sW0 = Texture2DSampleLevel(WetTex, WetTexSampler, float2(frac(UV2W.x + warpU), UV2W.y), 0.0);
+    float4 sW1 = Texture2DSampleLevel(WetTex, WetTexSampler, float2(frac(UV2W.x + warpU - 0.00045), UV2W.y), 0.0);
+    float4 sW2 = Texture2DSampleLevel(WetTex, WetTexSampler, float2(frac(UV2W.x + warpU + 0.00045), UV2W.y), 0.0);
+    float featheredWet = sW0.r * 0.50 + (sW1.r + sW2.r) * 0.25;
+    float featheredDepth = sW0.g * 0.55 + (sW1.g + sW2.g) * 0.225;
+
+    // Racing-corridor wet-tire drag-in tracks carried ~14 m into the dry underpass portal!
+    float4 sDrag = Texture2DSampleLevel(WetTex, WetTexSampler, float2(frac(UV2W.x - 0.0024), UV2W.y), 0.0);
+    float4 sDrag2 = Texture2DSampleLevel(WetTex, WetTexSampler, float2(frac(UV2W.x + 0.0024), UV2W.y), 0.0);
+    float approachWet = max(sDrag.r, sDrag2.r);
+    float latM = Road.y;
+    // Twin primary racing-line tracks (+/- 0.85 m) + faint off-line overtaking track (+/- 2.25 m)
+    float t1 = exp(-pow((abs(latM) - 0.85 + nPortal.y * 0.22) / 0.38, 2.0));
+    float t2 = exp(-pow((abs(latM) - 2.20 + nPortal.x * 0.25) / 0.42, 2.0)) * 0.58;
+    float tireTrackMask = saturate(max(t1, t2)) * (0.72 + 0.28 * nFine.x);
+    float dragWet = approachWet * tireTrackMask * 0.58 * (1.0 - smoothstep(0.15, 0.70, featheredWet));
+
+    outWetR = saturate(max(featheredWet, dragWet));
+    smoothDepth = max(featheredDepth, dragWet * 0.14);
+}
+if (outWetR <= 1e-4) return float4(0.0, 0.0, smoothDry, s0.a);
+return float4(outWetR, smoothDepth, smoothDry, s0.a);
 """,
             4,
             WetTex=wet_tex_obj,
             UV2W=uv2_warped,
             Showroom=mpc_show_pre,
+            WPos=wpos_pre,
+            WetLut=wet_lut_tex,
+            Road=road_uv,
         )
 
         ripple_tex = self.node(
@@ -722,10 +763,11 @@ if (camDistCm < {WET_PUDDLE_DIST_RAMP_END_CM} && (puddleBase > {WET_PUDDLE_VAR_G
     float2 uv1 = wpM * {WET_PUDDLE_LUT_MACRO_INV_TILE_M:.8f};
     float2 lut1 = Texture2DSampleLevel(WetLut, WetLutSampler, uv1, 0.0).rg * 2.0 - 1.0;
 
-    // Contender A P1-2: Multi-threshold porous stone-crown percolation dry-line breakup
-    // High aggregate stone crowns dry first while porous micro-valleys cling to moisture (kills painted lane borders!)
-    float stonePercolate = (saturate(AggH) - 0.48) * 0.56;
-    float dryEdgeNoise = (0.52 * lut1.y + 0.30 * lut1.x + stonePercolate) * 0.44 * sqrt(max(dryRaw * (1.0 - dryRaw), 0.0));
+    // Route B-v3: Multi-scale porous stone-crown percolation dry-line breakup (eliminates ruler-straight RainToDry lanes!)
+    float2 uvDryMacro = wpM * 0.032 + float2(0.19, 0.47);
+    float2 lutMacro = Texture2DSampleLevel(WetLut, WetLutSampler, uvDryMacro, 0.0).rg * 2.0 - 1.0;
+    float stonePercolate = (saturate(AggH) - 0.46) * 0.68;
+    float dryEdgeNoise = (0.44 * lutMacro.x + 0.34 * lut1.y + 0.22 * lut1.x + stonePercolate) * 0.62 * sqrt(max(dryRaw * (1.0 - dryRaw), 0.0));
     float dryLine = saturate(dryRaw + dryEdgeNoise);
     effWet = saturate(wetR * (1.0 - {WET_DRY_LINE_WET_REDUCTION} * dryLine));
     puddleBase = saturate(Wet.g * (1.0 - dryLine * {WET_DRY_LINE_PUDDLE_REDUCTION})) * outdoor;
@@ -1101,14 +1143,11 @@ return clamp(effWet * (1.0 - isAstro) * anisoBase * (0.45 + 0.55 * viewLonAlign)
             CamPos=cpos,
         )
 
-        # Route B (Gap 1 & Gap 5): Coupled Grazing-Fresnel Wet-Film ClearCoat Top-Lobe (strictly 0 when dry/Showroom!)
-        # View-angle-coupled thin-film continuity engages crisp Lumen HWRT/SSR reflections (coatR 0.044..0.082 < 0.18)
-        # across 100% of soaked tarmac at grazing driving angles (fixing Spa 1.5-1.9 mm flat grey straights!)
-        # while preserving dark porous aggregate texture at steep angles and mirror pools in puddles (0.012..0.022).
+        # Route B-v3: Depth-Coupled Submergence ClearCoat + Analytical Crushed-Stone Micro-Facet Sparkle!
         wet_clearcoat = self.shader(
             860,
             880,
-            "Route B Grazing-Fresnel Coupled Wet Road ClearCoat Weight (0 when dry/Showroom/far)",
+            "Route B-v3 Depth-Coupled Water Submergence ClearCoat (distinct LightRain satin vs HeavyRain mirror)",
             f"""
 if (WetEval.z < 0.0) return 0.0;
 float effWet = WetEval.x;
@@ -1120,17 +1159,18 @@ if (distFade <= 0.005) return 0.0;
 float aggValley = 1.0 - smoothstep(0.24, 0.80, saturate(AggH));
 float3 viewWS = normalize(CamPos - WPos);
 float ndv = saturate(abs(dot(normalize(VNorm), viewWS)));
-float grazingFilm = pow(1.0 - ndv, 2.2);
+float grazingFilm = pow(1.0 - ndv, 2.25);
 
-// Standing water lenses ramp cleanly across Spa 1.0..2.6 mm soak (0.085..0.215);
-// grazing driving angles engage continuous thin-film ClearCoat across full track width so rival cars,
-// trees, barriers & twin crimson taillight columns reflect cleanly everywhere on Spa & Silverstone!
-float puddleLens = smoothstep(0.085, 0.215, WetEval.z);
-float steepFilm = 0.22 + 0.50 * aggValley;
-float grazingCoat = lerp(steepFilm, 0.88, grazingFilm * 0.84);
+// Physical water-film submergence: thin damp LightRain exposes crushed stone peaks (0.36..0.56),
+// while deep HeavyRain & flooded basins submerge stone crowns into mirror pools (0.86..0.97)!
+float rInt = saturate(RainInt);
+float puddleLens = smoothstep(0.095, 0.235, WetEval.z);
+float submerge = saturate(smoothstep(0.030, 0.190, WetEval.z) * 0.72 + rInt * 0.44);
+float steepFilm = lerp(0.10, 0.22, submerge) + lerp(0.24, 0.50, submerge) * aggValley;
+float grazingMax = lerp(0.46, 0.88, submerge);
+float grazingCoat = lerp(steepFilm, grazingMax, grazingFilm * 0.86);
 float filmCoat = saturate(effWet * effWet * grazingCoat);
-float coat = saturate(max(puddleLens * 0.97, filmCoat)) * (1.0 - isAstro) * distFade;
-// Tire-wake parting smoothly disrupts mirror ClearCoat directly inside twin sheared wheel channels
+float coat = saturate(max(puddleLens * lerp(0.84, 0.97, rInt), filmCoat)) * (1.0 - isAstro) * distFade;
 float wakePart = saturate(WaveEval.w * 0.62);
 return saturate(coat * (1.0 - wakePart));
 """,
@@ -1141,33 +1181,86 @@ return saturate(coat * (1.0 - wakePart));
             WPos=wpos,
             CamPos=cpos,
             VNorm=vnorm,
+            RainInt=mpc_rain,
         )
 
         wet_clearcoat_rough = self.shader(
             860,
             1020,
-            "Route B Grazing-Fresnel Wet Road ClearCoat Roughness (0.012..0.022 puddles, 0.044..0.082 wet film < 0.18)",
+            "Route B-v3 Wet Road ClearCoat Roughness (breaks RainToDry chrome & exposes LightRain stone grain)",
             f"""
 if (WetEval.z < 0.0) return 0.05;
-float puddleLens = smoothstep(0.085, 0.215, WetEval.z);
+float puddleLens = smoothstep(0.095, 0.235, WetEval.z);
 float rInt = saturate(RainInt);
-float aggPeak = smoothstep(0.32, 0.86, saturate(AggH));
-// Keep ClearCoat top-lobe cleanly below Lumen RadianceCache.MinRoughness=0.18 across ALL wet tarmac
-// while aggregate micro-peaks break up straightaway specular reflections organically (never flat glass!)
-float filmCalmR = lerp(0.044, 0.072, aggPeak);
-float filmStormR = lerp(0.052, 0.084, aggPeak);
-float calmPuddleR = lerp(filmCalmR, 0.012, puddleLens);
+float aggPeak = smoothstep(0.26, 0.84, saturate(AggH));
+// LightRain & RainToDry keep slightly satin aggregate breakup (0.060..0.122 on damp film, 0.048..0.074 on calm puddles)
+// so sunny RainToDry outer lanes look like textured wet asphalt rather than flat mirror chrome, while HeavyRain puddles stay crisp (< 0.18 Lumen cutoff)!
+float filmCalmR = lerp(0.060, 0.122, aggPeak);
+float filmStormR = lerp(0.048, 0.098, aggPeak);
+float calmPuddleR = lerp(filmCalmR, lerp(0.048, 0.074, aggPeak * 0.65), puddleLens);
 float stormPuddleR = lerp(filmStormR, 0.022, puddleLens);
 float coatR = lerp(calmPuddleR, stormPuddleR, rInt);
-// Sheared tire-track wake raises ClearCoat roughness smoothly inside wheel channels
-coatR = saturate(coatR + WaveEval.z * 0.24 + WaveEval.w * 0.065);
-return clamp(coatR, 0.012, 0.168);
+// Subtle puddle-edge meniscus rim sharpness contrast
+float meniscusBand = puddleLens * (1.0 - puddleLens) * 4.0;
+coatR = saturate(coatR - meniscusBand * 0.012 + WaveEval.z * 0.24 + WaveEval.w * 0.065);
+return clamp(coatR, 0.020, 0.168);
 """,
             1,
             WetEval=wet_eval,
             WaveEval=wet_wave_eval,
             AggH=agg_height,
             RainInt=mpc_rain,
+        )
+
+        # Route B-v3: Analytical View-Dependent Crushed-Stone Micro-Facet Specular Sparkle (Jakob/GT7 Asphalt Glint)
+        # Breaks up smooth black lacquer into thousands of crisp glittering wet stone tips out to 45 m
+        # (strictly 0 when dry/Showroom -> bit-identical Clear Noon; Nyquist footprint-clamped -> 0 TSR flicker!).
+        sky_dist_road = self.node("SkyAtmosphereDistantLightScatteredLuminance", 560, 1180)
+        wet_sparkle = self.shader(
+            860,
+            1180,
+            "Route B-v3 Analytical View-Dependent Wet Stone-Aggregate Micro-Facet Sparkle (0 dry/Showroom)",
+            """
+if (WetEval.z < 0.0) return float3(0.0, 0.0, 0.0);
+float effWet = WetEval.x;
+float isAstro = WetEval.y;
+float camDistCm = WetEval.w;
+if (isAstro > 0.90 || camDistCm >= 4600.0 || effWet <= 0.05) return float3(0.0, 0.0, 0.0);
+
+float puddleMask = smoothstep(0.11, 0.26, WetEval.z);
+float exposedStone = effWet * (1.0 - puddleMask * 0.82) * smoothstep(0.28, 0.82, saturate(AggH));
+if (exposedStone <= 1e-3) return float3(0.0, 0.0, 0.0);
+
+float2 wpM = WPos.xy * 0.01;
+float fwM = max(length(ddx(wpM)), length(ddy(wpM)));
+float nyquistAA = 1.0 - smoothstep(0.018, 0.075, fwM);
+float distFade = 1.0 - smoothstep(1400.0, 4500.0, camDistCm);
+if (nyquistAA * distFade <= 1e-3) return float3(0.0, 0.0, 0.0);
+
+// Dual-scale stochastic crushed-stone facet micro-normals via existing L1-cached WetLut (0 extra textures!)
+float2 f1 = Texture2DSampleLevel(WetLut, WetLutSampler, wpM * 2.85, 0.0).rg * 2.0 - 1.0;
+float2 f2 = Texture2DSampleLevel(WetLut, WetLutSampler, float2(0.80 * wpM.x - 0.60 * wpM.y, 0.60 * wpM.x + 0.80 * wpM.y) * 5.90 + float2(0.41, 0.73), 0.0).ba * 2.0 - 1.0;
+float3 facetN = normalize(float3((f1.x * 0.55 + f2.x * 0.45) * 0.62, (f1.y * 0.55 + f2.y * 0.45) * 0.62, 1.0));
+
+// Evaluate analytical GGX-like micro-facet reflection of sky-zenith/horizon half-vector
+float3 viewWS = normalize(CamPos - WPos);
+float3 skyLightDir = normalize(float3(-viewWS.x * 0.55, -viewWS.y * 0.55, 0.82));
+float3 hVec = normalize(viewWS + skyLightDir);
+float ndh = saturate(dot(facetN, hVec));
+float glint = pow(ndh, 42.0) * smoothstep(0.86, 0.992, ndh);
+float fresnel = 0.04 + 0.96 * pow(1.0 - saturate(dot(facetN, viewWS)), 4.0);
+// Puddle-edge subtle bright meniscus rim line
+float meniscusRim = puddleMask * (1.0 - puddleMask) * 4.0 * effWet * 0.045;
+float3 physSky = clamp(SkyDist, float3(0.015, 0.020, 0.028), float3(1.10, 1.18, 1.28));
+return physSky * ((glint * fresnel * exposedStone * 1.45 + meniscusRim) * nyquistAA * distFade);
+""",
+            3,
+            WetEval=wet_eval,
+            AggH=agg_height,
+            WPos=wpos,
+            CamPos=cpos,
+            WetLut=wet_lut_tex,
+            SkyDist=(sky_dist_road, ""),
         )
 
         self.output(wet_base, "BASE_COLOR")
@@ -1177,6 +1270,7 @@ return clamp(coatR, 0.012, 0.168);
         self.output(wet_aniso, "ANISOTROPY")
         self.output(wet_clearcoat, "CUSTOM_DATA0")
         self.output(wet_clearcoat_rough, "CUSTOM_DATA1")
+        self.output(wet_sparkle, "EMISSIVE_COLOR")
 
     def output_wet_global_pbr(
         self,
@@ -2285,16 +2379,19 @@ return float4(effWet, fieldPuddle, farFade, 1.0 - max(Rim.x, Rim.y));
         CamPos=cpos_r,
     )
 
+    vnorm_r = b.node("VertexNormalWS", -760, -330)
     runoff_out_base = b.shader(
         260,
         -260,
-        f"{profile.mat_name} Contender A P1-2 wet albedo aligned with main asphalt (kills Spa right-wall pale halo)",
+        f"{profile.mat_name} Route B-v3 lightweight MSM_DEFAULT_LIT wet albedo aligned with carriageway (0 ClearCoat cost)",
         """
 float3 col = DryB;
 float w = WE.x;
 float p = WE.y;
-col *= lerp(1.0, 0.31, w);
-col *= lerp(1.0, 0.80, p);
+float tarmacMask = WE.w;
+float darkT = lerp(0.46, 0.265, tarmacMask);
+col *= lerp(1.0, darkT, w);
+col *= lerp(1.0, 0.78, p);
 return max(col, 0.0);
 """,
         3,
@@ -2304,32 +2401,44 @@ return max(col, 0.0);
     runoff_out_rough = b.shader(
         260,
         80,
-        f"{profile.mat_name} Contender A P1-2 wet roughness aligned with main tarmac + puddles + far floor",
+        f"{profile.mat_name} Route B-v3 single-lobe MSM_DEFAULT_LIT Fresnel roughness strictly < 0.18 Lumen HWRT cutoff",
         f"""
 float w = WE.x;
 float p = WE.y;
 float farFade = WE.z;
 float tarmacMask = WE.w;
-float wetFilmR = lerp(0.42, 0.255, tarmacMask);
+// Keep lightweight MSM_DEFAULT_LIT (0 ClearCoat GBuffer cost!) and pull wet tarmac runoff strictly
+// below r.Lumen.Reflections.RadianceCache.MinRoughness = 0.18 (0.105..0.155 Fresnel-coupled) so all
+// 4 circuits eliminate the pale milky-grey runoff seam cleanly while soil/gravel rims stay matte (>= 0.48)!
+float3 viewWS = normalize(CamPos - WPos);
+float ndv = saturate(abs(dot(normalize(VNorm), viewWS)));
+float grazing = pow(1.0 - ndv, 2.4);
+float tarmacWetR = lerp(0.155, 0.105, grazing);
+float wetFilmR = lerp(0.48, tarmacWetR, tarmacMask);
 float wetR = lerp(DryR, wetFilmR, w);
-float puddleR = lerp(0.085, {WET_PUDDLE_FAR_MIN_ROUGH}, farFade);
+float puddleR = lerp(0.068, {WET_PUDDLE_FAR_MIN_ROUGH}, farFade);
 wetR = lerp(wetR, min(wetR, puddleR), p);
-float farFloor = lerp(0.25, 0.38, farFade);
-return clamp(max(wetR, lerp(0.0, farFloor, w * (1.0 - p * (1.0 - farFade)))), 0.065, 0.96);
+float farFloor = lerp(0.165, 0.36, farFade);
+return clamp(max(wetR, lerp(0.0, farFloor, w * (1.0 - p) * farFade)), 0.055, 0.96);
 """,
         1,
         DryR=dry_rough,
         WE=runoff_wet_eval,
+        WPos=wpos,
+        CamPos=cpos_r,
+        VNorm=vnorm_r,
     )
     runoff_out_spec = b.shader(
         260,
         220,
-        f"{profile.mat_name} wet dielectric Fresnel specular",
+        f"{profile.mat_name} Route B-v3 wet dielectric Fresnel specular boost on tarmac runoff",
         f"""
 float w = WE.x;
 float p = WE.y;
-float s = lerp(DryS, {WET_ASPHALT_SPEC}, w);
-return clamp(lerp(s, {WET_PUDDLE_SPEC}, p), 0.14, 0.42);
+float tarmacMask = WE.w;
+float wetSpecT = lerp({WET_ASPHALT_SPEC}, 0.56, tarmacMask);
+float s = lerp(DryS, wetSpecT, w);
+return clamp(lerp(s, 0.58, p), 0.14, 0.58);
 """,
         1,
         DryS=dry_spec,

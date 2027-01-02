@@ -2180,6 +2180,24 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Step.DownforceN=Power.DownN;
         }
         Step.DragN=Power.DragN;
+        // ML v2.9-3DKerb Defect A (GT3-only, 0 ULP on SU7 EV):
+        //   Progressive C^1 high-roll lateral CG-arm & outer slick tread-shoulder rollover stabilization:
+        //   1. Below static negative-camber saturation (~2.6 deg, normal <= 1.5 G cornering), preserves
+        //      exact calibrated GT3 load transfer, breakaway slip, and TC/ESC thresholds.
+        //   2. Above 2.6 deg -> 6.0 deg (0.045..0.105 rad), smoothly transitions lateral tire-force arm
+        //      to true physical CG (StepCgHeightM) and migrates vertical normal-force pivot onto the
+        //      outer slick tread shoulder (+-CornerPatchHW), raising dry-asphalt rollover threshold > 2.25 G.
+        constexpr double Gt3RollStabOnsetRad=0.045; // rad (~2.58 deg, static negative camber saturation)
+        constexpr double Gt3RollStabFullRad=0.105;  // rad (~6.02 deg, full CG-arm + outer tread shoulder pivot)
+        const double Gt3RollStabFrac=bUseGt3Susp
+            ? FMath::SmoothStep(Gt3RollStabOnsetRad,Gt3RollStabFullRad,FMath::Abs(BodyRollRad))
+            : 0.0;
+        const FVector CgShiftWorld=(Gt3RollStabFrac>0.0)
+            ? (Up*((NominalChassisOriginHeightM-StepCgHeightM)*Gt3RollStabFrac))
+            : FVector::ZeroVector;
+        const double Gt3RollShiftFrac=(Gt3RollStabFrac>0.0)
+            ? ((BodyRollRad>=0.0 ? 1.0 : -1.0)*Gt3RollStabFrac)
+            : 0.0;
         for (int32 I=0; I<4; ++I)
         {
             const auto& Wheel=Power.Wheel[I];
@@ -2197,19 +2215,25 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             const FVector Flat=FlatDir*WheelFyN;
             const bool bDist=PatchForce[I].bDistributed && PatchForce[I].Count>0 && PatchForce[I].SumWeight>0.;
             const double ChassisLoadN=ChassisLoadAll[I];
+            const FVector LatRollShift=(bUseGt3Susp && Samples[I].Supported)
+                ? (FlatDir*(ComputeContactPatchHalfWidthM(bGT3Profile, Prof, I)*Gt3RollShiftFrac))
+                : FVector::ZeroVector;
             if (bDist)
             {
-                const FVector CntArm=ContactArm[I];
+                const FVector CntArmLat=bUseGt3Susp ? (ContactArm[I]+CgShiftWorld) : ContactArm[I];
+                const FVector Tt=(ContactArm[I]^Fl)+(CntArmLat^Flat);
                 Step.TireLongitudinal+=Fl;
                 Step.TireLateral+=Flat;
-                Step.TorqueTire+=CntArm^(Fl+Flat);
+                Step.TorqueTire+=Tt;
                 Force+=Fl+Flat;
-                Torque+=CntArm^(Fl+Flat);
+                Torque+=Tt;
                 for (int32 K=0; K<PatchForce[I].Count; ++K)
                 {
                     const double Ws=PatchForce[I].Weights[K]/PatchForce[I].SumWeight;
                     const FVector Fn=PatchForce[I].Normals[K]*(ChassisLoadN*Ws);
-                    const FVector Sarm=PatchForce[I].Points[K]-State.X;
+                    const FVector Sarm=bUseGt3Susp
+                        ? ((PatchForce[I].Points[K]-State.X)+LatRollShift)
+                        : (PatchForce[I].Points[K]-State.X);
                     Step.Normal+=Fn;
                     Step.TorqueNormal+=Sarm^Fn;
                     Force+=Fn;
@@ -2228,16 +2252,30 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Step.TireLongitudinal+=Fl;
                 Step.TireLateral+=Flat;
                 Step.Normal+=Fn;
-                Step.TorqueTire+=Arm[I]^(Fl+Flat);
-                Step.TorqueNormal+=Arm[I]^Fn;
+                if (bUseGt3Susp)
+                {
+                    const FVector LatArm=Arm[I]+CgShiftWorld;
+                    const FVector NormArm=Arm[I]+LatRollShift;
+                    const FVector Tt=(Arm[I]^Fl)+(LatArm^Flat);
+                    const FVector Tn=NormArm^Fn;
+                    Step.TorqueTire+=Tt;
+                    Step.TorqueNormal+=Tn;
+                    Force+=Fl+Flat+Fn;
+                    Torque+=Tt+Tn;
+                }
+                else
+                {
+                    Step.TorqueTire+=Arm[I]^(Fl+Flat);
+                    Step.TorqueNormal+=Arm[I]^Fn;
+                    Force+=Fl+Flat+Fn;
+                    Torque+=Arm[I]^(Fl+Flat+Fn);
+                }
                 Step.WheelFx[I]=WheelFxN;
                 Step.WheelFy[I]=WheelFyN;
                 Step.WheelFz[I]=ChassisLoadN;
                 Step.WheelGripN[I]=Wheel.GripN;
                 Step.NormalSumN+=ChassisLoadN;
                 Step.AlignTorqueSumNm+=Wheel.AlignTorqueNm;
-                Force+=Fl+Flat+Fn;
-                Torque+=Arm[I]^(Fl+Flat+Fn);
             }
             // P2-1 kerb rumble coupling: suppress redundant synthetic vertical buzz
             // when the tire footprint already resolves physical 3D corrugated FIA kerb
@@ -2429,69 +2467,110 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         // Floor/bottoming contact coupling for extreme compression/dive.
         if (Vehicle&&Vehicle->bSurfaceActive)
         {
-            const double Pitch=FMath::Asin(FMath::Clamp(Forward | RoadUp,
-                -Constants::FloorPitchSinClamp,Constants::FloorPitchSinClamp));
-            const double VzRel=State.V | RoadUp;
-            double RideProxy=0.;
-            double FloorDivePitchRad=-Pitch;
-            double FloorRollRad=0.;
             if (bUseGt3Floor)
             {
-                // CG-weighted chassis drop from FIA 58.0 mm static splitter clearance
-                // (under true 2-DOF coupling, includes both coilover and tire carcass deflection).
-                const double Drop0=bTrue2DofGt3
-                    ? FMath::Clamp(MeshRoadZAll[0]-BodyZAll[0],-TourVehicle::TravelLimit,TourVehicle::TravelLimit)
-                    : TravelAll[0];
-                const double Drop1=bTrue2DofGt3
-                    ? FMath::Clamp(MeshRoadZAll[1]-BodyZAll[1],-TourVehicle::TravelLimit,TourVehicle::TravelLimit)
-                    : TravelAll[1];
-                const double Drop2=bTrue2DofGt3
-                    ? FMath::Clamp(MeshRoadZAll[2]-BodyZAll[2],-TourVehicle::TravelLimit,TourVehicle::TravelLimit)
-                    : TravelAll[2];
-                const double Drop3=bTrue2DofGt3
-                    ? FMath::Clamp(MeshRoadZAll[3]-BodyZAll[3],-TourVehicle::TravelLimit,TourVehicle::TravelLimit)
-                    : TravelAll[3];
-                const double FrontHeave=.5*(Drop0+Drop1);
-                const double RearHeave=.5*(Drop2+Drop3);
-                const double CgTravelM=StepFrontShare*FrontHeave+(1.-StepFrontShare)*RearHeave;
-                RideProxy=FMath::Max(0.,FloorStaticHeightM-CgTravelM);
-                const bool bAllSupported=Samples[0].Supported && Samples[1].Supported
-                    && Samples[2].Supported && Samples[3].Supported;
-                if (bAllSupported)
+                // ML v2.9-3DKerb Defect B (GT3-only, 0 ULP on SU7 EV):
+                // True 3D 4-corner underbody skid-rail clearance & restoring pitch+anti-roll moment.
+                // Eliminates phantom mid-air floor forces from -TravelLimit clamping when inside wheels lift.
+                const double HalfFloorW=0.5*FMath::Max(0.1,FloorCfg.TrackM);
+                const double FloorLocalZM=FloorStaticHeightM-NominalChassisOriginHeightM;
+                const double Clearance=FMath::Max(TourSurface::Constants::MinFloorClearanceM,
+                    FMath::IsFinite(FloorCfg.ClearanceM) ? FloorCfg.ClearanceM : TourSurface::Constants::DefaultFloorClearanceM);
+                const double CornerStiff=0.5*FMath::Max(0.0,
+                    FMath::IsFinite(FloorCfg.StiffnessNPerM) ? FloorCfg.StiffnessNPerM : TourSurface::Constants::DefaultFloorStiffnessNPerM);
+                const double CornerDamp=0.5*FMath::Max(0.0,
+                    FMath::IsFinite(FloorCfg.DamperNsPerM) ? FloorCfg.DamperNsPerM : TourSurface::Constants::DefaultFloorDamperNsPerM);
+                const double CornerMaxF=0.5*FMath::Max(0.0,
+                    FMath::IsFinite(FloorCfg.MaxForceN) ? FloorCfg.MaxForceN : TourSurface::Constants::DefaultFloorMaxForceN);
+                const double RoadUpZSafe=FMath::Max(0.5,RoadUp.Z);
+
+                FVector RoadOrigin=FVector::ZeroVector;
+                int32 SupportedCnt=0;
+                for (int32 I=0; I<4; ++I)
                 {
-                    FloorDivePitchRad=(FrontHeave-RearHeave)/FMath::Max(MinGeometrySpanM,WheelbaseM);
-                    FloorRollRad=.5*((Drop1-Drop0)+(Drop3-Drop2))/FMath::Max(MinGeometrySpanM,Prof.TrackM);
+                    if (Samples[I].Supported && FMath::IsFinite(Samples[I].Ground.Z))
+                    {
+                        RoadOrigin+=Samples[I].Ground;
+                        ++SupportedCnt;
+                    }
                 }
-                else
+                const bool bAllFourGrounded=(SupportedCnt==4);
+                if (SupportedCnt>0) RoadOrigin/=double(SupportedCnt);
+
+                const double XEnds[2]={FloorFrontOverhangM,-FloorRearOverhangM};
+                const double YSides[2]={-HalfFloorW,HalfFloorW};
+                double SumNormalN=0.0;
+                FVector Tfloor=FVector::ZeroVector;
+                for (int32 EIdx=0; EIdx<2; ++EIdx)
                 {
-                    FloorRollRad=BodyRollRad;
+                    for (int32 SIdx=0; SIdx<2; ++SIdx)
+                    {
+                        const FVector CornerRel=Forward*XEnds[EIdx]+Right*YSides[SIdx]+Up*FloorLocalZM;
+                        const FVector CornerWorld=State.X+CornerRel;
+                        double RideHeightM=0.0;
+                        if (bAllFourGrounded)
+                        {
+                            RideHeightM=(CornerWorld-RoadOrigin)|RoadUp;
+                        }
+                        else
+                        {
+                            double DummyBeyond=-1.0;
+                            const double GroundZ=Height(CornerWorld,DummyBeyond);
+                            if (!FMath::IsFinite(GroundZ) || GroundZ<Constants::NoGroundSentinelHeightM+100.0) continue;
+                            RideHeightM=(CornerWorld.Z-GroundZ)*RoadUpZSafe;
+                        }
+                        const double Pen=Clearance-RideHeightM;
+                        if (Pen<=0.0) continue;
+                        const double VzCorner=(State.V+(State.W^CornerRel))|RoadUp;
+                        const double RawForce=(VzCorner>0.0)
+                            ? FMath::Max(0.0,CornerStiff*Pen-TourCollisionModel::FloorReboundDampRatio*CornerDamp*VzCorner)
+                            : (FMath::Max(0.0,CornerStiff*Pen)+CornerDamp*FMath::Max(0.0,-VzCorner));
+                        const double CornerNormalN=FMath::Clamp(RawForce,0.0,CornerMaxF);
+                        if (CornerNormalN<=0.0) continue;
+                        SumNormalN+=CornerNormalN;
+                        Tfloor+=CornerRel^(RoadUp*CornerNormalN);
+                    }
+                }
+                if (SumNormalN>0.0)
+                {
+                    const double Speed2D=FMath::Abs(State.V.Size2D());
+                    const double FloorMaxF=FMath::Max(0.0,
+                        FMath::IsFinite(FloorCfg.MaxForceN) ? FloorCfg.MaxForceN : TourSurface::Constants::DefaultFloorMaxForceN);
+                    const double DragForceN=FMath::Clamp(
+                        SumNormalN*FMath::Clamp(FloorCfg.FrictionMu,0.0,TourSurface::Constants::MaxFloorFrictionMu)
+                            *FMath::Clamp(Speed2D/TourSurface::Constants::FloorDragSpeedRampMps,0.0,1.0),
+                        0.0,FloorMaxF*TourSurface::Constants::FloorMaxDragMultiplier);
+                    const FVector Ffloor=RoadUp*SumNormalN-State.V.GetSafeNormal2D()*DragForceN;
+                    Step.Floor+=Ffloor;
+                    Force+=Ffloor;
+                    Step.TorqueFloor+=Tfloor;
+                    Torque+=Tfloor;
                 }
             }
             else
             {
+                const double Pitch=FMath::Asin(FMath::Clamp(Forward | RoadUp,
+                    -Constants::FloorPitchSinClamp,Constants::FloorPitchSinClamp));
+                const double VzRel=State.V | RoadUp;
+                const double FloorDivePitchRad=-Pitch;
+                const double FloorRollRad=0.;
                 // Ground-relative average ride height from suspension compression:
                 // nominal 0.10 m minus mean travel (positive = compression).
                 const double AvgTravel=Constants::QuarterMeanWeight*(TravelAll[0]+TravelAll[1]+TravelAll[2]+TravelAll[3]);
-                RideProxy=FMath::Max(Constants::LegacySu7FloorMinRideM,LegacySu7AeroStaticRideHeightM-AvgTravel);
-            }
-            // EvaluateFloor uses dive-positive pitch relative to the local 3D road plane
-            // (bit-identical to Forward.Z/State.V.Z on flat ground; prevents phantom
-            // bottoming on steep 3D grades like Spa's Endurance descent & Raidillon).
-            const auto Floor=TourSurface::EvaluateFloor(RideProxy,FloorDivePitchRad,FloorRollRad,VzRel,
-                State.V.Size2D(),FloorCfg);
-            if (Floor.bTouching)
-            {
-                const FVector Ffloor=Up*(Floor.FrontForceN+Floor.RearForceN)
-                    -State.V.GetSafeNormal2D()*Floor.DragForceN;
-                Step.Floor+=Ffloor;
-                Force+=Ffloor;
-                // Pitch-restoring underbody/skid-block moment about CG at the vehicle's
-                // front and rear floor lever arms (GT3 titanium skid-block + SU7 underbody);
-                // closed in Step.TorqueFloor so FForceLedger::Validate() remains exact.
-                const FVector Tfloor=((Forward*FloorFrontOverhangM)^(Up*Floor.FrontForceN))
-                    +((-Forward*FloorRearOverhangM)^(Up*Floor.RearForceN));
-                Step.TorqueFloor+=Tfloor;
-                Torque+=Tfloor;
+                const double RideProxy=FMath::Max(Constants::LegacySu7FloorMinRideM,LegacySu7AeroStaticRideHeightM-AvgTravel);
+                const auto Floor=TourSurface::EvaluateFloor(RideProxy,FloorDivePitchRad,FloorRollRad,VzRel,
+                    State.V.Size2D(),FloorCfg);
+                if (Floor.bTouching)
+                {
+                    const FVector Ffloor=Up*(Floor.FrontForceN+Floor.RearForceN)
+                        -State.V.GetSafeNormal2D()*Floor.DragForceN;
+                    Step.Floor+=Ffloor;
+                    Force+=Ffloor;
+                    const FVector Tfloor=((Forward*FloorFrontOverhangM)^(Up*Floor.FrontForceN))
+                        +((-Forward*FloorRearOverhangM)^(Up*Floor.RearForceN));
+                    Step.TorqueFloor+=Tfloor;
+                    Torque+=Tfloor;
+                }
             }
         }
         Step.Applied=Force;

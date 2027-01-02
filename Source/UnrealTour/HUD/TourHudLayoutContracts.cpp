@@ -863,13 +863,6 @@ FDrivingLeftWingCuesView EvaluateDrivingLeftWingCuesView(const FTourTelemetry& D
         const float CellX = OX + DrivingWingHud::CellOriginLocalX + DrivingWingHud::CellPitchX * float(I % 2);
         const float CellY = OY + DrivingWingHud::CellOriginLocalY + DrivingWingHud::CellPitchY * float(I / 2);
 
-        const auto& Tyre = Data.Tires[I];
-        const bool bUsable = !bStale && Tyre.bUsageValid && FMath::IsFinite(Tyre.Usage);
-        Out.bUsageValid[I] = bUsable;
-        Out.RibFillHeightPx[I] = bUsable
-            ? FMath::RoundToInt(double(DrivingWingHud::RibHeightDesign) * FMath::Clamp(Tyre.Usage, 0.0, 1.0))
-            : 0;
-
         const auto& Snap = Data.TireDisplay[I];
         const bool bLift = ShouldShowWheelWaterLiftCue(Snap.HydroplaneFactor, Snap.bHydroplaneValid, bStale);
         Out.bWaterLiftVisible[I] = bLift;

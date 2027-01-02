@@ -33,7 +33,8 @@ namespace TourSlateInvalidation
 
     inline constexpr double FastDynamicHudIntervalSec = 1.0 / 60.0;
     inline constexpr double SlowRailBroadcastIntervalSec = 0.25; // Option-A phase-locked 4.0 Hz broadcast cadence
-    inline constexpr double SlowRailSafetyRefreshIntervalSec = 0.50;
+    inline constexpr double StandingsGapRefreshIntervalSec = 1.0; // Phase-locked 1.0 Hz standings order & GAP/INT display latch
+    inline constexpr double SlowRailSafetyRefreshIntervalSec = 1.0;
     inline constexpr int32 DualHudSlowRailLayerSpan = 24;
 
     // Active racing HUD repaints at 60 Hz wall-clock cadence during normal live play, and on
@@ -87,7 +88,7 @@ namespace TourSlateInvalidation
     //   a >2-interval hitch snap-forward) to eliminate wait-then-reset phase drift.
     // - Keeps 0-frame discrete invalidations completely decoupled so rank/focus/MFD/weather
     //   transitions never reset or shift the continuous 4.0 Hz beat.
-    // - Enforces a bounded SafetyIntervalSec (0.50 s) heartbeat during active multi-car racing
+    // - Enforces a bounded SafetyIntervalSec (1.0 s) heartbeat during active multi-car racing
     //   while remaining at 0 Hz (100% PaintFastPath cache hit) on static/idle/paused screens.
     struct FTourPhaseLockedCadenceClock
     {

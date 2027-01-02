@@ -542,7 +542,6 @@ namespace DrivingWingHud
     inline constexpr float CellPitchX       = 102.f;
     inline constexpr float CellPitchY       = 62.f;
     inline constexpr float RibHeightDesign  = 28.f;
-    inline constexpr float RibBedAlpha      = 0.30f;
 
     // Per-wheel Water Lift micro-cue (9 x 17 at CellX - 16, CellY + 20)
     inline constexpr float WaterLiftOffsetX = -16.f;
@@ -567,8 +566,6 @@ namespace DrivingWingHud
 
 struct FDrivingLeftWingCuesView
 {
-    bool bUsageValid[4] = {};
-    int32 RibFillHeightPx[4] = {};
     bool bWaterLiftVisible[4] = {};
     FAssistHudRect WaterLiftBedRectsDesign[4];
 
@@ -1687,8 +1684,8 @@ struct FSlowHudDirtyKey
     uint8 HudProfile = 0;       // HUD 2.3B: TourSettings::EHudProfile (0=Full, 1=Minimal, 2=Off)
     uint8 FlagsMask = 0;        // bit0=bHud, bit1=bBroadcast, bit2=bSpectate, bit3=bAutoDrive, bit4=bGust, bit5=bForecast
     uint8 VisibilityFlagsMask = 0; // bit0=bGridHold, bit1=bInMenu, bit2=bSettings, bit3=bPause, bit4=bResults, bit5=bInspect, bit6=bGamepad
-    uint64 StandingsOrderSignature = 0; // Discrete structural order/rank/penalty/recovery/fastest-lap/laps-behind hash
-    uint64 StandingsSignature = 0;      // Continuous 0.01 s (centisecond) GAP/INT timing + trend hash
+    uint64 StandingsOrderSignature = 0; // Discrete structural order/rank/penalty/recovery/fastest-lap/laps-behind hash (latched at 1.0 Hz)
+    uint64 StandingsSignature = 0;      // Continuous 0.001 s (millisecond) GAP/INT timing + trend hash (latched at 1.0 Hz)
     uint64 MfdContentSignature = 0;
     uint64 PerfDetailedSignature = 0;
 

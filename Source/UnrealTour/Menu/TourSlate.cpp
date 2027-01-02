@@ -102,9 +102,8 @@ namespace TourSlateInternal
             H ^= V;
             H *= 1099511628211ULL;
         };
-        // Pace live race-order swaps (side-by-side pack battles) together with 0.01 s timing
-        // on the phase-locked 4.0 Hz grid so nose-to-nose battles never trigger 8-25 ms flicker
-        // bursts, while user/modal/mode/focus/MFD/weather-tier transitions remain 0-frame discrete.
+        // Standings order + 0.001 s timing are latched together at 1.0 Hz inside FTourStandingsDisplayLatch,
+        // while MFD Pages 2-4, F3 PerfOverlay, and Weather/Wind stay responsive on the 4.0 Hz grid.
         Mix(DirtyKey.StandingsOrderSignature);
         Mix(DirtyKey.StandingsSignature);
         Mix(DirtyKey.MfdContentSignature);
@@ -543,9 +542,8 @@ public:
         SetCanTick(false);
         ChildSlot[SNew(SOverlay)];
         // Option-A phase-locked 4.0 Hz (0.25 s) broadcast slow-rail cadence for continuous telemetry
-        // (1:1 centisecond standings GAP/INT, live MFD values, F3 PerfOverlay) with bounded 0.50 s
-        // active-race safety heartbeat, while discrete structural transitions repaint at 0-frame latency
-        // without resetting or shifting the continuous 250 ms phase grid.
+        // (live MFD values, F3 PerfOverlay, Weather/Wind) with bounded 1.0 s active-race safety heartbeat;
+        // Standings order + 0.001 s GAP/INT are latched strictly at 1.0 Hz via FTourStandingsDisplayLatch.
         CadenceClock.IntervalSec = TourSlateInvalidation::ResolveCadenceIntervalSec(
             TourSlateInvalidation::ETourHudCadenceTier::Broadcast4Hz);
         CadenceClock.SafetyIntervalSec = TourSlateInvalidation::SlowRailSafetyRefreshIntervalSec;
@@ -577,9 +575,11 @@ public:
             bHasDiscreteHash = false;
             LastDiscreteHash = 0;
             LastContinuousHash = 0;
+            LastStandingsCombinedSig = 0;
             if (bWasActive || bForceInvalidate)
             {
                 CadenceClock.Reset();
+                Driver.GetHudRuntimeState().StandingsLatch.Reset();
                 Invalidate(EInvalidateWidgetReason::Paint);
             }
             return;
@@ -589,6 +589,16 @@ public:
         if (!View) View = &Driver;
         const bool bNextBroadcast = TourSlateInternal::ResolveUseBroadcastHud(Driver);
         const int32 AlphaStep = FMath::RoundToInt(FMath::Clamp(NextAlpha, 0.f, 1.f) * 64.f);
+        const double NowS = FPlatformTime::Seconds();
+        const double LatchNowS = (FApp::UseFixedTimeStep() && Driver.GetWorld())
+            ? Driver.GetWorld()->GetTimeSeconds()
+            : NowS;
+        const bool bGridHold = Driver.IsStartHoldActive() && Driver.GetRaceElapsedSeconds() <= 0.01;
+        const bool bStandingsLatchedThisFrame = Driver.GetHudRuntimeState().StandingsLatch.Update(
+            LatchNowS,
+            Driver.GetStandings(),
+            Driver.GetHudRuntimeState().GetStandingsGapMode(),
+            bGridHold);
         TourUI::FSlowHudDirtyKey DirtyKey = TourUI::CaptureSlowHudDirtyKey(Driver, View, bNextBroadcast);
         // Never allow live FPS/ms jitter to dirty the slow-rail panel while F3 PerfOverlay is Off.
         if (Driver.Settings.PerfOverlay == TourSettings::EPerfOverlayMode::Off)
@@ -606,18 +616,20 @@ public:
             static_cast<uint8>(TourLoc::GetLanguage()),
             &Driver);
         const uint64 ContinuousHash = TourSlateInternal::CombineSlowRailContinuousHash(DirtyKey);
+        const uint64 StandingsCombinedSig = DirtyKey.StandingsOrderSignature ^ (DirtyKey.StandingsSignature * 1099511628211ULL);
+        const bool bStandingsLatchRepaint = bStandingsLatchedThisFrame
+            && (!bHasDiscreteHash || (StandingsCombinedSig != LastStandingsCombinedSig));
 
         const bool bStateTransition = !bActive || (bUseBroadcastHud != bNextBroadcast);
-        const bool bDiscreteDirty = !bHasDiscreteHash || (DiscreteHash != LastDiscreteHash);
+        const bool bDiscreteDirty = !bHasDiscreteHash || (DiscreteHash != LastDiscreteHash) || bStandingsLatchRepaint;
         const bool bContinuousDirty = (ContinuousHash != LastContinuousHash);
         bActive = true;
         DrivingAlpha = NextAlpha;
         bUseBroadcastHud = bNextBroadcast;
 
-        const double NowS = FPlatformTime::Seconds();
         const bool bDeterministicImmediate = GIsAutomationTesting || FApp::UseFixedTimeStep();
         // Active multi-car live racing (excluding grid hold, menus, settings, pause, race results)
-        // enables the bounded 0.50 s phase-aligned safety heartbeat; static/idle screens stay 0 Hz.
+        // enables the bounded 1.0 s phase-aligned safety heartbeat; static/idle screens stay 0 Hz.
         const bool bLiveRaceHeartbeatActive = (DirtyKey.StandingsCount > 1)
             && ((DirtyKey.VisibilityFlagsMask & 0x1Fu) == 0u);
         const TourSlateInvalidation::FTourPhaseLockedCadenceDecision Decision = CadenceClock.Evaluate(
@@ -633,6 +645,7 @@ public:
             bHasDiscreteHash = true;
             LastDiscreteHash = DiscreteHash;
             LastContinuousHash = ContinuousHash;
+            LastStandingsCombinedSig = StandingsCombinedSig;
             Invalidate(EInvalidateWidgetReason::Paint);
         }
     }
@@ -663,6 +676,7 @@ private:
     float DrivingAlpha = 0.f;
     uint64 LastDiscreteHash = 0;
     uint64 LastContinuousHash = 0;
+    uint64 LastStandingsCombinedSig = 0;
     bool bHasDiscreteHash = false;
     bool bActive = false;
     bool bUseBroadcastHud = false;

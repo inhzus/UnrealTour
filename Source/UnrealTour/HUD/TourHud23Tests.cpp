@@ -470,17 +470,25 @@ bool FTourHud23Wave23BTest::RunTest(const FString&)
         SessionA.BroadcastBattleState.Opacity = 0.85f;
         SessionA.BroadcastBattleState.LatchedDefCarIndex = 1;
         SessionA.BroadcastBattleState.LatchedAtkCarIndex = 2;
+        TArray<TourRace::FCarStanding> LatchInitRows;
+        LatchInitRows.SetNum(2);
+        LatchInitRows[0].CarIndex = 0; LatchInitRows[0].Rank = 1; LatchInitRows[0].GapToLeaderS = 0.0;
+        LatchInitRows[1].CarIndex = 1; LatchInitRows[1].Rank = 2; LatchInitRows[1].GapToLeaderS = 1.234;
+        SessionA.StandingsLatch.Update(0.0, LatchInitRows, EStandingsGapMode::GapToLeader, false);
 
         // SessionB must remain completely unaffected by SessionA mutations.
         TestEqual(TEXT("SessionB MfdPinnedPage isolated"), SessionB.GetMfdPinnedPage(), EMfdPage::Off);
         TestEqual(TEXT("SessionB StandingsGapMode isolated"), SessionB.GetStandingsGapMode(), EStandingsGapMode::GapToLeader);
         TestTrue(TEXT("SessionB SpectateBroadcastHud isolated"), SessionB.IsSpectateBroadcastHudEnabled());
         TestFalse(TEXT("SessionB BroadcastBattleState isolated"), SessionB.BroadcastBattleState.bLatched);
+        TestFalse(TEXT("SessionB StandingsLatch isolated"), SessionB.StandingsLatch.bHasLatchedSnapshot);
 
-        // ResetRun() clears transient battle state while preserving user preferences.
+        // ResetRun() clears transient battle state and standings latch while preserving user preferences.
         SessionA.ResetRun();
         TestFalse(TEXT("ResetRun clears BroadcastBattleState latch"), SessionA.BroadcastBattleState.bLatched);
         TestTrue(TEXT("ResetRun zeros BroadcastBattleState opacity"), FMath::IsNearlyZero(SessionA.BroadcastBattleState.Opacity, 1.e-4f));
+        TestFalse(TEXT("ResetRun clears StandingsLatch snapshot"), SessionA.StandingsLatch.bHasLatchedSnapshot);
+        TestEqual(TEXT("ResetRun clears StandingsLatch rows"), SessionA.StandingsLatch.LatchedRows.Num(), 0);
         TestEqual(TEXT("ResetRun preserves MfdPinnedPage"), SessionA.GetMfdPinnedPage(), EMfdPage::TyresBrakes);
         TestEqual(TEXT("ResetRun preserves StandingsGapMode"), SessionA.GetStandingsGapMode(), EStandingsGapMode::IntervalToAhead);
         TestFalse(TEXT("ResetRun preserves SpectateBroadcastHud"), SessionA.IsSpectateBroadcastHudEnabled());
@@ -763,14 +771,20 @@ bool FTourHudSlowRailCadenceTest::RunTest(const FString&)
             Clock.Evaluate(2.31, false, false, true, true, false).bShouldRepaint);
     }
 
-    // 3. Bounded active-race safety heartbeat (0.50 s) vs 0 Hz idle caching & deterministic immediate mode.
+    // 3. Bounded active-race safety heartbeat (1.0 s) vs 0 Hz idle caching & deterministic immediate mode.
     {
+        TestTrue(TEXT("SlowRailSafetyRefreshIntervalSec == 1.0 s"),
+            FMath::IsNearlyEqual(SlowRailSafetyRefreshIntervalSec, 1.0, 1.e-6));
         FTourPhaseLockedCadenceClock Clock;
         Clock.Evaluate(0.0, false, false, false, true, false);
-        TestFalse(TEXT("Live race clean frame at t=0.25 s waits for 0.50 s safety interval"),
+        TestFalse(TEXT("Live race clean frame at t=0.25 s waits for 1.0 s safety interval"),
             Clock.Evaluate(0.25, false, false, false, true, false).bShouldRepaint);
-        const FTourPhaseLockedCadenceDecision Safe = Clock.Evaluate(0.50, false, false, false, true, false);
-        TestTrue(TEXT("Live race clean frame triggers bounded safety heartbeat at t=0.50 s"),
+        TestFalse(TEXT("Live race clean frame at t=0.50 s waits for 1.0 s safety interval"),
+            Clock.Evaluate(0.50, false, false, false, true, false).bShouldRepaint);
+        TestFalse(TEXT("Live race clean frame at t=0.75 s waits for 1.0 s safety interval"),
+            Clock.Evaluate(0.75, false, false, false, true, false).bShouldRepaint);
+        const FTourPhaseLockedCadenceDecision Safe = Clock.Evaluate(1.00, false, false, false, true, false);
+        TestTrue(TEXT("Live race clean frame triggers bounded safety heartbeat at t=1.00 s"),
             Safe.bShouldRepaint && Safe.bSafetyHeartbeatTrigger);
 
         // Idle / grid-hold / pause (bLiveRaceHeartbeatActive == false): 0 repaints over 5 seconds.
@@ -795,7 +809,7 @@ bool FTourHudSlowRailCadenceTest::RunTest(const FString&)
             DetClock.Evaluate(0.032, false, false, false, true, true).bShouldRepaint);
     }
 
-    // 4. Zero 0.1 s stall (1:1 centisecond GAP dirtying) + INT-mode interval dirtying + structural order isolation.
+    // 4. 1:1 millisecond (0.001 s) GAP/INT dirtying + structural order signature + 3-decimal (+%.3f) formatting.
     {
         TArray<TourRace::FCarStanding> Rows;
         Rows.SetNum(4);
@@ -806,64 +820,184 @@ bool FTourHudSlowRailCadenceTest::RunTest(const FString&)
             Rows[I].LapsBehind = 0;
         }
         Rows[0].GapToLeaderS = 0.0;
-        Rows[1].GapToLeaderS = 1.040;
-        Rows[2].GapToLeaderS = 2.010; // Interval to P2 = 0.970 s
+        Rows[1].GapToLeaderS = 1.010;
+        Rows[2].GapToLeaderS = 1.980; // Interval to P2 = 0.970 s
         Rows[3].GapToLeaderS = 4.500;
 
         uint64 GapOrderA = 0, GapTimeA = 0;
         ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::GapToLeader, false, GapOrderA, GapTimeA);
 
-        // Shift P2 by +0.01 s inside the same old 0.1 s bucket (1.04 -> 1.05 rounds to 10 -> 11? Use 1.01 -> 1.02!).
-        Rows[1].GapToLeaderS = 1.010;
-        ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::GapToLeader, false, GapOrderA, GapTimeA);
-        Rows[1].GapToLeaderS = 1.020; // Both 1.01 and 1.02 were bucket 10 in old 0.1 s hash!
+        // Single 0.001 s (1 ms) GAP step dirties GAP TimingSignature while leaving OrderSignature untouched.
+        Rows[1].GapToLeaderS = 1.011;
         uint64 GapOrderB = 0, GapTimeB = 0;
         ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::GapToLeader, false, GapOrderB, GapTimeB);
         TestEqual(TEXT("Numeric gap change leaves discrete OrderSignature untouched"), GapOrderA, GapOrderB);
-        TestNotEqual(TEXT("0.01 s gap change (1.01 -> 1.02) dirties GAP TimingSignature (zero 0.1 s stall)"), GapTimeA, GapTimeB);
+        TestNotEqual(TEXT("0.001 s gap change (1.010 -> 1.011) dirties GAP TimingSignature"), GapTimeA, GapTimeB);
 
-        // INT-mode hash verification: shift P2 (1.04 -> 1.01) and P3 (2.01 -> 2.04):
-        // Neither crosses an old 0.1 s GapToLeaderS bucket, yet P3's interval changes 0.97 -> 1.03 (+0.06 s).
-        Rows[1].GapToLeaderS = 1.040;
-        Rows[2].GapToLeaderS = 2.010;
+        // INT-mode 1 ms sensitivity check: shift P3 interval 0.970 -> 0.971 s.
+        Rows[1].GapToLeaderS = 1.010;
+        Rows[2].GapToLeaderS = 1.980;
         uint64 IntOrderA = 0, IntTimeA = 0;
         ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::IntervalToAhead, false, IntOrderA, IntTimeA);
 
-        Rows[1].GapToLeaderS = 1.010;
-        Rows[2].GapToLeaderS = 2.040;
+        Rows[2].GapToLeaderS = 1.981;
         uint64 IntOrderB = 0, IntTimeB = 0;
         ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::IntervalToAhead, false, IntOrderB, IntTimeB);
         TestEqual(TEXT("INT numeric shift leaves discrete OrderSignature untouched"), IntOrderA, IntOrderB);
-        TestNotEqual(TEXT("INT mode detects interval shift (0.97 -> 1.03) inside 0.1 s leader buckets"), IntTimeA, IntTimeB);
+        TestNotEqual(TEXT("INT mode detects single 0.001 s interval step (0.970 -> 0.971)"), IntTimeA, IntTimeB);
 
-        // Single 0.01 s INT shift (1.03 -> 1.04) dirties INT TimingSignature.
-        Rows[2].GapToLeaderS = 2.050;
-        uint64 IntOrderC = 0, IntTimeC = 0;
-        ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::IntervalToAhead, false, IntOrderC, IntTimeC);
-        TestNotEqual(TEXT("INT mode detects single 0.01 s interval step (1.03 -> 1.04)"), IntTimeB, IntTimeC);
-
-        // Structural rank swap dirties discrete OrderSignature for 0-frame overtake update.
+        // Structural rank swap dirties OrderSignature.
         Swap(Rows[1].CarIndex, Rows[2].CarIndex);
         uint64 SwapOrder = 0, SwapTime = 0;
         ComputeStandingsDirtySignatures(Rows, EStandingsGapMode::GapToLeader, false, SwapOrder, SwapTime);
-        TestNotEqual(TEXT("Position swap dirties discrete OrderSignature immediately"), IntOrderC, SwapOrder);
+        TestNotEqual(TEXT("Position swap dirties OrderSignature"), IntOrderB, SwapOrder);
 
-        // Display format precision contract: Tower uses +%.2f while Battle Bar preserves +%.3f s (100% EN under zh-CN).
+        // Display format precision contract: Standings Tower uses +%.3f (3 decimals, non-negative finite clamped)
+        // while Battle Bar preserves 60 Hz +%.3f s (100% English under zh-CN).
         TourHud23TestDetail::FScopedLangGuard ZhGuard(ETourLanguage::SimplifiedChinese);
         Rows[1].CarIndex = 1; Rows[1].Rank = 2; Rows[1].GapToLeaderS = 1.256;
         Rows[2].CarIndex = 2; Rows[2].Rank = 3; Rows[2].GapToLeaderS = 1.598; // INT = 0.342 s
         const FString GapStr = FormatStandingsRowGapOrInt(Rows, 1, EStandingsGapMode::GapToLeader, false);
         const FString IntStr = FormatStandingsRowGapOrInt(Rows, 2, EStandingsGapMode::IntervalToAhead, false);
-        TestEqual(TEXT("Standings GAP rounds cleanly to +1.26"), GapStr, FString(TEXT("+1.26")));
-        TestEqual(TEXT("Standings INT rounds cleanly to +0.34"), IntStr, FString(TEXT("+0.34")));
+        TestEqual(TEXT("Standings GAP formats 3 decimals (+1.256)"), GapStr, FString(TEXT("+1.256")));
+        TestEqual(TEXT("Standings INT formats 3 decimals (+0.342)"), IntStr, FString(TEXT("+0.342")));
         TestFalse(TEXT("zh-CN: Standings GAP has 0 CJK"), TourHud23TestDetail::ContainsCjk(GapStr));
         TestFalse(TEXT("zh-CN: Standings INT has 0 CJK"), TourHud23TestDetail::ContainsCjk(IntStr));
+
+        // Negative zero / negative / NaN clamp cleanly to +0.000 (never -0.000 or NaN); grid hold & P1 remain em-dash.
+        Rows[1].GapToLeaderS = -0.0;
+        TestEqual(TEXT("Negative zero clamps to +0.000"),
+            FormatStandingsRowGapOrInt(Rows, 1, EStandingsGapMode::GapToLeader, false), FString(TEXT("+0.000")));
+        Rows[1].GapToLeaderS = std::numeric_limits<double>::quiet_NaN();
+        TestEqual(TEXT("NaN GAP clamps to +0.000"),
+            FormatStandingsRowGapOrInt(Rows, 1, EStandingsGapMode::GapToLeader, false), FString(TEXT("+0.000")));
+        Rows[1].GapToLeaderS = 1.256;
+        TestEqual(TEXT("Grid hold displays em-dash"),
+            FormatStandingsRowGapOrInt(Rows, 1, EStandingsGapMode::GapToLeader, true), FString(TEXT("\u2014")));
 
         const FBroadcastBattleView Battle = EvaluateBroadcastBattleView(Rows, /*FocusCarIndex=*/2, /*bGridHold=*/false, /*bAllowGlobalFallback=*/true);
         TestTrue(TEXT("Battle Bar visible for 0.342 s duel"), Battle.bVisible);
         TestEqual(TEXT("Battle Bar preserves 60 Hz 3-decimal millisecond readout (+0.342 s)"),
             Battle.GapText, FString(TEXT("+0.342 s")));
         TestFalse(TEXT("zh-CN: Battle Bar gap text has 0 CJK"), TourHud23TestDetail::ContainsCjk(Battle.GapText));
+    }
+
+    // 5. Item 683: 1.0 Hz (1.0 s) phase-locked Standings Display Latch uniformity, mid-second isolation & hard transitions.
+    {
+        TestTrue(TEXT("StandingsGapRefreshIntervalSec == 1.0 s"),
+            FMath::IsNearlyEqual(StandingsGapRefreshIntervalSec, 1.0, 1.e-6));
+
+        auto MakeRows = [](int32 Car1, double Gap1, int32 Car2, double Gap2) -> TArray<TourRace::FCarStanding>
+        {
+            TArray<TourRace::FCarStanding> R;
+            R.SetNum(3);
+            R[0].CarIndex = 0;    R[0].Rank = 1; R[0].GapToLeaderS = 0.0;
+            R[1].CarIndex = Car1; R[1].Rank = 2; R[1].GapToLeaderS = Gap1;
+            R[2].CarIndex = Car2; R[2].Rank = 3; R[2].GapToLeaderS = Gap2;
+            return R;
+        };
+
+        // 5A. Phase-locked 1.0 Hz uniformity across non-multiple framerate (~113 fps) over 15.04 s.
+        {
+            FTourStandingsDisplayLatch Latch;
+            const double FrameDt = 1.0 / 113.0;
+            TArray<double> LatchTimes;
+            for (int32 Step = 0; Step <= 1700; ++Step)
+            {
+                const double T = double(Step) * FrameDt;
+                const TArray<TourRace::FCarStanding> Live = MakeRows(1, 0.500 + T * 0.1, 2, 1.200 + T * 0.2);
+                if (Latch.Update(T, Live, EStandingsGapMode::GapToLeader, false))
+                {
+                    LatchTimes.Add(T);
+                }
+            }
+            // Over 15.04 s: initial latch at t=0 plus 15 phase-locked 1.0 s beats (1.0 .. 15.0 s) = 16 latches.
+            TestEqual(TEXT("15.04 s @ 1.0 Hz produces exactly 16 standings latches (t=0 + 15 beats)"), LatchTimes.Num(), 16);
+            double MaxErrMs = 0.0;
+            double MinDtMs = 1.e9;
+            double MaxDtMs = 0.0;
+            for (int32 I = 0; I < LatchTimes.Num(); ++I)
+            {
+                MaxErrMs = FMath::Max(MaxErrMs, FMath::Abs(LatchTimes[I] - double(I)) * 1000.0);
+                if (I > 0)
+                {
+                    const double DtMs = (LatchTimes[I] - LatchTimes[I - 1]) * 1000.0;
+                    MinDtMs = FMath::Min(MinDtMs, DtMs);
+                    MaxDtMs = FMath::Max(MaxDtMs, DtMs);
+                }
+            }
+            TestTrue(TEXT("1.0 Hz cumulative phase error stays within 1 frame (< 9.5 ms) over 15 s"), MaxErrMs < 9.5);
+            TestTrue(TEXT("1.0 Hz latch intervals stay tightly bounded within [990, 1010] ms"),
+                MinDtMs >= 990.0 && MaxDtMs <= 1010.0);
+        }
+
+        // 5B. Mid-second isolation (rank order + GAP latched together; zero leak during mid-second SlowRail repaints).
+        {
+            FTourStandingsDisplayLatch Latch;
+            const TArray<TourRace::FCarStanding> Live0 = MakeRows(1, 0.412, 2, 0.885);
+            TestTrue(TEXT("Initial sample latches immediately at t=0.0"),
+                Latch.Update(0.0, Live0, EStandingsGapMode::GapToLeader, false));
+            uint64 Order0 = 0, Time0 = 0;
+            ComputeStandingsDirtySignatures(Latch.GetDisplayedRows(Live0), EStandingsGapMode::GapToLeader, false, Order0, Time0);
+
+            // Simulate mid-second side-by-side swap + rapid GAP drift at t=0.25, 0.50, 0.75 s (4 Hz F3/MFD repaint frames).
+            const TArray<TourRace::FCarStanding> LiveMid = MakeRows(2, 0.501, 1, 0.549);
+            for (const double T : {0.25, 0.50, 0.75, 0.99})
+            {
+                TestFalse(FString::Printf(TEXT("Mid-second t=%.2f s does not re-latch standings"), T),
+                    Latch.Update(T, LiveMid, EStandingsGapMode::GapToLeader, false));
+                const TArray<TourRace::FCarStanding>& Disp = Latch.GetDisplayedRows(LiveMid);
+                TestEqual(TEXT("Mid-second displayed P2 remains Car 1 (order frozen)"), Disp[1].CarIndex, 1);
+                TestEqual(TEXT("Mid-second displayed P2 GAP remains +0.412 (zero mid-second leak)"),
+                    FormatStandingsRowGapOrInt(Disp, 1, EStandingsGapMode::GapToLeader, false), FString(TEXT("+0.412")));
+                uint64 OrderMid = 0, TimeMid = 0;
+                ComputeStandingsDirtySignatures(Disp, EStandingsGapMode::GapToLeader, false, OrderMid, TimeMid);
+                TestEqual(TEXT("Mid-second OrderSignature invariant"), OrderMid, Order0);
+                TestEqual(TEXT("Mid-second TimingSignature invariant"), TimeMid, Time0);
+            }
+
+            // At t=1.00 s: both rank order AND GAP update atomically together.
+            TestTrue(TEXT("Beat at t=1.00 s latches updated order + GAP together"),
+                Latch.Update(1.00, LiveMid, EStandingsGapMode::GapToLeader, false));
+            const TArray<TourRace::FCarStanding>& Disp1 = Latch.GetDisplayedRows(LiveMid);
+            TestEqual(TEXT("t=1.00 s displayed P2 updated to Car 2"), Disp1[1].CarIndex, 2);
+            TestEqual(TEXT("t=1.00 s displayed P2 GAP updated to +0.501"),
+                FormatStandingsRowGapOrInt(Disp1, 1, EStandingsGapMode::GapToLeader, false), FString(TEXT("+0.501")));
+            TestEqual(TEXT("t=1.00 s displayed P3 GAP updated to +0.549"),
+                FormatStandingsRowGapOrInt(Disp1, 2, EStandingsGapMode::GapToLeader, false), FString(TEXT("+0.549")));
+
+            // 5C. Hard lifecycle 0-frame refreshes without shifting the 1.0 s phase grid.
+            // Manual GAP <-> INT toggle at t=1.35 s refreshes immediately, while next continuous beat remains t=2.00 s.
+            const TArray<TourRace::FCarStanding> LiveToggle = MakeRows(2, 0.610, 1, 0.780);
+            TestTrue(TEXT("Manual GAP->INT toggle at t=1.35 s refreshes immediately (0-frame)"),
+                Latch.Update(1.35, LiveToggle, EStandingsGapMode::IntervalToAhead, false));
+            TestEqual(TEXT("INT toggle shows fresh interval +0.170 immediately"),
+                FormatStandingsRowGapOrInt(Latch.GetDisplayedRows(LiveToggle), 2, EStandingsGapMode::IntervalToAhead, false),
+                FString(TEXT("+0.170")));
+            TestTrue(TEXT("GAP->INT toggle preserves 1.0 s phase grid at NextContinuousTickSec=2.00 s"),
+                FMath::IsNearlyEqual(Latch.Clock.NextContinuousTickSec, 2.00, 1.e-6));
+
+            // GridHold transition refreshes immediately at t=1.60 s.
+            TestTrue(TEXT("bGridHold entry at t=1.60 s refreshes immediately"),
+                Latch.Update(1.60, LiveToggle, EStandingsGapMode::IntervalToAhead, true));
+            TestTrue(TEXT("bGridHold exit (Lights Out) at t=1.70 s refreshes immediately"),
+                Latch.Update(1.70, LiveToggle, EStandingsGapMode::IntervalToAhead, false));
+
+            // StandingsCount change refreshes immediately at t=1.80 s.
+            TArray<TourRace::FCarStanding> Expanded = LiveToggle;
+            TourRace::FCarStanding Row4;
+            Row4.CarIndex = 3; Row4.Rank = 4; Row4.GapToLeaderS = 2.456;
+            Expanded.Add(Row4);
+            TestTrue(TEXT("StandingsCount change at t=1.80 s refreshes immediately"),
+                Latch.Update(1.80, Expanded, EStandingsGapMode::IntervalToAhead, false));
+            TestEqual(TEXT("Expanded latched row count == 4"), Latch.GetDisplayedRows(Expanded).Num(), 4);
+
+            // Reset() clears latch so next sample refreshes immediately.
+            Latch.Reset();
+            TestFalse(TEXT("Reset clears bHasLatchedSnapshot"), Latch.bHasLatchedSnapshot);
+            TestTrue(TEXT("Post-reset sample refreshes immediately at t=1.85 s"),
+                Latch.Update(1.85, Live0, EStandingsGapMode::GapToLeader, false));
+        }
     }
 
     return true;

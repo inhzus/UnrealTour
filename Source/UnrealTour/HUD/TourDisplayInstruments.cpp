@@ -988,21 +988,8 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         const auto& Snap = Data.TireDisplay[I];
         const bool bThermalOk = !bStale && Snap.bThermalValid;
         const bool bShowThreeZone = bThermalOk ? Snap.bThreeZone : bDefaultThreeZone;
-        const bool bUsable = WingCues.bUsageValid[I];
-        const int32 FillH = WingCues.RibFillHeightPx[I];
 
-        // 22 x 28 live Usage thermal tread area at (+0, +2): #101012 bed + 30% thermal bed + bottom FillH opaque fill.
-        auto DrawUsageRib = [&](float Rx, float Rw, C ThermalCol)
-        {
-            HudBox(Rx, CellY + 2.f, Rw, DrivingWingHud::RibHeightDesign, RaceHud::GMeterBed, 1);
-            HudBox(Rx, CellY + 2.f, Rw, DrivingWingHud::RibHeightDesign,
-                ScaleAlpha(ThermalCol, DrivingWingHud::RibBedAlpha), 2);
-            if (bUsable && FillH > 0)
-            {
-                HudBox(Rx, CellY + 30.f - float(FillH), Rw, float(FillH), ThermalCol, 3);
-            }
-        };
-
+        // 22 x 28 solid full-height thermal tread area at (+0, +2): three 6x28 ribs at pitch 8 or 22x28 uniform block.
         if (bShowThreeZone)
         {
             const double Zones[3] = {Snap.TempInnerC, Snap.TempMidC, Snap.TempOuterC};
@@ -1011,22 +998,16 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
                 const int32 ZoneIdx = bRight ? J : (2 - J);
                 const C RibCol = bThermalOk
                     ? HudThermalColor(Zones[ZoneIdx], Snap.OptimalLowC, Snap.OptimalHighC)
-                    : RaceHud::Secondary;
-                DrawUsageRib(CellX + float(J) * 8.f, 6.f, RibCol);
+                    : Pal.RuleTrack;
+                HudBox(CellX + float(J) * 8.f, CellY + 2.f, 6.f, DrivingWingHud::RibHeightDesign, RibCol, 1);
             }
         }
         else
         {
             const C BlockCol = bThermalOk
                 ? HudThermalColor(Snap.TempMidC, Snap.OptimalLowC, Snap.OptimalHighC)
-                : RaceHud::Secondary;
-            DrawUsageRib(CellX, 22.f, BlockCol);
-        }
-
-        if (!bUsable)
-        {
-            // Missing/stale usage: centered 8 x 2 Secondary dash over dim beds.
-            HudBox(CellX + 7.f, CellY + 15.f, 8.f, 2.f, RaceHud::Secondary, 3);
+                : Pal.RuleTrack;
+            HudBox(CellX, CellY + 2.f, 22.f, DrivingWingHud::RibHeightDesign, BlockCol, 1);
         }
 
         // Per-corner mechanical/tyre damage accent notch & 1 px tread perimeter frame drawn above ribs.

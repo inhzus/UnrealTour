@@ -8,7 +8,7 @@ namespace TourUI
 {
 void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) const
 {
-    const auto& Rows = Car.GetStandings();
+    const auto& Rows = Car.GetHudRuntimeState().StandingsLatch.GetDisplayedRows(Car.GetStandings());
     const bool bSpectate = Car.IsSpectatorSession();
     const bool bMulti = Car.IsMultiCarSession();
     const bool bFooter = bSpectate || Car.bAutoDrive;

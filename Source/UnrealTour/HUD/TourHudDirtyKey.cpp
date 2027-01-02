@@ -107,10 +107,10 @@ void ComputeStandingsDirtySignatures(
             | (uint64(uint8(DeltaLaps)) << 40);
         FnvMix(OrderSig, OrderPacked);
 
-        // 1:1 centisecond (0.01 s) timing quantization matching FormatStandingsRowGapOrInt (+%.2f).
-        // In GAP mode, hash GapToLeaderS centiseconds; in INT mode, hash per-row interval
-        // (GapToLeaderS - Prev.GapToLeaderS) centiseconds plus INT trend chevron state.
-        int32 TimingCenti = 0;
+        // 1:1 millisecond (0.001 s) timing quantization matching FormatStandingsRowGapOrInt (+%.3f).
+        // In GAP mode, hash GapToLeaderS milliseconds; in INT mode, hash per-row interval
+        // (GapToLeaderS - Prev.GapToLeaderS) milliseconds plus INT trend chevron state.
+        int32 TimingMs = 0;
         uint8 TrendBits = 0u;
         if (!bGridHold && I > 0 && R.Rank != 1)
         {
@@ -119,20 +119,21 @@ void ComputeStandingsDirtySignatures(
                 if (DeltaLaps <= 0)
                 {
                     const auto& Prev = Rows[I - 1];
-                    const double IntervalS = (FMath::IsFinite(R.GapToLeaderS) && FMath::IsFinite(Prev.GapToLeaderS))
-                        ? FMath::Max(0.0, R.GapToLeaderS - Prev.GapToLeaderS)
+                    const double RawIntervalS = (FMath::IsFinite(R.GapToLeaderS) && FMath::IsFinite(Prev.GapToLeaderS))
+                        ? (R.GapToLeaderS - Prev.GapToLeaderS)
                         : 0.0;
-                    TimingCenti = FMath::RoundToInt(IntervalS * 100.0);
+                    const double IntervalS = (FMath::IsFinite(RawIntervalS) && RawIntervalS > 0.0) ? RawIntervalS : 0.0;
+                    TimingMs = FMath::RoundToInt(IntervalS * 1000.0);
                 }
                 TrendBits = uint8(EvaluateGapTrend(R.GapTrendSecPerSec, R.bHasGapTrend));
             }
             else if (R.LapsBehind <= 0)
             {
-                const double GapS = FMath::IsFinite(R.GapToLeaderS) ? FMath::Max(0.0, R.GapToLeaderS) : 0.0;
-                TimingCenti = FMath::RoundToInt(GapS * 100.0);
+                const double GapS = (FMath::IsFinite(R.GapToLeaderS) && R.GapToLeaderS > 0.0) ? R.GapToLeaderS : 0.0;
+                TimingMs = FMath::RoundToInt(GapS * 1000.0);
             }
         }
-        const uint64 TimingPacked = (uint64(uint32(TimingCenti)) << 0)
+        const uint64 TimingPacked = (uint64(uint32(TimingMs)) << 0)
             | (uint64(uint8(R.CarIndex)) << 32)
             | (uint64(TrendBits & 0x3u) << 40)
             | (uint64(uint8(DeltaLaps)) << 42);
@@ -163,15 +164,16 @@ FSlowHudDirtyKey CaptureSlowHudDirtyKey(
     Key.TrackId = uint32(Car.ActiveTrackId());
     const FHudProfileVisibility HudVis = EvaluateHudProfileVisibility(Car.Settings.HudProfile);
     Key.HudProfile = uint8(Car.Settings.HudProfile);
-    const auto& Rows = Car.GetStandings();
-    Key.StandingsCount = HudVis.bShowStandings ? uint8(FMath::Min(Rows.Num(), 255)) : 0;
+    const auto& LiveRows = Car.GetStandings();
+    const auto& LatchedRows = Car.GetHudRuntimeState().StandingsLatch.GetDisplayedRows(LiveRows);
+    Key.StandingsCount = HudVis.bShowStandings ? uint8(FMath::Min(LatchedRows.Num(), 255)) : 0;
     const EStandingsGapMode ActiveGapMode = Car.GetHudRuntimeState().GetStandingsGapMode();
     Key.GapMode = uint8(ActiveGapMode);
     Key.FocusCarIndex = uint8(FMath::Clamp(Car.GetFocusCarIndex(), 0, 255));
     const bool bGridHold = Car.IsStartHoldActive() && Car.GetRaceElapsedSeconds() <= 0.01;
 
     ComputeStandingsDirtySignatures(
-        Rows,
+        LatchedRows,
         ActiveGapMode,
         bGridHold,
         Key.StandingsOrderSignature,
@@ -236,7 +238,7 @@ FSlowHudDirtyKey CaptureSlowHudDirtyKey(
             }
             else if (EffMfdPage == EMfdPage::Relative)
             {
-                for (const auto& R : Rows)
+                for (const auto& R : LiveRows)
                 {
                     // Quantize track station to 5 m (~0.1 s at 180 kph) + lap count for live relative order/gaps.
                     const int32 StationBucket = FMath::IsFinite(R.StationM) ? FMath::RoundToInt(R.StationM * 0.2) : 0;

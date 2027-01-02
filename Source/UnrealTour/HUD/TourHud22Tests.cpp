@@ -413,26 +413,32 @@ bool FTourHud22Wave22BTest::RunTest(const FString&)
             PedV.bShowShiftBlip && PedV.RawThrottleHeight <= 0.005f);
     }
 
-    // 3. Left Wing live Usage rib height (0..28 px, no minimum lit height, stale/invalid dash).
+    // 3. Left Wing restored full-height (28 px) solid opaque thermal tread bars (pre-ea5717d8 semantics, decoupled from Usage).
     {
+        TestEqual(TEXT("Driving left wing tread rib height == 28 px"), DrivingWingHud::RibHeightDesign, 28.f);
+
+        // Verify full-height thermal color ramp (cold -> optimal -> hot -> overheated) stays solid opaque (A == 1.0).
+        const C ColdCol = HudThermalColor(55.0, 78.0, 102.0);
+        const C OptCol  = HudThermalColor(90.0, 78.0, 102.0);
+        const C HotCol  = HudThermalColor(120.0, 78.0, 102.0);
+        const C OverCol = HudThermalColor(140.0, 78.0, 102.0);
+        TestTrue(TEXT("Thermal tread colors are 100% opaque (alpha == 1.0)"),
+            FMath::IsNearlyEqual(ColdCol.A, 1.f, 1.e-4f)
+            && FMath::IsNearlyEqual(OptCol.A, 1.f, 1.e-4f)
+            && FMath::IsNearlyEqual(HotCol.A, 1.f, 1.e-4f)
+            && FMath::IsNearlyEqual(OverCol.A, 1.f, 1.e-4f));
+        TestTrue(TEXT("Cold tread is cooler blue than optimal (B > R)"), ColdCol.B > ColdCol.R);
+        TestTrue(TEXT("Overheated tread is redder than hot amber (R > G)"), OverCol.R > OverCol.G && OverCol.G < HotCol.G);
+
+        // Left-wing cues (Water Lift / Brake Heat) stay independent of FTire::Usage validity/level.
         FTourTelemetry UsageTel;
         UsageTel.bHasValidSample = true;
         UsageTel.SampleStaleS = 0.0;
-        UsageTel.Tires[0].bUsageValid = true;  UsageTel.Tires[0].Usage = 0.0;
-        UsageTel.Tires[1].bUsageValid = true;  UsageTel.Tires[1].Usage = 0.5;
-        UsageTel.Tires[2].bUsageValid = true;  UsageTel.Tires[2].Usage = 1.0;
-        UsageTel.Tires[3].bUsageValid = false; UsageTel.Tires[3].Usage = 0.9;
+        UsageTel.Tires[0].bUsageValid = false; UsageTel.Tires[0].Usage = 0.0;
+        UsageTel.TireDisplay[0].bHydroplaneValid = true;
+        UsageTel.TireDisplay[0].HydroplaneFactor = 0.25;
         const FDrivingLeftWingCuesView WV = EvaluateDrivingLeftWingCuesView(UsageTel);
-        TestTrue(TEXT("FL valid usage 0.0 -> 0 px (no minimum lit height)"), WV.bUsageValid[0] && WV.RibFillHeightPx[0] == 0);
-        TestTrue(TEXT("FR valid usage 0.5 -> 14 px"), WV.bUsageValid[1] && WV.RibFillHeightPx[1] == 14);
-        TestTrue(TEXT("RL valid usage 1.0 -> 28 px"), WV.bUsageValid[2] && WV.RibFillHeightPx[2] == 28);
-        TestTrue(TEXT("RR invalid usage -> bUsageValid=false, 0 px"), !WV.bUsageValid[3] && WV.RibFillHeightPx[3] == 0);
-
-        // Stale sample clears usage validity.
-        UsageTel.SampleStaleS = 0.5;
-        const FDrivingLeftWingCuesView WStale = EvaluateDrivingLeftWingCuesView(UsageTel);
-        TestFalse(TEXT("Stale telemetry hides all usage ribs"),
-            WStale.bUsageValid[0] || WStale.bUsageValid[1] || WStale.bUsageValid[2] || WStale.bUsageValid[3]);
+        TestTrue(TEXT("Water Lift stays active even when FTire::Usage is invalid/zero"), WV.bWaterLiftVisible[0]);
     }
 
     // 4. Per-wheel Water Lift strict > 0.08 double boundary, validity gating & geometry clearances.

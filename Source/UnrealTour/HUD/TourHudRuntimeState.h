@@ -2,7 +2,9 @@
 
 #include "CoreMinimal.h"
 #include "TourHudPalette.h"
+#include "TourSlateInvalidation.h"
 #include "../TourDisplay.h"
+#include "../TourRaceSession.h"
 #include "../TourSettings.h"
 
 namespace TourUI
@@ -138,6 +140,90 @@ struct FBroadcastBattleHysteresisState
         *this = FBroadcastBattleHysteresisState{};
     }
 };
+
+// Item 683: Session-owned 1.0 Hz (1.0 s) phase-locked Standings Tower display latch.
+// Latches rank order AND GAP/INT timing together on the 1.0 s beat so side-by-side battles
+// never flicker mid-second and mid-second STourSlowRailLayer repaints (F3 PerfOverlay, MFD
+// Pages 2-4, Weather/Wind, Spectate Focus Car switch) never leak mid-second GAP updates.
+// Immediate 0-frame refresh occurs ONLY on hard lifecycle transitions: first valid sample,
+// run reset, bGridHold entry/exit, StandingsCount change, or GAP<->INT manual toggle.
+struct FTourStandingsDisplayLatch
+{
+    TourSlateInvalidation::FTourPhaseLockedCadenceClock Clock;
+    TArray<TourRace::FCarStanding> LatchedRows;
+    EStandingsGapMode LastGapMode = EStandingsGapMode::GapToLeader;
+    bool bLastGridHold = false;
+    bool bHasLatchedSnapshot = false;
+
+    FTourStandingsDisplayLatch()
+    {
+        Clock.IntervalSec = TourSlateInvalidation::StandingsGapRefreshIntervalSec;
+        Clock.SafetyIntervalSec = TourSlateInvalidation::StandingsGapRefreshIntervalSec;
+    }
+
+    void Reset()
+    {
+        Clock.Reset();
+        Clock.IntervalSec = TourSlateInvalidation::StandingsGapRefreshIntervalSec;
+        Clock.SafetyIntervalSec = TourSlateInvalidation::StandingsGapRefreshIntervalSec;
+        LatchedRows.Reset();
+        LastGapMode = EStandingsGapMode::GapToLeader;
+        bLastGridHold = false;
+        bHasLatchedSnapshot = false;
+    }
+
+    bool Update(
+        double NowSec,
+        const TArray<TourRace::FCarStanding>& LiveRows,
+        EStandingsGapMode GapMode,
+        bool bGridHold)
+    {
+        if (LiveRows.Num() == 0)
+        {
+            const bool bHadData = bHasLatchedSnapshot || (LatchedRows.Num() > 0);
+            Reset();
+            return bHadData;
+        }
+
+        if (bHasLatchedSnapshot && Clock.bInitialized && (NowSec + 1.0e-3 < Clock.LastPaintTimeSec))
+        {
+            Clock.Reset();
+        }
+
+        const bool bFirstSample = !bHasLatchedSnapshot || !Clock.bInitialized;
+        const bool bCountChanged = (LiveRows.Num() != LatchedRows.Num());
+        const bool bGridHoldChanged = (bGridHold != bLastGridHold);
+        const bool bGapModeChanged = (GapMode != LastGapMode);
+        const bool bHardTransition = bFirstSample || bCountChanged || bGridHoldChanged || bGapModeChanged;
+
+        Clock.IntervalSec = TourSlateInvalidation::StandingsGapRefreshIntervalSec;
+        Clock.SafetyIntervalSec = TourSlateInvalidation::StandingsGapRefreshIntervalSec;
+
+        const TourSlateInvalidation::FTourPhaseLockedCadenceDecision Decision = Clock.Evaluate(
+            NowSec,
+            bFirstSample,
+            bHardTransition,
+            /*bContinuousDirty=*/true,
+            /*bLiveRaceHeartbeatActive=*/false,
+            /*bDeterministicImmediate=*/false);
+
+        if (Decision.bShouldRepaint)
+        {
+            LatchedRows = LiveRows;
+            LastGapMode = GapMode;
+            bLastGridHold = bGridHold;
+            bHasLatchedSnapshot = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    const TArray<TourRace::FCarStanding>& GetDisplayedRows(const TArray<TourRace::FCarStanding>& FallbackLiveRows) const
+    {
+        return bHasLatchedSnapshot ? LatchedRows : FallbackLiveRows;
+    }
+};
 } // namespace TourUI
 
 // HUD 2.3B: Session-owned HUD runtime state (owned by ATourDriver, zero process-global mutable HUD statics).
@@ -149,12 +235,15 @@ struct FTourHudRuntimeState
     TourUI::EStandingsGapMode StandingsGapMode = TourUI::EStandingsGapMode::GapToLeader;
     bool bSpectateBroadcastHudEnabled = true;
     mutable TourUI::FBroadcastBattleHysteresisState BroadcastBattleState;
+    mutable TourUI::FTourStandingsDisplayLatch StandingsLatch;
 
-    // Resets transient per-run HUD state (battle hysteresis latch/opacity) on restart/grid return,
-    // while keeping user-selected display toggles (MfdPinnedPage, StandingsGapMode, SpectateBroadcastHud).
+    // Resets transient per-run HUD state (battle hysteresis latch/opacity & standings 1 Hz display latch)
+    // on restart/grid return, while keeping user-selected display toggles (MfdPinnedPage, StandingsGapMode,
+    // SpectateBroadcastHud).
     void ResetRun()
     {
         BroadcastBattleState.Reset();
+        StandingsLatch.Reset();
     }
 
     // Resets all session HUD state including user preferences back to factory defaults.
@@ -164,6 +253,7 @@ struct FTourHudRuntimeState
         StandingsGapMode = TourUI::EStandingsGapMode::GapToLeader;
         bSpectateBroadcastHudEnabled = true;
         BroadcastBattleState.Reset();
+        StandingsLatch.Reset();
     }
 
     void SyncFromSettings(const TourSettings::FTourSettings& Settings)

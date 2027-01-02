@@ -185,8 +185,8 @@ bool FTourHud20Wave1FoundationTest::RunTest(const FString&)
 
         TestEqual(TEXT("P1 GAP is em-dash"), FormatStandingsRowGapOrInt(Rows, 0, EStandingsGapMode::GapToLeader, false), FString(TEXT("\u2014")));
         TestEqual(TEXT("P1 INT is em-dash"), FormatStandingsRowGapOrInt(Rows, 0, EStandingsGapMode::IntervalToAhead, false), FString(TEXT("\u2014")));
-        TestEqual(TEXT("P3 GAP is +3.10"), FormatStandingsRowGapOrInt(Rows, 2, EStandingsGapMode::GapToLeader, false), FString(TEXT("+3.10")));
-        TestEqual(TEXT("P3 INT is +1.85 (to P2)"), FormatStandingsRowGapOrInt(Rows, 2, EStandingsGapMode::IntervalToAhead, false), FString(TEXT("+1.85")));
+        TestEqual(TEXT("P3 GAP is +3.100"), FormatStandingsRowGapOrInt(Rows, 2, EStandingsGapMode::GapToLeader, false), FString(TEXT("+3.100")));
+        TestEqual(TEXT("P3 INT is +1.850 (to P2)"), FormatStandingsRowGapOrInt(Rows, 2, EStandingsGapMode::IntervalToAhead, false), FString(TEXT("+1.850")));
         TestEqual(TEXT("P4 lapped GAP is +1L"), FormatStandingsRowGapOrInt(Rows, 3, EStandingsGapMode::GapToLeader, false), FString(TEXT("+1L")));
         TestEqual(TEXT("P4 lapped INT is +1L"), FormatStandingsRowGapOrInt(Rows, 3, EStandingsGapMode::IntervalToAhead, false), FString(TEXT("+1L")));
 

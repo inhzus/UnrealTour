@@ -2237,69 +2237,69 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 	switch (Model)
 	{
 	case ETourVehicleId::Su7Ultra:
-		// Xiaomi SU7 Ultra: single full-width horizontal halo lightbar (SM_Sable_Shell tail X ~= -256 cm)
+		// Xiaomi SU7 Ultra: collimated rear halo lightbar (kills wide diffuse salmon patch on wet tarmac)
 		Spec.bDualBars = false;
 		Spec.LocalOffsetCm = FVector(-257.0, 0.0, 38.0);
-		Spec.SourceWidthCm = 152.0f;
-		Spec.SourceHeightCm = 5.0f;
-		Spec.PitchDeg = -1.5f;
+		Spec.SourceWidthCm = 132.0f;
+		Spec.SourceHeightCm = 3.5f;
+		Spec.PitchDeg = -1.2f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.01f;
+		Spec.DiffuseScale = 0.002f;
 		break;
 
 	case ETourVehicleId::Porsche992Gt3R:
-		// Porsche 911 GT3 R (992): single full-width horizontal 992 LED lightbar (body rear X ~= -205 cm)
+		// Porsche 911 GT3 R (992): collimated slim 992 horizontal lightbar (eliminates wide salmon blob in c01!)
 		Spec.bDualBars = false;
 		Spec.LocalOffsetCm = FVector(-208.0, 0.0, 32.0);
-		Spec.SourceWidthCm = 148.0f;
-		Spec.SourceHeightCm = 4.5f;
-		Spec.PitchDeg = -1.5f;
+		Spec.SourceWidthCm = 132.0f;
+		Spec.SourceHeightCm = 3.5f;
+		Spec.PitchDeg = -1.2f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.01f;
+		Spec.DiffuseScale = 0.002f;
 		break;
 
 	case ETourVehicleId::HuracanGt3:
 		// Lamborghini Huracan GT3 EVO2: symmetric dual narrow horizontal Y-motif bars (body rear X ~= -199 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-202.0, 56.0, 28.0);
-		Spec.SourceWidthCm = 36.0f;
-		Spec.SourceHeightCm = 3.8f;
-		Spec.PitchDeg = -1.5f;
+		Spec.SourceWidthCm = 34.0f;
+		Spec.SourceHeightCm = 3.5f;
+		Spec.PitchDeg = -1.2f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.01f;
+		Spec.DiffuseScale = 0.002f;
 		break;
 
 	case ETourVehicleId::MercedesAmgGt3Evo:
 		// Mercedes-AMG GT3 Evo: symmetric dual slim horizontal rear blades (body rear X ~= -237 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-240.0, 58.0, 31.0);
-		Spec.SourceWidthCm = 38.0f;
-		Spec.SourceHeightCm = 3.8f;
-		Spec.PitchDeg = -1.5f;
+		Spec.SourceWidthCm = 36.0f;
+		Spec.SourceHeightCm = 3.5f;
+		Spec.PitchDeg = -1.2f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.01f;
+		Spec.DiffuseScale = 0.002f;
 		break;
 
 	case ETourVehicleId::BmwM4Gt3:
 		// BMW M4 GT3: symmetric dual G82 OLED rear blades (body rear X ~= -254 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-257.0, 58.0, 35.0);
-		Spec.SourceWidthCm = 38.0f;
-		Spec.SourceHeightCm = 3.8f;
-		Spec.PitchDeg = -1.8f;
+		Spec.SourceWidthCm = 36.0f;
+		Spec.SourceHeightCm = 3.5f;
+		Spec.PitchDeg = -1.4f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.01f;
+		Spec.DiffuseScale = 0.002f;
 		break;
 
 	case ETourVehicleId::McLaren720SGt3:
 		// McLaren 720S GT3: symmetric dual ultra-slim curved LED tail blades (body rear X ~= -190 cm)
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-193.0, 56.0, 30.0);
-		Spec.SourceWidthCm = 36.0f;
-		Spec.SourceHeightCm = 3.6f;
-		Spec.PitchDeg = -1.5f;
+		Spec.SourceWidthCm = 34.0f;
+		Spec.SourceHeightCm = 3.5f;
+		Spec.PitchDeg = -1.2f;
 		Spec.SpecularScale = 1.00f;
-		Spec.DiffuseScale = 0.01f;
+		Spec.DiffuseScale = 0.002f;
 		break;
 
 	default:
@@ -2360,8 +2360,8 @@ void ATourCarBody::EnsureRearTaillightRectLights()
 		// URectLightComponent natively evaluates physical inverse-squared area-light falloff in Candelas.
 		Rect->SetIntensityUnits(ELightUnits::Candelas);
 		Rect->SetIntensity(0.0f);
-		// ACES-safe deep crimson (matching FIA rain light & brake clusters; zero orange/pink wash)
-		Rect->SetLightColor(FLinearColor(1.0f, 0.008f, 0.015f), true);
+		// Route B: ACES-safe deep saturated ruby crimson (eliminates washed-out salmon/orange ground tint)
+		Rect->SetLightColor(FLinearColor(1.0f, 0.003f, 0.008f), true);
 		Rect->SetSourceWidth(Spec.SourceWidthCm);
 		Rect->SetSourceHeight(Spec.SourceHeightCm);
 		Rect->SetBarnDoorAngle(Spec.BarnDoorAngleDeg);

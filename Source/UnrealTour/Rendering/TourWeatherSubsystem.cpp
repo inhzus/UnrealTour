@@ -396,16 +396,15 @@ namespace TourWeather
 			return;
 		}
 
-		// Item 446 Q2: Close / Far Chase enables subtle refractive edge droplets in HeavyRain even
-		// in clean air (keeping central ~66% driving view crystal clear) and ramps smoothly when
-		// drafting inside a rival's wet spray plume (LightRain or HeavyRain).
+		// Route B (Gap 7): Close / Far Chase enables subtle glassy outer-bezel droplets in HeavyRain
+		// (keeping central 66% driving frame 100% clean) and surges smoothly when plunging into a rival wake.
 		const float HeavyRainAmbient = FMath::SmoothStep(0.55f, 0.95f, SafeRain);
-		const float DraftDrive = (SafeDraft > 0.10f) ? FMath::Clamp(SafeDraft * 1.45f, 0.35f, 1.0f) : 0.0f;
-		const float CombinedChase = FMath::Max(HeavyRainAmbient * 0.28f, DraftDrive);
+		const float DraftDrive = (SafeDraft > 0.08f) ? FMath::Clamp(SafeDraft * 1.65f, 0.42f, 1.0f) : 0.0f;
+		const float CombinedChase = FMath::Max(HeavyRainAmbient * 0.42f, DraftDrive);
 		if (CombinedChase > 0.05f)
 		{
 			OutBlendWeight = 1.0f;
-			OutLensWeight = Constants::ChaseLensWeight * FMath::Lerp(0.50f, 1.45f, CombinedChase);
+			OutLensWeight = Constants::ChaseLensWeight * FMath::Lerp(0.55f, 1.40f, CombinedChase);
 			OutClearRadius = Constants::ChaseClearRadius;
 		}
 	}
@@ -3406,7 +3405,7 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 						{
 							CamComp->PostProcessBlendWeight = PawnCam->PostProcessBlendWeight;
 							CamComp->PostProcessSettings = PawnCam->PostProcessSettings;
-							if (bVisualProofWiperShot)
+							if (bVisualProofWiperShot || bVisualProofTailShot)
 							{
 								CamComp->PostProcessSettings.WeightedBlendables.Array.Reset();
 							}

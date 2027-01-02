@@ -673,13 +673,13 @@ if (bHitSurface || bBelowGround)
     Pos.z = BoxCenter.z + 0.48 * BoxSize.z;
 }
 
-// 5. Contender A P0-4: Multi-filament 3-streak-per-sprite velocity-converging rain needles (24..64 cm)
-//    Sprite width holds 3 staggered razor-thin sub-filaments in M_TourRainDropParticle (3x rain density, 0 extra particles!)
-float3 RelCamVel = Vel - User.CameraVel * 0.62;
-float RelSpeedCmS = max(length(RelCamVel), 160.0);
-float ShutterLengthCm = clamp(RelSpeedCmS * 0.024, 24.0, 64.0);
-float BaseWidthCm = lerp(2.0, 3.4, DropClass);
-float MinPixelWidthCm = DistCm * 0.00145 * lerp(0.72, 1.0, saturate(User.CameraFovScale));
+// 5. Route B (Gap 4): Long razor-thin velocity-converging driving rain needles (42..128 cm)
+//    Sprite width holds 3 vertically staggered hairline sub-filaments in M_TourRainDropParticle (~2.6x density, 0 extra particles!)
+float3 RelCamVel = Vel - User.CameraVel * 0.68;
+float RelSpeedCmS = max(length(RelCamVel), 180.0);
+float ShutterLengthCm = clamp(RelSpeedCmS * 0.044, 42.0, 128.0);
+float BaseWidthCm = lerp(1.65, 2.75, DropClass);
+float MinPixelWidthCm = DistCm * 0.00125 * lerp(0.72, 1.0, saturate(User.CameraFovScale));
 Particles.SpriteSize = float2(max(BaseWidthCm, MinPixelWidthCm), ShutterLengthCm);
 
 // 6. World-space Focus Car Headlight Cone Mie Forward-Scattering
@@ -702,13 +702,13 @@ if (HeadEnable > 0.01)
     }
 }
 
-float NearFade = smoothstep(180.0, 460.0, DistCm);
-float FarFade = 1.0 - smoothstep(1650.0, 2350.0, DistCm);
-float FovAtten = lerp(0.42, 1.0, saturate(User.CameraFovScale));
-float ClassAlpha = lerp(0.55, 1.0, DropClass);
+float NearFade = smoothstep(160.0, 420.0, DistCm);
+float FarFade = 1.0 - smoothstep(1700.0, 2400.0, DistCm);
+float FovAtten = lerp(0.45, 1.0, saturate(User.CameraFovScale));
+float ClassAlpha = lerp(0.62, 1.0, DropClass);
 float Alpha = (bHitSurface || bBelowGround || bUnderBridge)
     ? 0.0
-    : (NearFade * FarFade * FovAtten * ClassAlpha * lerp(0.32, 0.62, saturate(User.RainIntensity)));
+    : (NearFade * FarFade * FovAtten * ClassAlpha * lerp(0.42, 0.78, saturate(User.RainIntensity)));
 
 Particles.Position = Pos;
 Particles.Velocity = RelCamVel; // drives VelocityAligned sprite orientation cleanly
@@ -737,7 +737,7 @@ float FallSpeedCmS = lerp(850.0, 1220.0, h3);
 Particles.Velocity = float3(User.WindVelocity.x * 1.15, User.WindVelocity.y * 1.15, -FallSpeedCmS);
 Particles.Lifetime = lerp(0.85, 1.20, h0);
 Particles.Age = 0.0;
-Particles.SpriteSize = float2(lerp(0.95, 1.75, h1), lerp(18.0, 34.0, h2));
+Particles.SpriteSize = float2(lerp(1.05, 1.85, h1), lerp(32.0, 62.0, h2));
 Particles.Color = float4(User.SunAndSkyTint.rgb, 0.0);
 )HLSL");
 	}
@@ -769,7 +769,7 @@ bool bUnderBridge = (Pos.x >= User.ShelterMin.x && Pos.x <= User.ShelterMax.x &&
 float NearFade = smoothstep(1400.0, 2200.0, DistCm);
 float FarFade = 1.0 - smoothstep(3800.0, 4700.0, DistCm);
 float FovAtten = clamp(User.CameraFovScale * User.CameraFovScale, 0.20, 1.0);
-float Alpha = bUnderBridge ? 0.0 : (NearFade * FarFade * FovAtten * lerp(0.14, 0.30, saturate(User.RainIntensity)));
+float Alpha = bUnderBridge ? 0.0 : (NearFade * FarFade * FovAtten * lerp(0.20, 0.42, saturate(User.RainIntensity)));
 
 Particles.Position = Pos;
 Particles.Velocity = Vel;
@@ -846,20 +846,20 @@ bool bValidSurface = bInsideView && (SceneDepth > 180.0) && (SceneDepth < 2600.0
 
 if (bValidSurface)
 {
-    // Contender A P0-4: Ground-hugging flat splash-crown fans (0..6 cm above tarmac/roofs; zero flying white snowballs!)
-    Particles.Position = HitPosW + HitNormalW * 0.8;
+    // Route B (Gap 4): Delicate ground-hugging rebound micro-splash fizz (kills bright white tarmac ticks!)
+    Particles.Position = HitPosW + HitNormalW * 0.9;
     float Angle = h3 * 6.2831853;
-    float HorizSpd = lerp(6.0, 18.0, h1);
-    float UpSpd = lerp(6.0, 18.0, h2);
+    float HorizSpd = lerp(10.0, 24.0, h1);
+    float UpSpd = lerp(10.0, 26.0, h2);
     float3 Radial = float3(cos(Angle) * HorizSpd, sin(Angle) * HorizSpd, 0.0);
     Particles.Velocity = HitNormalW * UpSpd + Radial + User.WindVelocity * 0.06;
-    Particles.Lifetime = lerp(0.12, 0.22, h0);
+    Particles.Lifetime = lerp(0.11, 0.20, h0);
     Particles.Age = 0.0;
-    float WidthCm = lerp(5.2, 9.8, h3);
-    float HeightCm = lerp(2.2, 4.2, h1);
+    float WidthCm = lerp(5.5, 10.5, h3);
+    float HeightCm = lerp(2.2, 4.8, h1);
     Particles.SpriteSize = float2(WidthCm, HeightCm);
-    float DistFade = smoothstep(220.0, 480.0, SceneDepth) * (1.0 - smoothstep(1300.0, 2300.0, SceneDepth));
-    float BaseAlpha = DistFade * lerp(0.08, 0.17, saturate(User.RainIntensity));
+    float DistFade = smoothstep(200.0, 450.0, SceneDepth) * (1.0 - smoothstep(1300.0, 2200.0, SceneDepth));
+    float BaseAlpha = DistFade * lerp(0.09, 0.18, saturate(User.RainIntensity));
     Particles.Color = float4(User.SunAndSkyTint.rgb, BaseAlpha);
     Particles.Mass = BaseAlpha;
 }

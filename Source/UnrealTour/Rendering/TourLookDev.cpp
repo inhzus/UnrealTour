@@ -1020,17 +1020,17 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		{
 			const bool bValleyCircuit = (P.FogBaseHeightCm > 500.0f);
 			R.AerialViewDistanceScale = bValleyCircuit
-				? FMath::Clamp(R.AerialViewDistanceScale * 1.15f, 1.05f, 1.35f)
-				: FMath::Clamp(R.AerialViewDistanceScale * 1.05f, 0.90f, 1.15f);
+				? FMath::Clamp(R.AerialViewDistanceScale * 1.00f, 0.90f, 1.12f)
+				: FMath::Clamp(R.AerialViewDistanceScale * 1.02f, 0.88f, 1.12f);
 			R.FogDensity = bValleyCircuit
-				? FMath::Clamp(R.FogDensity * 1.90f, 0.0036f, 0.0052f)
-				: FMath::Clamp(R.FogDensity * 1.35f, 0.0032f, 0.0044f);
-			R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm + 4500.0f, R.FogStartDistanceCm * (bValleyCircuit ? 0.58f : 0.65f));
-			R.FogMaxOpacity = bValleyCircuit ? 0.46f : 0.36f;
-			// Native SecondFogData: preserve valley mist on mountainous circuits like Spa, keep flat circuits crisp in 0-150 m
-			R.SecondFogDensity = bValleyCircuit ? 0.0058f : 0.0010f;
-			R.SecondFogHeightFalloff = bValleyCircuit ? 0.068f : 0.150f;
-			R.SecondFogHeightOffsetCm = bValleyCircuit ? 1000.0f : 0.0f;
+				? FMath::Clamp(R.FogDensity * 1.25f, 0.0022f, 0.0034f)
+				: FMath::Clamp(R.FogDensity * 1.25f, 0.0028f, 0.0040f);
+			R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm + 4500.0f, R.FogStartDistanceCm * (bValleyCircuit ? 0.76f : 0.68f));
+			R.FogMaxOpacity = bValleyCircuit ? 0.34f : 0.34f;
+			// Route B: Low-lying Ardennes valley mist hugs lower pine floor without blanketing mid/far contrast
+			R.SecondFogDensity = bValleyCircuit ? 0.0018f : 0.0010f;
+			R.SecondFogHeightFalloff = bValleyCircuit ? 0.098f : 0.150f;
+			R.SecondFogHeightOffsetCm = bValleyCircuit ? 550.0f : 0.0f;
 		}
 		R.SaturationScale = 0.95f;
 		R.ContrastScale = 1.050f;
@@ -1093,40 +1093,41 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.OnTrackAutoExposureMinBrightness = -2.10f;
 		R.OnTrackFilmToe = 0.40f;
 		R.OnTrackBloomThreshold = 0.85f;
-		R.OnTrackBloomIntensity = 0.44f;
-		R.OnTrackBloomSizeScale = 3.6f;
+		R.OnTrackBloomIntensity = 0.54f;
+		R.OnTrackBloomSizeScale = 4.2f;
 		R.LowerHemisphereColor = ScaleLowerHemisphere(
 			(TimeOfDay == ETourResolvedTimeOfDay::Dusk)
-			? FLinearColor(0.082f, 0.088f, 0.105f)
-			: FLinearColor(0.116f, 0.122f, 0.132f));
+			? FLinearColor(0.078f, 0.084f, 0.102f)
+			: FLinearColor(0.104f, 0.110f, 0.122f));
 		// Physical SkyAtmosphere heavy storm air: kills navy Rayleigh zenith & yellow-green horizon Mie spike
 		R.RayleighScale = 0.0115f;
-		R.MieScatteringScale = 0.0098f * MieCircuitRatio;
-		R.MieAbsorptionScale = 0.00115f;
-		R.MieAnisotropy = 0.30f;
-		R.MultiScatteringFactor = 1.62f;
+		R.MieScatteringScale = 0.0086f * MieCircuitRatio;
+		R.MieAbsorptionScale = 0.00110f;
+		R.MieAnisotropy = 0.32f;
+		R.MultiScatteringFactor = 1.54f;
 		R.StormSkyAtmosBlend = 1.0f;
-		R.StormRayleighColor = FLinearColor(0.66f, 0.70f, 0.75f);
-		R.StormMieColor = FLinearColor(0.84f, 0.87f, 0.90f);
-		R.StormMieExpDist = 6.8f;
-		R.AerialStartDepthKm = 0.135f;
+		R.StormRayleighColor = FLinearColor(0.62f, 0.67f, 0.74f);
+		R.StormMieColor = FLinearColor(0.80f, 0.84f, 0.89f);
+		R.StormMieExpDist = 6.2f;
+		R.AerialStartDepthKm = 0.155f;
 		{
 			const bool bValleyCircuit = (P.FogBaseHeightCm > 500.0f);
 			R.AerialViewDistanceScale = bValleyCircuit
-				? FMath::Clamp(R.AerialViewDistanceScale * 1.28f, 1.20f, 1.48f)
-				: FMath::Clamp(R.AerialViewDistanceScale * 1.08f, 0.95f, 1.20f);
+				? FMath::Clamp(R.AerialViewDistanceScale * 1.02f, 0.94f, 1.14f)
+				: FMath::Clamp(R.AerialViewDistanceScale * 1.04f, 0.92f, 1.16f);
 			R.FogDensity = bValleyCircuit
-				? FMath::Clamp(R.FogDensity * 2.35f, 0.0046f, 0.0066f)
-				: FMath::Clamp(R.FogDensity * 1.55f, 0.0038f, 0.0052f);
-			R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm, R.FogStartDistanceCm * (bValleyCircuit ? 0.48f : 0.56f));
-			R.FogMaxOpacity = bValleyCircuit ? 0.54f : 0.42f;
-			// Native UE5 SecondFogData: preserve layered distant Ardennes valley mist on Spa, clear milky near-field washout on flat circuits
-			R.SecondFogDensity = bValleyCircuit ? 0.0115f : 0.0016f;
-			R.SecondFogHeightFalloff = bValleyCircuit ? 0.044f : 0.140f;
-			R.SecondFogHeightOffsetCm = bValleyCircuit ? 1400.0f : 0.0f;
+				? FMath::Clamp(R.FogDensity * 1.45f, 0.0024f, 0.0036f)
+				: FMath::Clamp(R.FogDensity * 1.45f, 0.0034f, 0.0046f);
+			R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm + 3000.0f, R.FogStartDistanceCm * (bValleyCircuit ? 0.72f : 0.62f));
+			R.FogMaxOpacity = bValleyCircuit ? 0.38f : 0.38f;
+			// Route B (Gap 3): End Spa bValleyCircuit grey haze washout — reshape SecondFogData into
+			// crisp low-lying valley-floor mist (0.0030 vs legacy 0.0115) so Ardennes pines & storm sky stay punchy!
+			R.SecondFogDensity = bValleyCircuit ? 0.0030f : 0.0014f;
+			R.SecondFogHeightFalloff = bValleyCircuit ? 0.092f : 0.145f;
+			R.SecondFogHeightOffsetCm = bValleyCircuit ? 600.0f : 0.0f;
 		}
-		R.SaturationScale = 0.94f;
-		R.ContrastScale = 1.058f;
+		R.SaturationScale = 0.96f;
+		R.ContrastScale = 1.075f;
 		R.ShadowGammaTint = FLinearColor(0.992f, 0.996f, 1.005f);
 		if (TimeOfDay == ETourResolvedTimeOfDay::Morning)
 		{
@@ -1147,9 +1148,9 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.SkyLuminanceFactor = FLinearColor(0.24f, 0.29f, 0.40f);
 			R.StormRayleighColor = FLinearColor(0.46f, 0.54f, 0.68f);
 			R.StormMieColor = FLinearColor(0.58f, 0.64f, 0.76f);
-			R.FogMaxOpacity = 0.44f;
-			R.SecondFogDensity = (P.FogBaseHeightCm > 500.0f) ? 0.0085f : 0.0014f;
-			R.AerialViewDistanceScale = (P.FogBaseHeightCm > 500.0f) ? 1.25f : 1.05f;
+			R.FogMaxOpacity = 0.36f;
+			R.SecondFogDensity = (P.FogBaseHeightCm > 500.0f) ? 0.0024f : 0.0012f;
+			R.AerialViewDistanceScale = (P.FogBaseHeightCm > 500.0f) ? 1.06f : 1.02f;
 			R.CloudAlbedoColor = FLinearColor(0.48f, 0.53f, 0.64f, 0.99f);
 			// Cap Dusk+HeavyRain OnTrackExposureBiasDelta <= +0.24 EV.
 			R.OnTrackExposureBiasDelta = 0.12f;

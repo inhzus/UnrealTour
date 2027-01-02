@@ -321,49 +321,46 @@ float sideMask = 1.0 - topMask;
 float speedMps = (CarSpeed >= 0.0) ? CarSpeed : WindCam.a;
 float speedNorm = saturate(speedMps / 48.0); // 0..173 km/h ramp
 
-// Distance anti-aliasing fade: crisp at Chase & Close-up, 0 far-car shimmer at 4K
+// Distance anti-aliasing fade: Route B keeps hero water beads & rivulets legible at 4.5-5.5 m Chase while 0 far shimmer
 float deriv = max(length(ddx(LP)), length(ddy(LP)));
-float macroAA = 1.0 - smoothstep(0.85, 3.20, deriv);
-float microAA = 1.0 - smoothstep(0.32, 1.35, deriv);
+float macroAA = 1.0 - smoothstep(1.25, 4.40, deriv);
+float microAA = 1.0 - smoothstep(0.42, 1.75, deriv);
 
 float3 gradLS = float3(0.0, 0.0, 0.0);
 float beadMask = 0.0;
 
 // -----------------------------------------------------------------------------
 // Domain 1: Top-facing surfaces (hood, roof, trunk, wing plane, sloped windscreen: N.z > 0.52)
-//   Visuals 3.1B: Speed-coupled rearward/outward aerodynamic bead deformation & streaming
-//   micro-rivulets driven by live CarSpeedMps (0..280 km/h), blending cleanly from static
-//   spherical droplets at rest into crisp streaming airflow streaks at racing speed!
+//   Route B: Chase-legible dual-scale hero beads + fine micro-beads & speed-driven airflow rivulets!
 // -----------------------------------------------------------------------------
 if (topMask > 0.01 && macroAA > 0.01)
 {
     float hoodFlowT = smoothstep(4.5, 46.0, speedMps);
-    float staticWeight = 1.0 - 0.72 * hoodFlowT;
+    float staticWeight = 1.0 - 0.65 * hoodFlowT;
 
     float2 topSlope = float2(0.0, 0.0);
     float topB = 0.0;
 
-    // Low-speed static jittered micro-beads + pinned surface-tension fine drops (3-5 mm scale on 32x32 LUT)
-    // Restrained paint dome slope (0.20) preserves mirror-sharp clearcoat while glass keeps strong refraction (0.54)!
-    float slopeScale = lerp(0.44, 1.25, IsGlass);
+    // Route B: Stronger paint bead meniscus slope (0.82) so rain beads catch grazing sky highlights at Chase distance!
+    float slopeScale = lerp(0.82, 1.28, IsGlass);
     if (staticWeight > 0.02)
     {
-        float2 topUV1 = LP.xy * (1.0 / 26.0);
+        float2 topUV1 = LP.xy * (1.0 / 36.0);
         float4 lut1 = Texture2DSample(DropLut, DropLutSampler, topUV1);
-        topSlope += (lut1.rg * 2.0 - 1.0) * (lut1.b * 0.42 * slopeScale * macroAA * staticWeight);
-        topB = max(lut1.b * macroAA * staticWeight, lut1.a * 0.42 * microAA * staticWeight);
+        topSlope += (lut1.rg * 2.0 - 1.0) * (lut1.b * 0.52 * slopeScale * macroAA * staticWeight);
+        topB = max(lut1.b * macroAA * staticWeight, lut1.a * 0.48 * microAA * staticWeight);
 
         if (microAA > 0.01)
         {
-            float2 topUV2 = float2(0.80 * LP.x - 0.60 * LP.y, 0.60 * LP.x + 0.80 * LP.y) * (1.0 / 15.0) + float2(0.37, 0.61);
+            float2 topUV2 = float2(0.80 * LP.x - 0.60 * LP.y, 0.60 * LP.x + 0.80 * LP.y) * (1.0 / 18.0) + float2(0.37, 0.61);
             float4 lut2 = Texture2DSample(DropLut, DropLutSampler, topUV2);
-            float2 s2Local = (lut2.rg * 2.0 - 1.0) * (lut2.b * 0.22 * slopeScale * microAA * staticWeight);
+            float2 s2Local = (lut2.rg * 2.0 - 1.0) * (lut2.b * 0.28 * slopeScale * microAA * staticWeight);
             topSlope += float2(0.80 * s2Local.x + 0.60 * s2Local.y, -0.60 * s2Local.x + 0.80 * s2Local.y);
-            topB = max(topB, lut2.b * 0.72 * microAA * staticWeight);
+            topB = max(topB, lut2.b * 0.78 * microAA * staticWeight);
         }
     }
 
-    // Contender A P0-5: High-speed rearward/outward aerodynamic hairline micro-beads & streaming rivulets
+    // High-speed rearward/outward aerodynamic beads & streaming rivulets (preserves hoodFlowT & hoodFlowDir)
     if (hoodFlowT > 0.01)
     {
         float2 hoodFlowDir = normalize(float2(-1.0, 0.18 * clamp(LP.y * 0.012, -1.0, 1.0)));
@@ -372,19 +369,19 @@ if (topMask > 0.01 && macroAA > 0.01)
         float acrossH = dot(LP.xy, hoodAcrossDir);
 
         float hoodAdvSpeed = lerp(12.0, 94.0, hoodFlowT) * (0.65 + 0.55 * rain);
-        float hoodStretch1 = lerp(0.58, 0.20, hoodFlowT);
-        float hoodStretch2 = lerp(0.76, 0.32, hoodFlowT);
+        float hoodStretch1 = lerp(0.58, 0.22, hoodFlowT);
+        float hoodStretch2 = lerp(0.76, 0.34, hoodFlowT);
 
-        float2 hUV1 = float2(acrossH * (1.0 / 24.0), (alongH - WxTime * hoodAdvSpeed) * (1.0 / 24.0) * hoodStretch1);
+        float2 hUV1 = float2(acrossH * (1.0 / 34.0), (alongH - WxTime * hoodAdvSpeed) * (1.0 / 34.0) * hoodStretch1);
         float4 hRiv1 = Texture2DSample(DropLut, DropLutSampler, hUV1);
 
-        float2 hUV2 = float2(acrossH * (1.0 / 15.0) + 0.41, (alongH - WxTime * hoodAdvSpeed * 0.58) * (1.0 / 15.0) * hoodStretch2);
+        float2 hUV2 = float2(acrossH * (1.0 / 18.0) + 0.41, (alongH - WxTime * hoodAdvSpeed * 0.58) * (1.0 / 18.0) * hoodStretch2);
         float4 hRiv2 = Texture2DSample(DropLut, DropLutSampler, hUV2);
 
-        float2 hSlope2D = ((hRiv1.rg * 2.0 - 1.0) * hRiv1.b * 0.44 + (hRiv2.rg * 2.0 - 1.0) * hRiv2.b * 0.24 * microAA) * slopeScale * macroAA * hoodFlowT;
+        float2 hSlope2D = ((hRiv1.rg * 2.0 - 1.0) * hRiv1.b * 0.52 + (hRiv2.rg * 2.0 - 1.0) * hRiv2.b * 0.28 * microAA) * slopeScale * macroAA * hoodFlowT;
         topSlope += hoodAcrossDir * hSlope2D.x + hoodFlowDir * hSlope2D.y;
 
-        float hStreakB = saturate(max(hRiv1.b * macroAA, max(hRiv2.b * 0.78 * microAA, hRiv1.a * 0.85 * macroAA))) * hoodFlowT;
+        float hStreakB = saturate(max(hRiv1.b * macroAA, max(hRiv2.b * 0.82 * microAA, hRiv1.a * 0.90 * macroAA))) * hoodFlowT;
         topB = max(topB, hStreakB);
     }
 
@@ -431,15 +428,15 @@ if (sideMask > 0.01 && macroAA > 0.01)
     float flowSpeed = lerp(7.5, 68.0, speedNorm) * (0.60 + 0.65 * rain);
     float stretch = lerp(0.55, 0.22, speedNorm);
 
-    // 2 L1-cached LUT fetches for fine sliding micro-beads & hairline rivulets (3-5 mm scale)
-    float2 rUV1 = float2(acrossCoord * (1.0 / 30.0), (alongCoord - WxTime * flowSpeed) * (1.0 / 30.0) * stretch);
+    // 2 L1-cached LUT fetches for Chase-legible sliding beads & aerodynamic rivulets
+    float2 rUV1 = float2(acrossCoord * (1.0 / 42.0), (alongCoord - WxTime * flowSpeed) * (1.0 / 42.0) * stretch);
     float4 riv1 = Texture2DSample(DropLut, DropLutSampler, rUV1);
 
-    float2 rUV2 = float2(acrossCoord * (1.0 / 16.0) + 0.37, (alongCoord - WxTime * flowSpeed * 0.62) * (1.0 / 16.0) * lerp(0.75, 0.34, speedNorm));
+    float2 rUV2 = float2(acrossCoord * (1.0 / 20.0) + 0.37, (alongCoord - WxTime * flowSpeed * 0.62) * (1.0 / 20.0) * lerp(0.75, 0.34, speedNorm));
     float4 riv2 = Texture2DSample(DropLut, DropLutSampler, rUV2);
 
-    float sideSlopeScale = lerp(0.42, 1.38, IsGlass);
-    float2 slope2D = ((riv1.rg * 2.0 - 1.0) * riv1.b * 0.46 + (riv2.rg * 2.0 - 1.0) * riv2.b * 0.24 * microAA) * sideSlopeScale * macroAA;
+    float sideSlopeScale = lerp(0.80, 1.38, IsGlass);
+    float2 slope2D = ((riv1.rg * 2.0 - 1.0) * riv1.b * 0.54 + (riv2.rg * 2.0 - 1.0) * riv2.b * 0.28 * microAA) * sideSlopeScale * macroAA;
     // Map (acrossDir, flowDir) 2D slope directly back into exact 3D local-space vector (XZ on sides, YZ on glass)
     float2 planeGrad = acrossDir * slope2D.x + flowDir * slope2D.y;
     float3 sideGradLS = isSidePanel ? float3(planeGrad.x, 0.0, planeGrad.y) : float3(0.0, planeGrad.x, planeGrad.y);
@@ -544,7 +541,7 @@ def build_vehicle_wetness_node(mat, local_pos, local_normal, world_normal, is_gl
     _wire(grad_rgb, grad_ts, "")
 
     # Pack exact tangent-space float4(tsDeltaX, tsDeltaY, beadMask, wetFilmAmount)
-    max_slope = 0.52 if is_glass else 0.22
+    max_slope = 0.52 if is_glass else 0.40
     return _custom(
         mat, x + 580, y,
         "Contender A Pack Tangent-Space Vehicle Wetness float4 (sharp paint clearcoat, vivid glass beads)",

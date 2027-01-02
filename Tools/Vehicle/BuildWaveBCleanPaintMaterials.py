@@ -350,11 +350,11 @@ cleanRgb = lerp(cleanRgb, carbonRgb, gCarbon);
 cleanRgb = lerp(cleanRgb, CleanBase, aEmblem);
 
 float3 finalRgb = lerp(heroRgb, cleanRgb, rp);
-// M2 Wet darkening: subtle water-film internal absorption deepens satin/matte & carbon panels in rain (0 change when dry)
+// Route B (Gap 6): Deeper water-film internal absorption on satin/matte & carbon panels in rain (0 change when dry)
 if (Wet.w > 1e-4)
 {
-    float wetDark = lerp(0.90, 0.72, saturate(gCarbon + (1.0 - glossFactor) * 0.45));
-    finalRgb *= lerp(1.0, wetDark, Wet.w * (0.65 + 0.35 * Wet.z));
+    float wetDark = lerp(0.84, 0.66, saturate(gCarbon + (1.0 - glossFactor) * 0.52));
+    finalRgb *= lerp(1.0, wetDark, Wet.w * (0.68 + 0.32 * Wet.z));
 }
 // Visuals 3.0 Wave 4: Subtle progressive lower-sill / rear-wake race-stint grime & rubber patina (0 in Showroom)
 if (Grime > 1e-4)
@@ -458,18 +458,17 @@ float outRough = lerp(hRough, cRough, rp);
 float outCoat = lerp(hCoat, cCoat, rp);
 float outCoatR = lerp(hCoatR, cCoatR, rp);
 
-// Contender A P0-5: ClearCoat-separated waxed water-bead roughness contrast (0 change when dry/Showroom):
-// Raised water beads drop ClearCoatRoughness to 0.014 mirror sparkle against 0.055 thin film while metallic basecoat stays crisp!
+// Route B (Gap 6): Drenched liquid ClearCoat sheen + Chase-readable water-bead specular contrast (0 change when dry/Showroom):
+// Transforms satin/matte race finishes (e.g. AMG GT3 Evo) into slick rain-drenched lacquer catching our structured storm sky!
 if (Wet.w > 1e-4 && isMirrorChrome < 0.5)
 {{
-    float wetCoverage = saturate(Wet.w * (1.0 - gCarbon * 0.5));
-    float targetWaterR = {vpbr.WATER_FILM_TARGET_ROUGHNESS:.2f};
+    float wetCoverage = saturate(Wet.w * (1.0 - gCarbon * 0.42));
+    float targetWaterR = 0.014;
     float substrateFloor = lerp(targetWaterR, {vpbr.AUTOCLAVE_CARBON_WET_MIN_ROUGHNESS:.2f}, gCarbon);
-    float beadCoatR = lerp(0.055, 0.014, saturate(Wet.z * 1.25));
-    outCoat = lerp(outCoat, max(outCoat, 1.0 - gCarbon), wetCoverage);
+    float beadCoatR = lerp(0.034, 0.010, saturate(Wet.z * 1.35));
+    outCoat = lerp(outCoat, max(outCoat, 1.0 - gCarbon * 0.85), wetCoverage);
     outCoatR = lerp(outCoatR, max(substrateFloor, beadCoatR), wetCoverage);
-    // Keep underlying metallic basecoat coherent (prevents blotchy oil-slick mottling on curved clearcoat!)
-    outRough = lerp(outRough, max(substrateFloor, min(outRough, 0.14)), wetCoverage * 0.55);
+    outRough = lerp(outRough, max(substrateFloor, min(outRough, 0.10)), wetCoverage * 0.72);
 }}
 
 // Visuals 3.0 Wave 4: Progressive lower-sill stint grime subtly raises base & clearcoat roughness (0 in Showroom)

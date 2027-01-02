@@ -109,19 +109,21 @@ def _periodic_fbm_grid(size: int, octaves: list, seed_base: int, contrast_gain: 
 
 
 def create_wet_spray_noise_lut_texture():
-    """P1.3-A3: Bake 256x256 seamless periodic multi-frequency noise LUT for M_TireWetSpray.
+    """Route B (Gap 2): Bake 512x512 seamless periodic atomized liquid-droplet & turbulent mist LUT.
 
-    Channels (uncompressed linear BGRA8, TA_Wrap, bilinear, NeverStream=True):
-      - R: Coarse swirling billow / domain-warp X (4+8+16 octaves)
-      - G: Orthogonal coarse swirling billow / domain-warp Y (4+8+16 octaves)
-      - B: Medium wispy spray turbulence (8+16+32 octaves)
-      - A: High-frequency liquid flecks / fine mist grain (16+32+64 octaves)
+    Channels (uncompressed linear BGRA8, TA_Wrap, bilinear, NeverStream=True, +0 MB RT Pool):
+      - R: Coarse aerodynamic billow / domain-warp X (4+8+16 octaves)
+      - G: Orthogonal aerodynamic billow / domain-warp Y (4+8+16 octaves)
+      - B: Fine turbulent liquid spray filaments (12+24+48 octaves)
+      - A: High-frequency atomized water-droplet cellular grain (32+64+128 octaves, kills smooth smoke look!)
     """
-    size = 256
-    ch_r = _periodic_fbm_grid(size, [(4, 0.55), (8, 0.30), (16, 0.15)], seed_base=11, contrast_gain=1.85)
-    ch_g = _periodic_fbm_grid(size, [(4, 0.55), (8, 0.30), (16, 0.15)], seed_base=37, contrast_gain=1.85)
-    ch_b = _periodic_fbm_grid(size, [(8, 0.50), (16, 0.32), (32, 0.18)], seed_base=73, contrast_gain=1.95)
-    ch_a = _periodic_fbm_grid(size, [(16, 0.45), (32, 0.35), (64, 0.20)], seed_base=131, contrast_gain=2.10)
+    size = 512
+    ch_r = _periodic_fbm_grid(size, [(4, 0.55), (8, 0.30), (16, 0.15)], seed_base=11, contrast_gain=1.90)
+    ch_g = _periodic_fbm_grid(size, [(4, 0.55), (8, 0.30), (16, 0.15)], seed_base=37, contrast_gain=1.90)
+    ch_b = _periodic_fbm_grid(size, [(12, 0.48), (24, 0.34), (48, 0.18)], seed_base=73, contrast_gain=2.15)
+    ch_a_raw = _periodic_fbm_grid(size, [(32, 0.35), (64, 0.40), (128, 0.25)], seed_base=131, contrast_gain=2.55)
+    # Sharpen cellular droplet micro-flecks in A channel so close-up 1:1 spray reads as atomized water droplets
+    ch_a = [_clamp01((v * v) * 1.45) for v in ch_a_raw]
 
     rgba = bytearray(size * size * 4)
     for i in range(size * size):
@@ -631,7 +633,7 @@ def create_tire_wet_spray_material(mpc, noise_lut):
         mat,
         -520,
         -300,
-        "Contender A MSM_UNLIT exposure-locked SkyDist dark slate mist + dual-lobe HG ruby backscatter",
+        "Route B MSM_UNLIT atomized liquid-droplet wet slate mist + tightly localized HDR ruby backlight",
         """
 float show = saturate(Showroom);
 if (show <= 1e-4) return float3(0.0, 0.0, 0.0);
@@ -639,23 +641,24 @@ float2 p = (UV0 - 0.5) * 2.0;
 float layerIdx = floor(max(UV1.x, 0.0) + 1e-4);
 float seed = frac(UV1.x);
 float age = saturate(UV1.y);
-float2 lutUv = UV0 * 0.72 + float2(seed * 1.37 + age * 0.18, seed * 0.79 - age * 0.14);
+float2 lutUv = UV0 * 0.85 + float2(seed * 1.37 + age * 0.22, seed * 0.79 - age * 0.16);
 float4 nSample = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, lutUv, 0.0);
-float wisp = ((nSample.r * 0.65 + nSample.b * 0.35) - 0.5) * 2.0;
-float turb = 0.78 + 0.38 * saturate(wisp * 0.5 + 0.5);
+float2 fineUv = UV0 * 2.65 + float2(seed * 2.19 - age * 0.35, seed * 1.13 + age * 0.28);
+float4 nFine = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, fineUv, 0.0);
+float wisp = ((nSample.r * 0.50 + nSample.b * 0.50) - 0.5) * 2.0;
+// High-frequency glistening water-droplet sparkle grain (replaces flat dusty smoke shading!)
+float dropletSparkle = smoothstep(0.42, 0.92, nFine.a);
+float turb = 0.70 + 0.36 * saturate(wisp * 0.5 + 0.5) + dropletSparkle * 0.28;
 
-// 1. Term 1: Physical scene-referred SkyDist-locked brooding slate mist.
-//    Uses SkyAtmosphereDistantLightScatteredLuminance (true physical cd/m^2 in BOTH Noon & Dusk!)
-//    so auto-exposure NEVER blows spray out to bright white at Dusk — always 35-55% dimmer than the sky!
+// 1. Term 1: Physical scene-referred SkyDist-locked wet dark-slate mist.
+//    Darker asphalt-occluded wet water base transitioning to cool translucent mist rim (never chalky dry dust!)
 float3 physSky = clamp(SkyDist, float3(0.008, 0.011, 0.016), float3(1.10, 1.18, 1.28));
 float physLuma = dot(physSky, float3(0.2126, 0.7152, 0.0722));
-float3 coolTint = lerp(float3(physLuma, physLuma, physLuma), physSky, 0.55) * float3(0.88, 0.93, 1.00);
-// Vertical ground-occlusion gradient: dark asphalt-shadowed base -> moody cool-slate mist crown
-// Kept strictly dimmer than overcast sky in BOTH Noon and Dusk twilight!
+float3 coolTint = lerp(float3(physLuma, physLuma, physLuma), physSky, 0.58) * float3(0.84, 0.90, 0.98);
 float vertOcc = (layerIdx < 0.5)
-    ? lerp(0.30, 0.62, saturate(UV0.y))
-    : lerp(0.34, 0.72, saturate(0.50 - p.y * 0.46 + wisp * 0.18));
-float layerShade = (layerIdx < 0.5) ? 0.38 : ((layerIdx < 1.5) ? 0.35 : 0.30);
+    ? lerp(0.24, 0.68, saturate(UV0.y))
+    : lerp(0.22, 0.64, saturate(0.46 - p.y * 0.48 + wisp * 0.18));
+float layerShade = (layerIdx < 0.5) ? 0.38 : ((layerIdx < 1.5) ? 0.30 : 0.25);
 float3 ambientMist = coolTint * (vertOcc * layerShade * turb);
 
 // 2. Term 2a: Physical Henyey-Greenstein (g = 0.76) LED headlamp forward scattering through mist
@@ -684,16 +687,17 @@ if (headStrength > 1e-3)
     }
 }
 
-// 3. Term 2b: Dual-lobe ACES-deep ruby-crimson taillight / brake / 4 Hz FIA rain-light volumetric backscatter
-//    Scales gently with physical sky luminance so Dusk ruby stays rich crimson without neon clipping!
-float redExcess = max(Col.r - 0.72, 0.0);
-float radialCore = exp(-dot(p, p) * lerp(2.8, 1.55, age));
-float radialHalo = exp(-dot(p, p) * 0.85);
-float ageFade = exp(-age * 3.1) * (1.0 - smoothstep(0.32, 0.72, age));
-float layerRedScale = (layerIdx < 0.5) ? 0.42 : ((layerIdx < 1.5) ? 0.85 : 0.98);
-float redExposureScale = clamp(physLuma * 2.6, 0.32, 1.25);
-float3 rubyCol = float3(1.0, 0.0, 0.028);
-float3 redBackscatter = rubyCol * redExcess * ageFade * layerRedScale * redExposureScale * (0.24 * radialHalo + 1.18 * radialCore) * turb * 1.40;
+// 3. Term 2b: Tightly Localized Saturated HDR Ruby Taillight & 4 Hz FIA Rain-Light Backlight!
+//    Concentrates fierce glowing ruby energy strictly inside early age < 0.42 core right behind lamps
+//    and drops cleanly to pure cold dark-slate mist further aft (eliminates wide pastel pink smoke wash!)
+float redExcess = max(Col.r - 0.76, 0.0);
+float radialCore = exp(-dot(p, p) * lerp(4.6, 2.5, age));
+float radialHalo = exp(-dot(p, p) * 1.65);
+float ageFade = exp(-age * 5.8) * (1.0 - smoothstep(0.18, 0.46, age));
+float layerRedScale = (layerIdx < 0.5) ? 0.36 : ((layerIdx < 1.5) ? 0.85 : 1.05);
+float redExposureScale = clamp(physLuma * 2.8, 0.38, 1.40);
+float3 rubyCol = float3(1.15, 0.0, 0.022);
+float3 redBackscatter = rubyCol * redExcess * ageFade * layerRedScale * redExposureScale * (0.14 * radialHalo + 1.45 * radialCore) * (0.85 + 0.45 * dropletSparkle) * 1.85;
 
 return (ambientMist + headScatter + redBackscatter) * show;
 """,
@@ -716,7 +720,7 @@ return (ambientMist + headScatter + redBackscatter) * show;
         mat,
         -560,
         60,
-        "Contender A 2-tap LUT hybrid ribbon sheeting (Layer 0) + brooding wake mist (Layer 1/2)",
+        "Route B Atomized liquid-sheet ribbons (Layer 0) + droplet-textured grounded spray wake (Layer 1/2)",
         """
 float layerIdx = floor(max(UV1.x, 0.0) + 1e-4);
 float seed = frac(UV1.x);
@@ -725,45 +729,47 @@ float2 seedOff = float2(seed * 1.73, seed * 2.41);
 
 if (layerIdx < 0.5)
 {
-    // Layer 0 (Contender A): Organic turbulent tire water-sheeting mist ribbon (zero rigid parallel rails)
-    float uEdge = smoothstep(0.0, 0.26, UV0.x) * (1.0 - smoothstep(0.74, 1.0, UV0.x));
-    float vGround = smoothstep(0.0, 0.16, UV0.y);
-    float vCrest = 1.0 - smoothstep(0.32, 0.95, UV0.y);
-    float2 sheetUv = float2(UV0.x * 0.52 - age * 0.42, UV0.y * 0.95) + seedOff;
+    // Layer 0 (Route B): High-velocity liquid water-sheet fan with stretched spray filaments + droplet breakup
+    float uEdge = smoothstep(0.0, 0.18, UV0.x) * (1.0 - smoothstep(0.78, 1.0, UV0.x));
+    float vGround = smoothstep(0.0, 0.10, UV0.y);
+    float vCrest = 1.0 - smoothstep(0.36, 0.96, UV0.y);
+    float2 sheetUv = float2(UV0.x * 0.65 - age * 0.55, UV0.y * 1.25) + seedOff;
     float4 nSheet = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, sheetUv, 0.0);
-    float2 fineUv = float2(UV0.x * 1.15 - age * 0.65, UV0.y * 1.60) + seedOff * 1.37;
+    float2 fineUv = float2(UV0.x * 1.95 - age * 0.95, UV0.y * 2.85) + seedOff * 1.37;
     float4 nFine = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, fineUv, 0.0);
-    float sheetStreaks = saturate(0.42 + (nSheet.r * 0.58 + nFine.b * 0.42 - 0.5) * 1.25);
+    float sheetStreaks = saturate(0.52 + (nSheet.b * 0.52 + nFine.a * 0.48 - 0.38) * 1.65);
     float ribbonAlpha = saturate(sheetStreaks * uEdge * vGround * vCrest);
-    return min(0.32, saturate(Alpha * ribbonAlpha * saturate(Showroom)));
+    return min(0.62, saturate(Alpha * ribbonAlpha * 1.45 * saturate(Showroom)));
 }
 
-// Layer 1 (RoosterTail) & Layer 2 (DiffuserVortex): Brooding ground-hugging wake curtain (no round cotton spheres)
+// Layer 1 (RoosterTail) & Layer 2 (DiffuserVortex): Atomized liquid aerosol mist (kills smooth cotton-ball puffs!)
 float2 p = (UV0 - 0.5) * 2.0;
-// Anisotropic elliptical wake silhouette (wider than tall, softer lower feather)
-float2 ep = float2(p.x * 0.92, p.y * 1.12);
+float2 ep = float2(p.x * 0.88, p.y * 1.22);
 float pLen = length(ep);
-float quadSafe = 1.0 - smoothstep(0.72, 0.98, pLen);
+float quadSafe = 1.0 - smoothstep(0.68, 0.96, pLen);
 if (quadSafe <= 1e-4) return 0.0;
 
-float ang = seed * 6.2831853 + age * lerp(0.6, 1.4, saturate(layerIdx * 0.5));
+float ang = seed * 6.2831853 + age * lerp(0.35, 0.75, saturate(layerIdx * 0.5));
 float sa, ca;
 sincos(ang, sa, ca);
 float2 rp = float2(ep.x * ca - ep.y * sa, ep.x * sa + ep.y * ca);
 
-float2 warpUv = rp * 0.42 + seedOff + float2(age * 0.20, -age * 0.16);
+float2 warpUv = rp * 0.48 + seedOff + float2(age * 0.24, -age * 0.18);
 float4 nWarp = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, warpUv, 0.0);
 float2 warpVec = (nWarp.rg * 2.0 - 1.0);
 
-float warpAmp = (layerIdx > 1.5) ? 0.36 : 0.28;
+float warpAmp = (layerIdx > 1.5) ? 0.40 : 0.32;
 float2 wp = rp + warpVec * (warpAmp * (0.55 + 0.65 * age));
 float r = length(wp);
-float2 fbmUv = wp * 0.54 + seedOff * 1.17 + float2(age * 0.18, -age * 0.14);
+float2 fbmUv = wp * 0.72 + seedOff * 1.17 + float2(age * 0.22, -age * 0.16);
 float4 nFbm = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, fbmUv, 0.0);
-float fbm = (nFbm.r * 0.50 + nFbm.b * 0.34 + nFbm.a * 0.16) * 2.0 - 1.0;
+float2 dropUv = wp * 2.35 + seedOff * 1.91 + float2(-age * 0.42, age * 0.28);
+float4 nDrop = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, dropUv, 0.0);
+float fbm = (nFbm.r * 0.35 + nFbm.b * 0.45 + nDrop.a * 0.20) * 2.0 - 1.0;
 
-float body = 1.0 - smoothstep(0.08, 0.88, r + fbm * (0.30 + 0.20 * age));
-float softMist = pow(saturate(body), 1.25) * saturate(0.62 + 0.42 * fbm) * quadSafe;
+float body = 1.0 - smoothstep(0.06, 0.84, r + fbm * (0.34 + 0.22 * age));
+float dropletGrain = lerp(0.58, 1.38, saturate(nDrop.a * 0.75 + nFbm.b * 0.35));
+float softMist = pow(saturate(body), 1.32) * saturate(0.54 + 0.46 * fbm) * dropletGrain * quadSafe;
 return min(0.46, saturate(Alpha * softMist * saturate(Showroom)));
 """,
         1,
@@ -824,13 +830,13 @@ def create_rain_squall_sheets_material(mpc):
         mat,
         -520,
         -220,
-        "Contender A P1-1 SkyDist-locked seamless horizon rain-mist veils (zero diagonal zebra stripes)",
+        "Route B SkyDist-locked wind-slanted storm squall rain-curtain radiance",
         """
 float3 physSky = clamp(SkyDist, float3(0.010, 0.013, 0.018), float3(1.10, 1.18, 1.28));
 float skyLuma = dot(physSky, float3(0.2126, 0.7152, 0.0722));
-float3 stormSlate = lerp(float3(skyLuma, skyLuma, skyLuma), physSky, 0.50) * float3(0.92, 0.96, 1.02);
-float heightGrad = lerp(0.76, 0.98, saturate(UV0.y));
-return stormSlate * lerp(0.62, 0.80, saturate(RainInt)) * heightGrad * saturate(Showroom);
+float3 stormSlate = lerp(float3(skyLuma, skyLuma, skyLuma), physSky, 0.55) * float3(0.86, 0.92, 1.00);
+float heightGrad = lerp(0.68, 0.96, saturate(UV0.y));
+return stormSlate * lerp(0.56, 0.76, saturate(RainInt)) * heightGrad * saturate(Showroom);
 """,
         3,
         SkyDist=(sky_dist, ""),
@@ -844,27 +850,27 @@ return stormSlate * lerp(0.62, 0.80, saturate(RainInt)) * heightGrad * saturate(
         mat,
         -520,
         140,
-        "Contender A P1-1 Organic low-frequency LUT horizon mist curtains (zero periodic stripes)",
+        "Route B Wind-slanted organic rain-shaft squall curtains sweeping across distant ridges",
         """
 float active = saturate(RainInt) * saturate(Showroom);
 if (active <= 0.22) return 0.0;
 float rainRamp = smoothstep(0.22, 0.95, active);
 float seed = UV1.x;
 float windSpeed = length(WindCam.xy);
-float drift = Time * (0.018 + windSpeed * 0.0025);
+float drift = Time * (0.022 + windSpeed * 0.0030);
 
-// Broad organic multi-octave FBM mist patches hugging distant hills & horizon (ZERO periodic sin stripes!)
-float2 uvA = float2(UV0.x * 1.15 - drift + seed * 1.37, UV0.y * 0.65 + Time * 0.04 + seed * 0.71);
-float2 uvB = float2(UV0.x * 2.10 - drift * 1.35 + seed * 2.13, UV0.y * 1.10 + Time * 0.07);
+// Wind-slanted precipitation shafts (sheared UV.x by UV.y * 0.24) + organic FBM breakup (zero uniform grey wall!)
+float slantX = UV0.x + UV0.y * 0.22;
+float2 uvA = float2(slantX * 1.45 - drift + seed * 1.37, UV0.y * 0.42 + Time * 0.09 + seed * 0.71);
+float2 uvB = float2(slantX * 3.10 - drift * 1.40 + seed * 2.13, UV0.y * 0.75 + Time * 0.16);
 float4 nA = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, uvA, 0.0);
 float4 nB = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, uvB, 0.0);
-float veil = saturate(nA.r * 0.62 + nB.b * 0.38);
-float curtain = smoothstep(0.24, 0.86, veil);
+float veil = saturate(nA.r * 0.56 + nB.b * 0.44);
+float curtain = smoothstep(0.26, 0.82, veil);
 
-// Soft feather on all edges and smoothly fade out before upper sky dome
-float horizFade = smoothstep(0.0, 0.28, UV0.x) * (1.0 - smoothstep(0.72, 1.0, UV0.x));
-float vertFade = smoothstep(0.0, 0.20, UV0.y) * (1.0 - smoothstep(0.32, 0.68, UV0.y));
-float alpha = rainRamp * curtain * horizFade * vertFade * max(VC_A, 0.0) * lerp(0.05, 0.13, rainRamp);
+float horizFade = smoothstep(0.0, 0.24, UV0.x) * (1.0 - smoothstep(0.76, 1.0, UV0.x));
+float vertFade = smoothstep(0.0, 0.16, UV0.y) * (1.0 - smoothstep(0.36, 0.72, UV0.y));
+float alpha = rainRamp * curtain * horizFade * vertFade * max(VC_A, 0.0) * lerp(0.09, 0.21, rainRamp);
 return saturate(alpha);
 """,
         1,
@@ -1099,11 +1105,11 @@ if (edgeMask > 0.18)
     totalBokeh = max(totalBokeh, s3.b * outerRing * 0.45);
 }
 
-float visGain = saturate(pow(eff, 0.64) * edgeMask * lerp(0.68, 0.96, onboardF));
-// Clamp max refraction displacement strictly <= 0.0095 so bright clouds never tear into jagged smudges!
-float2 dropOff = clamp(totalOff * visGain, float2(-0.0095, -0.0095), float2(0.0095, 0.0095));
-float m = saturate(totalMask * visGain);
-float b = saturate(totalBokeh * visGain);
+float visGain = saturate(pow(eff, 0.68) * edgeMask * lerp(0.58, 0.92, onboardF));
+// Refined clear-glass lens refraction (zero milky white hailstone blobs!)
+float2 dropOff = clamp(totalOff * visGain * 0.95, float2(-0.0085, -0.0085), float2(0.0085, 0.0085));
+float m = saturate(totalMask * visGain * 0.82);
+float b = saturate(totalBokeh * visGain * 0.85);
 
 // 2. Empty bezel pixel early-out: still only 1 single BaseSceneCol fetch!
 if (m <= 1e-4) return safeBase;
@@ -1152,13 +1158,13 @@ float botCaustic = pow(saturate(dot(nDir, float2(0.22, 0.975))), 4.2) * rim;
 float hdrSignal = smoothstep(0.55, 3.20, peakLuma);
 float3 hdrCrescentTint = peakHdr / max(peakLuma, 0.18);
 float3 hdrCrescentEnergy = hdrCrescentTint * (min(peakLuma, 16.0) * hdrSignal * (topSpec * 0.85 + botCaustic * 0.60));
-// Sky-luminance-coupled clear-glass Fresnel catchlight (subtle optical highlight, zero white chalk!)
-float3 skyRefl = clamp(SunSky.rgb, float3(0.06, 0.08, 0.11), float3(0.68, 0.72, 0.78)) * 0.28;
+// Subtle clear-glass Fresnel catchlight (pure optical glass meniscus, zero opaque white blobs!)
+float3 skyRefl = clamp(SunSky.rgb, float3(0.06, 0.08, 0.11), float3(0.58, 0.62, 0.68)) * 0.16;
 
-col = lerp(safeBase, col, softM);
-// Subtle transparent internal caustic transmission lift (+5% bottom meniscus, ZERO dark-mud absorption!)
-col *= (1.0 + botCaustic * 0.05);
-col += skyRefl * (topSpec * 0.56 + botCaustic * 0.30 + rim * 0.06) + hdrCrescentEnergy * 0.80;
+col = lerp(safeBase, col, softM * 0.72);
+// Subtle transparent internal caustic transmission lift (+4% bottom meniscus, zero dark-mud absorption!)
+col *= (1.0 + botCaustic * 0.04);
+col += skyRefl * (topSpec * 0.34 + botCaustic * 0.18 + rim * 0.03) + hdrCrescentEnergy * 0.58;
 return isfinite(dot(col, float3(1.0, 1.0, 1.0))) ? clamp(col, float3(0.0, 0.0, 0.0), float3(48.0, 48.0, 48.0)) : safeBase;
 """,
         3,

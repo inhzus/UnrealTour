@@ -173,9 +173,9 @@ public:
 		float SourceWidthCm = 38.0f;         // cm, tightened horizontal emitting bar width (kills bottom-screen red carpet)
 		float SourceHeightCm = 3.8f;         // cm, ultra-slim vertical height (3.5..6.5 cm)
 		float PitchDeg = -1.5f;              // deg, low grazing rear pitch in [-6..0] deg (eliminates ground disc)
-		float BarnDoorAngleDeg = 34.0f;      // deg, tight barn-doors stop steep downward bleed beneath bumper
-		float BarnDoorLengthCm = 24.0f;      // cm, virtual light housing depth
-		float AttenuationRadiusCm = 680.0f;  // cm (6.8 m), crisp dual reflection columns without wide red floor smear
+		float BarnDoorAngleDeg = 22.0f;      // deg, Route B tight barn-doors collimate specular into sharp vertical columns
+		float BarnDoorLengthCm = 34.0f;      // cm, virtual optical lens housing depth
+		float AttenuationRadiusCm = 760.0f;  // cm (7.6 m), long stretched wet-road specular reflection columns
 		float SpecularScale = 1.00f;         // full grazing specular highlight column on wet asphalt (UE clamps [0..1])
 		float DiffuseScale = 0.01f;          // 100:1 specular-to-diffuse ratio (strictly zero red floor wash!)
 	};

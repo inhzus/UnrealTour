@@ -45,30 +45,30 @@ TEXTURE_RES_PX: int = 512                  # px, 512x512 linear uncompressed tex
 TILE_PHYSICAL_SIZE_M: float = 1.00         # m, physical world size of 1.0 UV tile
 DX_M: float = TILE_PHYSICAL_SIZE_M / float(TEXTURE_RES_PX)  # m/px (~1.953 mm)
 
-# 2D damped capillary-gravity wave equation parameters (Contender A P0-3):
-# Multi-ring concentric raindrop wave packets (10..20 cm diameter) with non-grid Poisson
-# clustering and full linear height dynamic range [0.06, 0.94] so concentric puddle ripples
-# read crisply at both 32 cm Bumper and Chase driving angles without wallpaper grid artifacts.
-WAVE_SPEED_MPS: float = 0.28               # m/s, shallow capillary-gravity wave speed
-WAVE_DAMPING_PER_S: float = 2.45           # 1/s, crisp 2.5-3.5 concentric rings per impact
+# 2D damped capillary-gravity wave equation parameters (Route B — Motion-Safe Fine Capillary Ripples):
+# Fine 6.5..13 cm concentric raindrop wave packets with restrained linear height span [0.26, 0.74]
+# and gentle central crown so standing puddles show crisp close-range micro-ripples without
+# degenerating into high-speed polka-dot / bubble-wrap domes under TSR & grazing driving angles.
+WAVE_SPEED_MPS: float = 0.24               # m/s, shallow capillary-gravity wave speed
+WAVE_DAMPING_PER_S: float = 3.25           # 1/s, delicate 2.0-2.8 concentric rings per impact
 CFL_SAFETY: float = 0.38                   # dimensionless (< 1/sqrt(2) = 0.707 for 2D stability)
 DT_S: float = CFL_SAFETY * DX_M / WAVE_SPEED_MPS  # s, stable explicit leapfrog step
 
 NUM_CHANNELS: int = 4                      # R, G, B, A staggered ripple channels
-DROPS_PER_CHANNEL: int = 12                # well-separated hero concentric bullseye impacts per 1 m^2 tile
-MIN_DROP_SPACING_M: float = 0.205          # m, clean non-overlapping ring separation (zero overlap noise)
-DROP_DIAMETER_MIN_CM: float = 12.0         # cm, crisp small-medium raindrop packet min diameter
-DROP_DIAMETER_MAX_CM: float = 22.0         # cm, hero raindrop packet max diameter
+DROPS_PER_CHANNEL: int = 18                # natural fine Poisson raindrop impacts per 1 m^2 tile
+MIN_DROP_SPACING_M: float = 0.148          # m, organic non-grid fine spacing
+DROP_DIAMETER_MIN_CM: float = 6.5          # cm, fine capillary raindrop packet min diameter
+DROP_DIAMETER_MAX_CM: float = 13.0         # cm, delicate raindrop packet max diameter
 
-# Multi-ring excitation packet parameters (Nyquist-safe ~10.8 px/ring, crisp concentric bullseyes)
-IMPACT_CORE_RADIUS_M: float = 0.0056       # m (~2.86 px), initial raindrop crater radius
-RING_CARRIER_WAVELENGTH_M: float = 0.0210  # m (~2.10 cm crest-to-crest -> ~10.8 px per ring, razor sharp)
-SIM_DURATION_MIN_S: float = 0.175          # s, youngest droplet expansion time (~10 cm diameter)
-SIM_DURATION_MAX_S: float = 0.360          # s, mature droplet expansion time (~20 cm diameter)
-CENTER_CROWN_GAIN: float = 0.52            # dimensionless, crisp central impact crown highlight
-NORMAL_TARGET_SCALE: float = 0.38          # tan(20.8 deg), crisp grazing-visible puddle ripple slope
+# Multi-ring excitation packet parameters (fine crisp capillary rings, zero giant bulbous domes)
+IMPACT_CORE_RADIUS_M: float = 0.0044       # m (~2.25 px), compact initial raindrop crater radius
+RING_CARRIER_WAVELENGTH_M: float = 0.0165  # m (~1.65 cm crest-to-crest -> ~8.4 px per ring, Nyquist-safe)
+SIM_DURATION_MIN_S: float = 0.115          # s, youngest droplet expansion time (~6.5 cm diameter)
+SIM_DURATION_MAX_S: float = 0.240          # s, mature droplet expansion time (~13.0 cm diameter)
+CENTER_CROWN_GAIN: float = 0.18            # dimensionless, restrained central crown (kills white dot domes)
+NORMAL_TARGET_SCALE: float = 0.24          # tan(13.5 deg), realistic micro-capillary ripple slope
 HEIGHT_BIAS: float = 0.50                  # linear midpoint representing flat water
-HEIGHT_AMPLITUDE_SPAN: float = 0.44        # full [0.06, 0.94] linear dynamic range (was damped 0.16)
+HEIGHT_AMPLITUDE_SPAN: float = 0.24        # refined [0.26, 0.74] linear dynamic range (kills bubble-wrap aliasing)
 
 
 @dataclass(frozen=True)

@@ -52,8 +52,8 @@ namespace TourWeather
 		// Camera Rain Lens PP limits (BlendWeight == 0 when dry / Showroom / CircuitShowcase / Stability):
 		inline constexpr float HoodLensWeight         = 0.72f;
 		inline constexpr float HoodClearRadius        = 0.55f; // Center 55% of Hood FPV kept crystal clear
-		inline constexpr float ChaseLensWeight        = 0.34f;
-		inline constexpr float ChaseClearRadius       = 0.65f;
+		inline constexpr float ChaseLensWeight        = 0.36f; // Route B: refined translucent outer-bezel drops in Close-Chase
+		inline constexpr float ChaseClearRadius       = 0.66f; // Keeps central driving frame & hero car 100% clean
 		inline constexpr float TvNearLowLensWeight    = 0.45f;
 		inline constexpr float TvNearLowMaxDistCm     = 1200.0f; // 12 m max range for LowKerb / RearReceding
 

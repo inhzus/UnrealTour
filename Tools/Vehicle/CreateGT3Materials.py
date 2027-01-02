@@ -613,21 +613,22 @@ bool hasSplitGB = (EmisTex.g > 0.08 || EmisTex.b > 0.08);
 float drlMask = EmisTex.r;
 float brakeMask = hasSplitGB ? EmisTex.g : EmisTex.r;
 float rainMask = hasSplitGB ? EmisTex.b : (EmisTex.r * (1.0 - smoothstep(24.0, 44.0, abs(LP.y))));
-float rainBoost = lerp(1.0, 1.55, saturate(RainActive * outdoor));
-float drlInt = lerp(IdleRef * rainBoost, PeakRef * 0.92 * rainBoost, brakeFrac);
-float brakeInt = lerp(0.0, PeakRef * lerp(1.0, 1.45, saturate(RainActive * outdoor)), brakeFrac);
+float rainWet = saturate(RainActive * outdoor);
+float rainBoost = lerp(1.0, 2.45, rainWet);
+float drlInt = lerp(IdleRef * rainBoost, PeakRef * 0.95 * rainBoost, brakeFrac);
+float brakeInt = lerp(0.0, PeakRef * lerp(1.0, 1.95, rainWet), brakeFrac);
 float rainInt = hasSplitGB ? lerp(RainIdle, RainPeak, brakeFrac) : 0.0;
-// FIA 4 Hz (250 ms) staggered crisp ruby rain-light strobe (high HDR peak -> true ruby bloom halo!)
+// FIA 4 Hz (250 ms) staggered crisp ruby rain-light strobe (high HDR peak in rain -> saturated crimson wet halation!)
 float isRainPulse = 0.0;
-if (RainActive * outdoor > 0.5)
+if (rainWet > 0.5)
 {
     float cyc = frac((WxTime + PhaseOff) * 4.0);
     float pulse = smoothstep(0.0, 0.08, cyc) * (1.0 - smoothstep(0.46, 0.56, cyc));
-    rainInt = max(rainInt, lerp(0.32, 2.70, pulse));
+    rainInt = max(rainInt, lerp(0.85, 5.60, pulse));
     isRainPulse = pulse * step(0.15, rainMask);
 }
 float totalInt = max(drlMask * drlInt, max(brakeMask * brakeInt, rainMask * rainInt));
-// Contender A P0-5: Sub-LED optical matrix modulation (band-limited via fwidth -> 0 far shimmer, breaks up flat coral polygons!)
+// Sub-LED optical matrix modulation (band-limited via fwidth -> 0 far shimmer)
 float ndv = saturate(abs(dot(normalize(N), normalize(V))));
 float peakMask = max(drlMask, max(brakeMask, rainMask));
 float lensSlope = saturate(1.0 - length(BaseN.xy) * 1.45);
@@ -635,14 +636,13 @@ float housingOptic = lerp(0.56, 1.15, saturate(dot(BaseRGB, float3(0.35, 0.50, 0
 float ledAA = 1.0 - smoothstep(0.35, 1.80, max(length(ddx(LP)), length(ddy(LP))));
 float ledGrid = (0.5 + 0.5 * sin(LP.y * 4.2)) * (0.5 + 0.5 * sin(LP.z * 5.6));
 float ledMatrix = lerp(1.0, lerp(0.62, 1.32, pow(ledGrid, 0.75)), ledAA * 0.72);
-float coreCollim = pow(ndv, 2.2);
-float opticalGain = lerp(0.22, 1.05, coreCollim) * lerp(0.60, 1.12, smoothstep(0.18, 0.90, peakMask)) * lerp(0.75, 1.08, lensSlope) * housingOptic * ledMatrix;
-// Cap peak HDR knee <= 2.25 (brake) / 2.70 (FIA strobe) so UE5 ACES Filmic never rotates red into peach/orange!
-float compInt = min(totalInt, 2.25) + max(totalInt - 2.25, 0.0) * 0.10;
-float coreMix = pow(ndv, 2.8) * smoothstep(0.45, 0.95, peakMask) * lensSlope;
-// ACES counter-rotated deep ruby: zero G + subtle cool-ruby B (0.036) stays pure crimson under Filmic tonemap!
-float3 deepRubyRim = float3(0.92, 0.0, 0.038);
-float3 brightLedCore = float3(1.00, 0.0, 0.030);
+float coreCollim = pow(ndv, lerp(2.2, 1.65, rainWet));
+float opticalGain = lerp(0.28, 1.12, coreCollim) * lerp(0.65, 1.15, smoothstep(0.18, 0.90, peakMask)) * lerp(0.75, 1.08, lensSlope) * housingOptic * ledMatrix;
+float knee = lerp(2.25, 4.80, rainWet);
+float compInt = min(totalInt, knee) + max(totalInt - knee, 0.0) * 0.14;
+float coreMix = pow(ndv, 2.6) * smoothstep(0.45, 0.95, peakMask) * lensSlope;
+float3 deepRubyRim = float3(0.95, 0.0, 0.028);
+float3 brightLedCore = float3(1.00, 0.0, 0.020);
 float3 ledColor = lerp(deepRubyRim, brightLedCore, saturate(coreMix * 0.85 + isRainPulse * 0.35));
 return ledColor * (compInt * opticalGain);
 """,

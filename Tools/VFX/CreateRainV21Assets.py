@@ -138,12 +138,15 @@ def build_rain_drop_material(weather_mpc):
     head_dir = make_node(mat, "CollectionParameter", -900, 600, collection=weather_mpc, parameter_name="FocusHeadlightDir")
     wpos = make_node(mat, "WorldPosition", -900, 720)
 
-    em = make_custom(mat, -360, -140, "Route B-v3 Dark-background-safe SkyDist rain needle radiance + headlight catchlight", """
+    em = make_custom(mat, -360, -140, "Route B Dual-contrast refractive-Fresnel hairline rain radiance + strong Mie headlight catchlight", """
 float v = saturate(UV0.y);
-float headCaustic = exp(-pow((v - 0.80) / 0.18, 2.0));
-// Restrained SkyDist-calibrated radiance (never blows out into harsh white barcode dashes over dark pine hills!)
-float3 physSky = clamp(SkyDist, float3(0.014, 0.018, 0.024), float3(0.95, 1.02, 1.12));
-float3 dropColor = physSky * float3(0.94, 0.98, 1.04) * (0.54 + 0.26 * headCaustic);
+float headCaustic = exp(-pow((v - 0.82) / 0.16, 2.0));
+// Calibrated low-reflectance Fresnel water veil (~0.24..0.38x SkyDist) so hairlines read as subtle
+// translucent silver over dark Ardennes pines AND cool-grey silhouettes against bright overcast sky!
+float3 physSky = clamp(SkyDist, float3(0.012, 0.016, 0.022), float3(0.95, 1.02, 1.12));
+float skyLuma = dot(physSky, float3(0.2126, 0.7152, 0.0722));
+float3 coolWater = lerp(float3(skyLuma, skyLuma, skyLuma), physSky, 0.45) * float3(0.88, 0.94, 1.02);
+float3 dropColor = coolWater * (0.32 + 0.24 * headCaustic);
 float headGlint = 0.0;
 float hs = saturate(HeadPos.w);
 if (hs > 1e-3)
@@ -154,24 +157,24 @@ if (hs > 1e-3)
     if (d > 60.0 && d < maxR)
     {
         float cone = smoothstep(0.8090, 0.9659, dot(toDrop / max(d, 1.0), normalize(HeadDir.xyz + float3(1e-5, 0.0, 0.0))));
-        float atten = exp(-d * 0.00050) * (1.0 - smoothstep(maxR * 0.72, maxR, d));
-        headGlint = hs * cone * atten * (0.85 + 1.45 * headCaustic);
+        float atten = exp(-d * 0.00046) * (1.0 - smoothstep(maxR * 0.72, maxR, d));
+        headGlint = hs * cone * atten * (1.15 + 1.85 * headCaustic);
     }
 }
-float3 catchlight = float3(0.94, 0.97, 1.00) * headGlint * 1.30;
+float3 catchlight = float3(0.94, 0.97, 1.00) * headGlint * 1.45;
 return (dropColor + catchlight) * saturate(Showroom);
 """, 3, UV0=uv0, ParticleRGB=(pcol, ""), SkyDist=(sky_dist, ""), Showroom=show, HeadPos=(head_pos, ""), HeadDir=(head_dir, ""), WPos=wpos)
     connect_out(mat, em, "EMISSIVE_COLOR")
 
-    op = make_custom(mat, -360, 120, "Route B-v3 Single cubic-Hermite anti-aliased water filament (zero 3-stripe TAA dot-shatter!)", """
+    op = make_custom(mat, -360, 120, "Route B Razor-thin anti-aliased water hairline profile", """
 float active = saturate(Showroom) * saturate(RainInt * 1.30);
 if (active <= 1e-4) return 0.0;
 float uDist = abs(UV0.x - 0.5) * 2.0;
 float v = saturate(UV0.y);
-// Smooth single cubic-Hermite ribbon profile eliminates TAA dotted triple-track banding cleanly!
-float widthEnv = pow(saturate(1.0 - uDist * uDist * (3.0 - 2.0 * uDist)), 1.75);
-float lenEnv = smoothstep(0.02, 0.32, v) * (1.0 - smoothstep(0.76, 0.99, v));
-return saturate(widthEnv * lenEnv * ParticleA * active * 0.36);
+// Tighter cubic-Hermite hairline core eliminates chunky chalk-dash silhouette while remaining TAA-clean.
+float widthEnv = pow(saturate(1.0 - uDist * uDist * (3.0 - 2.0 * uDist)), 2.25);
+float lenEnv = smoothstep(0.01, 0.24, v) * (1.0 - smoothstep(0.78, 0.99, v));
+return saturate(widthEnv * lenEnv * ParticleA * active * 0.44);
 """, 1, UV0=uv0, ParticleA=(pcol, "A"), Showroom=show, RainInt=rain)
     connect_out(mat, op, "OPACITY")
     save_material(mat, f"{VFX_PKG_PATH}/M_TourRainDropParticle")
@@ -213,8 +216,8 @@ if (hs > 1e-3)
         headGlint = hs * cone * atten * (0.65 + 0.45 * core);
     }
 }
-float3 baseCol = physSky * float3(0.95, 0.98, 1.04) * (0.76 + 0.36 * core);
-return (baseCol + float3(0.94, 0.97, 1.00) * headGlint * 0.95) * saturate(Showroom);
+float3 baseCol = physSky * float3(0.88, 0.94, 1.02) * (0.28 + 0.16 * core);
+return (baseCol + float3(0.94, 0.97, 1.00) * headGlint * 1.10) * saturate(Showroom);
 """, 3, UV0=uv0, ParticleRGB=(pcol, ""), SkyDist=(sky_dist, ""), Showroom=show, HeadPos=(head_pos, ""), HeadDir=(head_dir, ""), WPos=wpos)
     connect_out(mat, em, "EMISSIVE_COLOR")
 
@@ -251,9 +254,9 @@ def build_micro_splash_material(weather_mpc):
     assert edit.connect_material_expressions(one, "", df, "Opacity")
     assert edit.connect_material_expressions(df_dist, "", df, "FadeDistance")
 
-    em = make_custom(mat, -320, -140, "Route B-v3 SkyDist-matched jewel-crisp rebound splash crown radiance", """
-float3 physSky = clamp(SkyDist, float3(0.014, 0.018, 0.024), float3(0.95, 1.02, 1.12));
-return physSky * lerp(0.58, 0.96, saturate(1.0 - UV0.y)) * saturate(Showroom);
+    em = make_custom(mat, -320, -140, "Route B Low-contrast translucent tarmac impact splash-mist radiance", """
+float3 physSky = clamp(SkyDist, float3(0.012, 0.016, 0.022), float3(0.95, 1.02, 1.12));
+return physSky * lerp(0.32, 0.56, saturate(1.0 - UV0.y)) * saturate(Showroom);
 """, 3, UV0=uv0, ParticleRGB=(pcol, ""), SkyDist=(sky_dist, ""), Showroom=show)
     connect_out(mat, em, "EMISSIVE_COLOR")
 
@@ -274,13 +277,13 @@ return saturate((crownRing * 0.42 + crownSpikes * 0.78) * ParticleA * active * s
 
 def build_spray_droplet_material(weather_mpc):
     """
-    Route B-v3: M_TourSprayDropletParticle
-    Dedicated GPU Niagara sprite material for NS_TourSprayDropletsGPU (10,500 ballistic liquid micro-droplets
-    & lateral puddle bow-waves, MSM_UNLIT, BLEND_TRANSLUCENT, output_translucent_velocity=False).
+    Route B: M_TourSprayDropletParticle
+    Dedicated GPU Niagara sprite material for FineAtomizedSpray micro-flecks in NS_TourSprayDropletsGPU
+    (MSM_UNLIT, BLEND_TRANSLUCENT, output_translucent_velocity=False).
     Consumes 32-bit float ParticleColor:
-      R = live 3D analytical ruby taillight/strobe scatter power (0..4.0, ZERO 8-bit clamping!)
+      R = live 3D analytical ruby taillight scatter (strictly 0 on focus near-camera -> zero red comb lines!)
       G = specular liquid glint factor
-      B = puddle bow-wave flag [0..1]
+      B = puddle splash flag [0..1]
       A = particle opacity
     """
     mat = create_niagara_sprite_material("M_TourSprayDropletParticle")
@@ -292,20 +295,20 @@ def build_spray_droplet_material(weather_mpc):
     head_dir = make_node(mat, "CollectionParameter", -960, 400, collection=weather_mpc, parameter_name="FocusHeadlightDir")
     wpos = make_node(mat, "WorldPosition", -960, 520)
 
-    em = make_custom(mat, -340, -140, "Route B-v3 Glittering liquid spray droplet & bow-wave radiance + live 32-bit ruby backlight", """
+    em = make_custom(mat, -340, -140, "Route B Delicate refractive-slate micro-droplet radiance + restrained rival ruby catchlight", """
 float showM = saturate(Showroom);
 if (showM <= 1e-4) return float3(0.0, 0.0, 0.0);
 float2 p = (UV0 - 0.5) * 2.0;
-float beadHead = exp(-pow((UV0.y - 0.78) / 0.22, 2.0)) * exp(-p.x * p.x * 5.0);
-float3 physSky = clamp(SkyDist, float3(0.012, 0.016, 0.022), float3(1.15, 1.22, 1.32));
+float beadHead = exp(-pow((UV0.y - 0.78) / 0.22, 2.0)) * exp(-p.x * p.x * 5.5);
+float3 physSky = clamp(SkyDist, float3(0.012, 0.016, 0.022), float3(1.10, 1.18, 1.28));
 float skyLuma = dot(physSky, float3(0.2126, 0.7152, 0.0722));
-float3 coolMist = lerp(float3(skyLuma, skyLuma, skyLuma), physSky, 0.55) * float3(0.88, 0.94, 1.02);
+float3 coolMist = lerp(float3(skyLuma, skyLuma, skyLuma), physSky, 0.48) * float3(0.84, 0.90, 0.98);
 
 float glint = saturate(ParticleRGB.g);
-float isBowWave = saturate(ParticleRGB.b);
-float3 liquidBase = coolMist * (lerp(0.55, 0.88, isBowWave) + beadHead * (0.48 + 0.52 * glint));
+float isPuddle = saturate(ParticleRGB.b);
+// Restrained dark-slate liquid sheen eliminates glaring chalk-white lawn-sprinkler spikes!
+float3 liquidBase = coolMist * (lerp(0.32, 0.48, isPuddle) + beadHead * (0.30 + 0.34 * glint));
 
-// Forward headlight cone catchlight on spray droplets
 float3 headCol = float3(0.0, 0.0, 0.0);
 float hs = saturate(HeadPos.w);
 if (hs > 1e-3)
@@ -317,33 +320,182 @@ if (hs > 1e-3)
     {
         float cone = smoothstep(0.8090, 0.9659, dot(toDrop / max(d, 1.0), normalize(HeadDir.xyz + float3(1e-5, 0.0, 0.0))));
         float atten = exp(-d * 0.00050) * (1.0 - smoothstep(maxR * 0.72, maxR, d));
-        headCol = float3(0.92, 0.96, 1.00) * (hs * cone * atten * (0.65 + 0.95 * beadHead));
+        headCol = float3(0.92, 0.96, 1.00) * (hs * cone * atten * (0.55 + 0.85 * beadHead));
     }
 }
 
-// Live 32-bit float analytical ruby taillight / 4 Hz FIA rain-light backscatter (zero 8-bit clamping!)
 float rubyDrive = max(ParticleRGB.r, 0.0);
-float redExp = clamp(0.45 + skyLuma * 2.1, 0.48, 1.55);
-float3 rubyCol = float3(1.18, 0.0, 0.024) * (rubyDrive * redExp * (0.65 + 0.85 * beadHead));
+float redExp = clamp(0.42 + skyLuma * 1.9, 0.44, 1.40);
+float3 rubyCol = float3(1.12, 0.012, 0.020) * (rubyDrive * redExp * (0.38 + 0.52 * beadHead));
 
 return (liquidBase + headCol + rubyCol) * showM;
 """, 3, UV0=uv0, ParticleRGB=(pcol, ""), SkyDist=(sky_dist, ""), Showroom=show, HeadPos=(head_pos, ""), HeadDir=(head_dir, ""), WPos=wpos)
     connect_out(mat, em, "EMISSIVE_COLOR")
 
-    op = make_custom(mat, -340, 140, "Route B-v3 Atomized teardrop streak & liquid bow-wave filament opacity", """
+    op = make_custom(mat, -340, 140, "Route B Delicate fine atomized spray fleck opacity", """
 float showM = saturate(Showroom);
 if (showM <= 1e-4) return 0.0;
 float u = abs(UV0.x - 0.5) * 2.0;
 float v = saturate(UV0.y);
-// Sharp liquid droplet head with softly tapering velocity streak (zero blurry cotton spheres!)
-float widthEnv = pow(saturate(1.0 - u * u * (3.0 - 2.0 * u)), 1.8);
-float lenEnv = smoothstep(0.04, 0.36, v) * (1.0 - smoothstep(0.80, 0.99, v));
-float isBowWave = saturate(ParticleRGB.b);
-float peakCap = lerp(0.56, 0.68, isBowWave);
-return min(peakCap, saturate(widthEnv * lenEnv * ParticleA * showM));
-""", 1, UV0=uv0, ParticleRGB=(pcol, ""), ParticleA=(pcol, "A"), Showroom=show)
+float widthEnv = pow(saturate(1.0 - u * u * (3.0 - 2.0 * u)), 2.1);
+float lenEnv = smoothstep(0.04, 0.34, v) * (1.0 - smoothstep(0.78, 0.99, v));
+return min(0.42, saturate(widthEnv * lenEnv * ParticleA * showM));
+""", 1, UV0=uv0, ParticleA=(pcol, "A"), Showroom=show)
     connect_out(mat, op, "OPACITY")
     save_material(mat, f"{VFX_PKG_PATH}/M_TourSprayDropletParticle")
+
+
+def build_spray_wake_mist_gpu_material(weather_mpc):
+    """
+    Route B: M_TourSprayWakeMistGPU
+    Pure GPU Niagara volumetric wake-tunnel mist material (MSM_UNLIT, BLEND_TRANSLUCENT,
+    output_translucent_velocity=False, used_with_niagara_sprites=True, +0.00 MB RT Pool).
+    Reuses existing /Game/Rendering/T_TireWetSpray_NoiseLUT (0 new textures!) with curl-advected
+    dual-octave alpha erosion so zero oval billboard silhouettes ever appear in motion.
+    Consumes 32-bit float ParticleColor:
+      R = live 3D analytical ruby taillight / brake / 4 Hz FIA strobe backscatter (0..4.0)
+      G = deterministic per-particle phase seed [0..1)
+      B = normalized particle age [0..1]
+      A = density opacity envelope
+    """
+    noise_lut = u.load_object(None, "/Game/Rendering/T_TireWetSpray_NoiseLUT.T_TireWetSpray_NoiseLUT")
+    if noise_lut is None:
+        raise RuntimeError("Missing /Game/Rendering/T_TireWetSpray_NoiseLUT. Run CreateWeatherAssets.py first.")
+
+    mat = create_niagara_sprite_material("M_TourSprayWakeMistGPU")
+    uv0 = make_node(mat, "TextureCoordinate", -1040, -240, coordinate_index=0)
+    pcol = make_node(mat, "ParticleColor", -1040, -100)
+    show = make_node(mat, "CollectionParameter", -1040, 40, collection=weather_mpc, parameter_name="ShowroomMask")
+    sky_dist = make_node(mat, "SkyAtmosphereDistantLightScatteredLuminance", -1040, 160)
+    head_pos = make_node(mat, "CollectionParameter", -1040, 280, collection=weather_mpc, parameter_name="FocusHeadlightPos")
+    head_dir = make_node(mat, "CollectionParameter", -1040, 400, collection=weather_mpc, parameter_name="FocusHeadlightDir")
+    wpos = make_node(mat, "WorldPosition", -1040, 520)
+    cpos = make_node(mat, "CameraPositionWS", -1040, 640)
+    noise_tex = make_node(
+        mat,
+        "TextureObjectParameter",
+        -1040,
+        780,
+        texture=noise_lut,
+        parameter_name="SprayNoiseLUT",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+    )
+    df_dist = make_node(mat, "ScalarParameter", -680, 640, parameter_name="DepthFadeDistance", default_value=58.0)
+
+    em = make_custom(mat, -360, -160, "Route B Pure GPU Volumetric Wake-Tunnel Mist Radiance + HG Headlight & Live 3D Ruby Scatter", """
+float showM = saturate(Showroom);
+if (showM <= 1e-4) return float3(0.0, 0.0, 0.0);
+
+float rubyDrive = max(ParticleRGB.r, 0.0);
+float seed = frac(ParticleRGB.g);
+float age = saturate(ParticleRGB.b);
+
+float2 p = (UV0 - 0.5) * 2.0;
+float ang = seed * 6.2831853 + age * (0.45 + 0.35 * frac(seed * 7.13));
+float sa, ca;
+sincos(ang, sa, ca);
+float2 rp = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+
+float2 seedOff = float2(seed * 1.73, seed * 2.41);
+float2 nUv = rp * 0.44 + seedOff + float2(age * 0.24, -age * 0.19);
+float4 nS = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, nUv, 0.0);
+float2 fUv = rp * 1.55 + seedOff * 1.43 + float2(-age * 0.36, age * 0.26);
+float4 nF = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, fUv, 0.0);
+
+float wisp = ((nS.r * 0.52 + nS.b * 0.48) - 0.5) * 2.0;
+float microSpark = smoothstep(0.42, 0.90, nF.a);
+float turb = 0.72 + 0.32 * saturate(wisp * 0.5 + 0.5) + microSpark * 0.26;
+
+// Scene-referred wet overcast airborne water vapor (brighter than dark wet asphalt at Noon, moody dark-slate at Dusk)
+float3 physSky = clamp(SkyDist, float3(0.012, 0.016, 0.022), float3(1.10, 1.18, 1.28));
+float physLuma = dot(physSky, float3(0.2126, 0.7152, 0.0722));
+float dayGate = smoothstep(0.025, 0.14, physLuma);
+float3 coolVapor = lerp(float3(physLuma, physLuma, physLuma), physSky, 0.50) * float3(0.88, 0.93, 1.00);
+coolVapor = max(coolVapor, float3(0.14, 0.16, 0.19) * dayGate);
+// Soft directional top-sky vs ground-shadow gradient inside each turbulent eddy
+float vertOcc = lerp(0.52, 0.96, saturate(0.52 - p.y * 0.42 + wisp * 0.22));
+float ageDark = lerp(0.96, 1.16, age);
+float3 ambientMist = coolVapor * (vertOcc * 1.15 * turb * ageDark);
+
+// Physical Henyey-Greenstein LED headlight forward scatter through lingering rival wake tunnels
+float3 viewDir = normalize(WPos - CamPos + float3(1e-4, 0.0, 0.0));
+float3 headScatter = float3(0.0, 0.0, 0.0);
+float hs = saturate(HeadPos.w);
+if (hs > 1e-3)
+{
+    float3 toPuff = WPos - HeadPos.xyz;
+    float distCm = length(toPuff);
+    float maxR = max(HeadDir.w, 1200.0);
+    if (distCm > 180.0 && distCm < maxR)
+    {
+        float3 lDir = toPuff / max(distCm, 1.0);
+        float cosCone = dot(lDir, normalize(HeadDir.xyz + float3(1e-5, 0.0, 0.0)));
+        float coneMask = smoothstep(0.8090, 0.9659, cosCone);
+        float rangeTrans = exp(-distCm * 0.00046) * smoothstep(180.0, 480.0, distCm) * (1.0 - smoothstep(maxR * 0.72, maxR, distCm));
+        float cosTheta = dot(viewDir, lDir);
+        const float g = 0.74;
+        float denom = max(1.0 + g * g - 2.0 * g * cosTheta, 0.10);
+        float hg = (1.0 - g * g) / (4.0 * 3.14159265 * pow(denom, 1.5));
+        headScatter = float3(0.90, 0.95, 1.00) * (hs * coneMask * rangeTrans * clamp(hg * 1.45, 0.20, 1.50) * turb * (0.20 + 0.16 * saturate(physLuma * 2.0)));
+    }
+}
+
+// Volumetric ruby taillight / brake / 4 Hz FIA strobe internal glow inside dense wake core (restrained, non-neon)
+float redExp = clamp(0.42 + physLuma * 1.85, 0.42, 1.32);
+float3 rubyCol = float3(1.10, 0.032, 0.024);
+float3 rubyScatter = rubyCol * (min(rubyDrive, 2.6) * redExp * (0.82 + 0.32 * microSpark) * 0.34);
+
+return (ambientMist + headScatter + rubyScatter) * showM;
+""", 3, UV0=uv0, ParticleRGB=(pcol, ""), SkyDist=(sky_dist, ""), Showroom=show, HeadPos=(head_pos, ""), HeadDir=(head_dir, ""), WPos=wpos, CamPos=cpos, NoiseLut=noise_tex)
+    connect_out(mat, em, "EMISSIVE_COLOR")
+
+    shape = make_custom(mat, -420, 160, "Route B Curl-advected dual-octave mist erosion (zero oval billboard silhouettes!)", """
+float showM = saturate(Showroom);
+if (showM <= 1e-4) return 0.0;
+
+float seed = frac(ParticleRGB.g);
+float age = saturate(ParticleRGB.b);
+float2 p = (UV0 - 0.5) * 2.0;
+
+// Vary effective silhouette aspect smoothly per particle seed so no two clouds share an oval contour
+float aspect = lerp(0.84, 1.18, frac(seed * 13.37));
+float2 ep = float2(p.x * aspect, p.y / aspect);
+float pLen = length(p);
+float quadSafe = 1.0 - smoothstep(0.62, 0.96, pLen);
+if (quadSafe <= 1e-4) return 0.0;
+
+float ang = seed * 6.2831853 + age * (0.45 + 0.35 * frac(seed * 7.13));
+float sa, ca;
+sincos(ang, sa, ca);
+float2 rp = float2(ep.x * ca - ep.y * sa, ep.x * sa + ep.y * ca);
+float2 seedOff = float2(seed * 1.73, seed * 2.41);
+
+// Domain-warped curl advection breaks up circular silhouettes into turbulent billowing aerosol eddies
+float2 warpUv = rp * 0.46 + seedOff + float2(age * 0.28, -age * 0.22);
+float4 nWarp = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, warpUv, 0.0);
+float2 warpVec = (nWarp.rg * 2.0 - 1.0);
+float2 wp = rp + warpVec * (0.34 + 0.30 * age);
+
+float r = length(wp);
+float2 fbmUv = wp * 0.68 + seedOff * 1.19 + float2(age * 0.22, -age * 0.16);
+float4 nFbm = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, fbmUv, 0.0);
+float2 fineUv = wp * 2.15 + seedOff * 1.87 + float2(-age * 0.40, age * 0.28);
+float4 nFine = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, fineUv, 0.0);
+
+float fbm = (nFbm.r * 0.38 + nFbm.b * 0.42 + nFine.a * 0.20) * 2.0 - 1.0;
+// Progressive wispy erosion as wake ages over 1.6..3.5 s in world space
+float erodeEdge = lerp(0.90, 0.66, age);
+float body = 1.0 - smoothstep(0.04, erodeEdge, r + fbm * (0.34 + 0.24 * age));
+float grain = lerp(0.66, 1.32, saturate(nFine.a * 0.72 + nFbm.b * 0.36));
+float mist = pow(saturate(body), 1.05) * saturate(0.68 + 0.32 * fbm) * grain * quadSafe;
+return min(0.62, saturate(ParticleA * mist * 2.15 * showM));
+""", 1, UV0=uv0, ParticleRGB=(pcol, ""), ParticleA=(pcol, "A"), Showroom=show, NoiseLut=noise_tex)
+
+    df = make_node(mat, "DepthFade", -160, 200, fade_distance_default=58.0)
+    assert edit.connect_material_expressions(shape, "", df, "Opacity")
+    assert edit.connect_material_expressions(df_dist, "", df, "FadeDistance")
+    connect_out(mat, df, "OPACITY")
+    save_material(mat, f"{VFX_PKG_PATH}/M_TourSprayWakeMistGPU")
 
 
 def main():
@@ -356,7 +508,8 @@ def main():
     build_rain_bokeh_material(weather_mpc)
     build_micro_splash_material(weather_mpc)
     build_spray_droplet_material(weather_mpc)
-    u.log("[RainV21] All Wave 1 + Route B-v3 GPU Spray texture & Niagara sprite material assets saved successfully.")
+    build_spray_wake_mist_gpu_material(weather_mpc)
+    u.log("[RainV21] All Route B Rain & 3-Emitter GPU Wake-Tunnel Niagara sprite materials saved successfully.")
 
 
 if __name__ == "__main__":

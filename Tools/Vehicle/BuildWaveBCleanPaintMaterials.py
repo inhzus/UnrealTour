@@ -350,12 +350,16 @@ cleanRgb = lerp(cleanRgb, carbonRgb, gCarbon);
 cleanRgb = lerp(cleanRgb, CleanBase, aEmblem);
 
 float3 finalRgb = lerp(heroRgb, cleanRgb, rp);
-// Route B-v3: Pure ClearCoat Micro-Lens Paint Beads — ZERO bead-mask albedo darkening (kills dark-olive smudges!)
-// Apply only a gentle uniform wet-film richness across the panel so beads sparkle as clear water domes!
+// Route B: Deep drenched automotive wet-lacquer chroma richness & grazing depth (0 dry/Showroom change!)
 if (Wet.w > 1e-4)
 {
-    float wetFilmDark = lerp(0.93, 0.80, saturate(gCarbon * 0.85 + (1.0 - glossFactor) * 0.30));
-    finalRgb *= lerp(1.0, wetFilmDark, Wet.w);
+    float wetLuma = dot(finalRgb, float3(0.2126, 0.7152, 0.0722));
+    // Deepen wet pigment saturation & grazing contrast so overcast metallic gold/paint reads as rich wet lacquer
+    float3 richWet = max(lerp(float3(wetLuma, wetLuma, wetLuma), finalRgb, 1.18), 0.0);
+    float wetFilmDark = lerp(0.86, 0.76, saturate(gCarbon * 0.85 + (1.0 - glossFactor) * 0.35 + grazing * 0.22));
+    // Subtle dark refractive meniscus rim on water-bead slopes gives crisp 3D glossy droplet depth
+    float beadRim = saturate(length(Wet.xy) * 2.4) * saturate(Wet.z);
+    finalRgb = lerp(finalRgb, richWet * wetFilmDark * (1.0 - beadRim * 0.16), Wet.w);
 }
 // Visuals 3.0 Wave 4: Subtle progressive lower-sill / rear-wake race-stint grime & rubber patina (0 in Showroom)
 if (Grime > 1e-4)
@@ -459,18 +463,17 @@ float outRough = lerp(hRough, cRough, rp);
 float outCoat = lerp(hCoat, cCoat, rp);
 float outCoatR = lerp(hCoatR, cCoatR, rp);
 
-// Route B (Gap 6): Drenched liquid ClearCoat sheen + Chase-readable water-bead specular contrast (0 change when dry/Showroom):
-// Transforms satin/matte race finishes (e.g. AMG GT3 Evo) into slick rain-drenched lacquer catching our structured storm sky!
+// Route B: Drenched liquid ClearCoat sheen + crisp glossy 3D bead domes over satin wet film (0 dry/Showroom change!)
 if (Wet.w > 1e-4 && isMirrorChrome < 0.5)
 {{
     float wetCoverage = saturate(Wet.w * (1.0 - gCarbon * 0.42));
-    float targetWaterR = 0.012;
+    float targetWaterR = 0.010;
     float substrateFloor = lerp(targetWaterR, {vpbr.AUTOCLAVE_CARBON_WET_MIN_ROUGHNESS:.2f}, gCarbon);
-    // Route B-v3: High specular sharpness contrast (0.008 crystal bead domes over 0.055 satin wet sheet!)
-    float beadCoatR = lerp(0.055, 0.008, saturate(Wet.z * 1.45));
-    outCoat = lerp(outCoat, max(outCoat, 1.0 - gCarbon * 0.85), wetCoverage);
+    // Sharp specular separation (0.006 crystal water-bead domes over 0.062 wet-sheet film!)
+    float beadCoatR = lerp(0.062, 0.006, saturate(Wet.z * 1.55));
+    outCoat = lerp(outCoat, max(outCoat, 1.0 - gCarbon * 0.82), wetCoverage);
     outCoatR = lerp(outCoatR, max(substrateFloor, beadCoatR), wetCoverage);
-    outRough = lerp(outRough, max(substrateFloor, min(outRough, 0.12)), wetCoverage * 0.70);
+    outRough = lerp(outRough, max(substrateFloor, min(outRough, 0.10)), wetCoverage * 0.78);
 }}
 
 // Visuals 3.0 Wave 4: Progressive lower-sill stint grime subtly raises base & clearcoat roughness (0 in Showroom)

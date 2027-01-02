@@ -728,6 +728,15 @@ namespace TourWeather
 				float(SafeFwd.Y),
 				FMath::Clamp(C.HalfTrackM, 0.55f, 1.15f),
 				FMath::Clamp(C.AxleOffsetM, 0.90f, 2.00f));
+			if (Slot < FTireWakeShaderParams::MaxPolylineCars && C.bHasTrail)
+			{
+				Out.TrailA[Slot] = FLinearColor(
+					float(C.TrailKnot1Cm.X), float(C.TrailKnot1Cm.Y),
+					float(C.TrailKnot2Cm.X), float(C.TrailKnot2Cm.Y));
+				Out.TrailB[Slot] = FLinearColor(
+					float(C.TrailKnot3Cm.X), float(C.TrailKnot3Cm.Y),
+					FMath::Clamp(C.HalfTrackM, 0.55f, 1.15f), 1.0f);
+			}
 		}
 		return Out;
 	}
@@ -1283,7 +1292,7 @@ void ATourRainVolumeActor::SetRainVisible(bool bVisible)
 }
 
 // ============================================================================
-// ATourStormSquallRingActor (Contender A P1-1: 1-DC Distant Storm Veil Ring)
+// ATourStormSquallRingActor (Route B: 1-DC Driveclub 3-Shell Velocity-Aligned Rain Continuum)
 // ============================================================================
 
 ATourStormSquallRingActor::ATourStormSquallRingActor()
@@ -1303,7 +1312,7 @@ ATourStormSquallRingActor::ATourStormSquallRingActor()
 	SquallRingMesh->bUseAsOccluder = false;
 	SquallRingMesh->bTreatAsBackgroundForOcclusion = true;
 	SquallRingMesh->SetReceivesDecals(false);
-	SquallRingMesh->TranslucencySortPriority = 0;
+	SquallRingMesh->TranslucencySortPriority = 2;
 	SquallRingMesh->SetVisibility(false, false);
 }
 
@@ -1315,9 +1324,10 @@ void ATourStormSquallRingActor::InitializeRing()
 	}
 	bRingInitialized = true;
 
-	// Route B-v3: Build 3 staggered valley-aware patchy storm-cell squall rings (65 m foreground valley shaft,
-	// 130 m mid-hillside veil, 240 m distant ridge squall) in 1 single draw call so Spa Ardennes hills & Suzuka
-	// grandstands display drifting rain-shaft curtains weaving IN FRONT of ridges with clear azimuthal gaps!
+	// Route B: Build 3 concentric open-ended tapered conical/cylindrical shells (5 m / 14 m / 36 m)
+	// in 1 single draw call. At runtime UpdateRing() tilts the actor's +Z axis dynamically along
+	// -normalize(RelRainVel) so hairline rain textures scroll strictly along the true 3D motion vector
+	// with zero UV-shear slant clash and zero 30 fps stroboscopic gaps.
 	TArray<FVector> Verts;
 	TArray<int32> Indices;
 	TArray<FVector> Normals;
@@ -1325,41 +1335,44 @@ void ATourStormSquallRingActor::InitializeRing()
 	TArray<FVector2D> UV1;
 	TArray<FLinearColor> Colors;
 
-	constexpr int32 PanelsPerRing = 10;
-	constexpr int32 NumRings = 3;
-	const double RingRadiiCm[NumRings] = {  6500.0, 13000.0, 24000.0 };
-	const double RingBaseZCm[NumRings] = { -1600.0, -2400.0, -3400.0 };
-	const double RingTopZCm[NumRings]  = {  5200.0,  8600.0, 12800.0 };
-	const float  RingAlpha[NumRings]   = {   0.62f,   0.86f,   1.00f };
+	constexpr int32 RadialSegs = 28;
+	constexpr int32 NumShells = 3;
+	const double ShellRadCm[NumShells]  = {  500.0,  1400.0,  3600.0 };
+	const double ShellBotZCm[NumShells] = { -600.0, -1100.0, -2000.0 };
+	const double ShellTopZCm[NumShells] = {  700.0,  1500.0,  2800.0 };
+	const float  ShellAlpha[NumShells]  = {  0.76f,   0.92f,   0.85f };
 
-	for (int32 RingIdx = 0; RingIdx < NumRings; ++RingIdx)
+	for (int32 S = 0; S < NumShells; ++S)
 	{
-		const double Radius = RingRadiiCm[RingIdx];
-		const double Z0 = RingBaseZCm[RingIdx];
-		const double Z1 = RingTopZCm[RingIdx];
-		const double AngleOffset = (RingIdx == 1) ? (UE_PI / double(PanelsPerRing)) : ((RingIdx == 2) ? (UE_PI * 0.5 / double(PanelsPerRing)) : 0.0);
-		const double HalfArc = (UE_TWO_PI / double(PanelsPerRing)) * 0.58;
+		const double RBot = ShellRadCm[S] * 0.90;
+		const double RTop = ShellRadCm[S] * 1.12;
+		const double Z0 = ShellBotZCm[S];
+		const double Z1 = ShellTopZCm[S];
+		const float RadMeters = float(ShellRadCm[S] * 0.01);
+		const FLinearColor Col(1.f, 1.f, 1.f, ShellAlpha[S]);
 
-		for (int32 P = 0; P < PanelsPerRing; ++P)
+		for (int32 Seg = 0; Seg < RadialSegs; ++Seg)
 		{
-			const double CenterAng = AngleOffset + (double(P) / double(PanelsPerRing)) * UE_TWO_PI;
-			const double A0 = CenterAng - HalfArc;
-			const double A1 = CenterAng + HalfArc;
-			const FVector P00(FMath::Cos(A0) * Radius, FMath::Sin(A0) * Radius, Z0);
-			const FVector P10(FMath::Cos(A1) * Radius, FMath::Sin(A1) * Radius, Z0);
-			const FVector P11(FMath::Cos(A1) * Radius, FMath::Sin(A1) * Radius, Z1);
-			const FVector P01(FMath::Cos(A0) * Radius, FMath::Sin(A0) * Radius, Z1);
-			const FVector InNorm(-FMath::Cos(CenterAng), -FMath::Sin(CenterAng), 0.0);
-			const float Seed = float(P + RingIdx * PanelsPerRing) * 0.371f;
-			// Azimuthal patchy storm-cell density variation (thick shafts alternating with dark clear breaks)
-			const float CellPatch = 0.42f + 0.58f * FMath::Abs(FMath::Sin(float(CenterAng * 2.5 + double(RingIdx) * 1.17)));
-			const FLinearColor Col(1.f, 1.f, 1.f, RingAlpha[RingIdx] * CellPatch);
+			const double U0 = double(Seg) / double(RadialSegs);
+			const double U1 = double(Seg + 1) / double(RadialSegs);
+			const double A0 = U0 * UE_TWO_PI;
+			const double A1 = U1 * UE_TWO_PI;
+			const double C0 = FMath::Cos(A0), S0 = FMath::Sin(A0);
+			const double C1 = FMath::Cos(A1), S1 = FMath::Sin(A1);
+
+			const FVector P00(C0 * RBot, S0 * RBot, Z0);
+			const FVector P10(C1 * RBot, S1 * RBot, Z0);
+			const FVector P11(C1 * RTop, S1 * RTop, Z1);
+			const FVector P01(C0 * RTop, S0 * RTop, Z1);
+			const FVector N0(-C0, -S0, 0.0);
+			const FVector N1(-C1, -S1, 0.0);
 
 			const int32 Base = Verts.Num();
 			Verts.Append({ P00, P10, P11, P01 });
-			Normals.Append({ InNorm, InNorm, InNorm, InNorm });
-			UV0.Append({ FVector2D(0.0, 0.0), FVector2D(1.0, 0.0), FVector2D(1.0, 1.0), FVector2D(0.0, 1.0) });
-			UV1.Append({ FVector2D(Seed, CellPatch), FVector2D(Seed, CellPatch), FVector2D(Seed, CellPatch), FVector2D(Seed, CellPatch) });
+			Normals.Append({ N0, N1, N1, N0 });
+			UV0.Append({ FVector2D(U0, 0.0), FVector2D(U1, 0.0), FVector2D(U1, 1.0), FVector2D(U0, 1.0) });
+			const FVector2D Meta(float(S), RadMeters);
+			UV1.Append({ Meta, Meta, Meta, Meta });
 			Colors.Append({ Col, Col, Col, Col });
 			Indices.Append({ Base + 0, Base + 1, Base + 2, Base + 0, Base + 2, Base + 3 });
 		}
@@ -1368,23 +1381,61 @@ void ATourStormSquallRingActor::InitializeRing()
 	SquallRingMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, UV1, TArray<FVector2D>(), TArray<FVector2D>(), Colors, TArray<FProcMeshTangent>(), false);
 	if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TourWeather::Constants::StormSquallSheetsMatPath))
 	{
-		SquallRingMesh->SetMaterial(0, Mat);
+		ContinuumMID = UMaterialInstanceDynamic::Create(Mat, this);
+		if (ContinuumMID)
+		{
+			SquallRingMesh->SetMaterial(0, ContinuumMID);
+		}
+		else
+		{
+			SquallRingMesh->SetMaterial(0, Mat);
+		}
 	}
 	SquallRingMesh->SetVisibility(false, false);
 	bRingVisible = false;
 }
 
-void ATourStormSquallRingActor::UpdateRing(const FVector& CamPosCm, float RainIntensity, bool bVisible)
+void ATourStormSquallRingActor::UpdateRing(
+	const FVector& CamPosCm,
+	float RainIntensity,
+	bool bVisible,
+	const FVector3f& WindVelMps,
+	const FVector3f& CamVelMps)
 {
 	if (!bRingInitialized)
 	{
 		InitializeRing();
 	}
-	const bool bWant = bVisible && (RainIntensity > 0.22f);
+	const bool bWant = bVisible && (RainIntensity > 0.06f);
 	if (bWant)
 	{
-		// Keep ring horizontally centered on camera with smooth ground-relative Z so distant veils never drift away
-		SetActorLocation(FVector(CamPosCm.X, CamPosCm.Y, CamPosCm.Z));
+		// Unified 3D relative rain velocity field matching NS_TourRainGPU exactly:
+		//   RelRainVel = (WindX, WindY, -11.0 m/s) - clampLen(0.30 * CamVel, 11.5 m/s)
+		// Capping forward tilt at ~44 deg prevents the cone axis from aligning straight into CamFwd at 200 km/h!
+		FVector CamVelEff(double(CamVelMps.X) * 0.30, double(CamVelMps.Y) * 0.30, double(CamVelMps.Z) * 0.30);
+		const double CamEffLen = CamVelEff.Size();
+		if (CamEffLen > 11.5)
+		{
+			CamVelEff *= (11.5 / CamEffLen);
+		}
+		const FVector RelRainVelMps(
+			double(WindVelMps.X) - CamVelEff.X,
+			double(WindVelMps.Y) - CamVelEff.Y,
+			-11.0 - CamVelEff.Z);
+		const double RelSpeedMps = FMath::Max(RelRainVelMps.Size(), 9.0);
+		// Align local +Z upward against incoming rain streaks so V scrolls purely along streak axis.
+		const FVector ConeUpWS = (-RelRainVelMps / RelSpeedMps).GetSafeNormal(1e-4, FVector::UpVector);
+		const FQuat TargetRot = FRotationMatrix::MakeFromZ(ConeUpWS).ToQuat();
+		SetActorLocationAndRotation(CamPosCm, TargetRot);
+
+		if (ContinuumMID &&
+			(!LastPushedConeAxis.Equals(ConeUpWS, 2.e-3) || !FMath::IsNearlyEqual(LastPushedRelSpeedMps, float(RelSpeedMps), 0.15f)))
+		{
+			ContinuumMID->SetVectorParameterValue(TEXT("RainConeAxisWS"),
+				FLinearColor(float(ConeUpWS.X), float(ConeUpWS.Y), float(ConeUpWS.Z), float(RelSpeedMps)));
+			LastPushedConeAxis = ConeUpWS;
+			LastPushedRelSpeedMps = float(RelSpeedMps);
+		}
 	}
 	if (bRingVisible != bWant && SquallRingMesh)
 	{
@@ -1506,6 +1557,10 @@ void UTourWeatherSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	for (FCarPrevWheelState& S : PrevWheelStates)
 	{
 		S = {};
+	}
+	for (FCarWakePolylineHistory& H : WakePolylines)
+	{
+		H = {};
 	}
 }
 
@@ -1889,11 +1944,18 @@ void UTourWeatherSubsystem::PushTireWakeParameters(const TourWeather::FTireWakeS
 		FName(TEXT("TireWakeDir0")), FName(TEXT("TireWakeDir1")),
 		FName(TEXT("TireWakeDir2")), FName(TEXT("TireWakeDir3"))
 	};
+	static const FName TrailANames[TourWeather::FTireWakeShaderParams::MaxPolylineCars] = {
+		FName(TEXT("TireWakeTrail0A")), FName(TEXT("TireWakeTrail1A"))
+	};
+	static const FName TrailBNames[TourWeather::FTireWakeShaderParams::MaxPolylineCars] = {
+		FName(TEXT("TireWakeTrail0B")), FName(TEXT("TireWakeTrail1B"))
+	};
 
 	// P1.2-B2: Per-slot dirty flags skip redundant SetVectorParameterValue calls on unchanged/inactive slots
 	// and straight-line driving where car forward heading (TireWakeDir) barely changes.
 	bool bPosDirty[MaxTireWakeCars] = {};
 	bool bDirDirty[MaxTireWakeCars] = {};
+	bool bTrailDirty[TourWeather::FTireWakeShaderParams::MaxPolylineCars] = {};
 	bool bAnyDirty = false;
 	for (int32 Slot = 0; Slot < MaxTireWakeCars; ++Slot)
 	{
@@ -1923,6 +1985,26 @@ void UTourWeatherSubsystem::PushTireWakeParameters(const TourWeather::FTireWakeS
 				!FMath::IsNearlyEqual(NewDir.B, OldDir.B, TireWakeDirDirtyEps) ||
 				!FMath::IsNearlyEqual(NewDir.A, OldDir.A, TireWakeDirDirtyEps);
 		}
+		if (Slot < TourWeather::FTireWakeShaderParams::MaxPolylineCars)
+		{
+			const FLinearColor& NewA = Params.TrailA[Slot];
+			const FLinearColor& OldA = LastPushedTireWakeParams.TrailA[Slot];
+			const FLinearColor& NewB = Params.TrailB[Slot];
+			const FLinearColor& OldB = LastPushedTireWakeParams.TrailB[Slot];
+			const bool bTrailNew = (NewB.A > 0.5f);
+			const bool bTrailOld = (bHasPushedTireWakeParams && OldB.A > 0.5f);
+			if (bTrailNew || bTrailOld)
+			{
+				bTrailDirty[Slot] = !bHasPushedTireWakeParams || (bTrailNew != bTrailOld) ||
+					!FMath::IsNearlyEqual(NewA.R, OldA.R, TireWakePosDirtyEpsCm) ||
+					!FMath::IsNearlyEqual(NewA.G, OldA.G, TireWakePosDirtyEpsCm) ||
+					!FMath::IsNearlyEqual(NewA.B, OldA.B, TireWakePosDirtyEpsCm) ||
+					!FMath::IsNearlyEqual(NewA.A, OldA.A, TireWakePosDirtyEpsCm) ||
+					!FMath::IsNearlyEqual(NewB.R, OldB.R, TireWakePosDirtyEpsCm) ||
+					!FMath::IsNearlyEqual(NewB.G, OldB.G, TireWakePosDirtyEpsCm);
+			}
+			bAnyDirty = bAnyDirty || bTrailDirty[Slot];
+		}
 		bAnyDirty = bAnyDirty || bPosDirty[Slot] || bDirDirty[Slot];
 	}
 
@@ -1947,6 +2029,12 @@ void UTourWeatherSubsystem::PushTireWakeParameters(const TourWeather::FTireWakeS
 				{
 					Mid->SetVectorParameterValue(DirNames[Slot], Params.Dir[Slot]);
 					++TireWakeMidParamWriteCount;
+				}
+				if (Slot < TourWeather::FTireWakeShaderParams::MaxPolylineCars && bTrailDirty[Slot])
+				{
+					Mid->SetVectorParameterValue(TrailANames[Slot], Params.TrailA[Slot]);
+					Mid->SetVectorParameterValue(TrailBNames[Slot], Params.TrailB[Slot]);
+					TireWakeMidParamWriteCount += 2;
 				}
 			}
 		}
@@ -3094,18 +3182,65 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 	if (!bInShowroom && !bRenderStabilityActive && VisualState.GlobalWetness > 0.02f && !BoundWetRoadMIDs.IsEmpty())
 	{
 		TArray<FTireWakeCarSample, TInlineAllocator<MaxCachedVehicles>> WakeSamples;
-		for (const ATourDriver* D : Drivers)
+		for (int32 CarIdx = 0; CarIdx < Drivers.Num(); ++CarIdx)
 		{
+			const ATourDriver* D = Drivers[CarIdx];
 			if (!IsValid(D)) continue;
 			const FVector Loc = D->GetActorLocation();
 			const FVector Fwd = D->GetActorForwardVector();
+			const FVector2D CurPos2D(Loc.X, Loc.Y);
+			const FVector2D Fwd2D = FVector2D(Fwd.X, Fwd.Y).GetSafeNormal(1e-4);
+			const FVector2D SafeFwd2D = Fwd2D.IsNearlyZero() ? FVector2D(1.0, 0.0) : Fwd2D;
+
+			// Route B: Maintain exact 4-knot world-space driven polyline ring buffer (P0=CurPos, P1..P3 ~6m apart)
+			FCarWakePolylineHistory* Hist = nullptr;
+			const uint32 Uid = D->GetUniqueID();
+			for (FCarWakePolylineHistory& H : WakePolylines)
+			{
+				if (H.bValid && H.CarUniqueId == Uid) { Hist = &H; break; }
+			}
+			if (!Hist)
+			{
+				for (FCarWakePolylineHistory& H : WakePolylines)
+				{
+					if (!H.bValid) { Hist = &H; break; }
+				}
+				if (!Hist && CarIdx < MaxCachedVehicles) { Hist = &WakePolylines[CarIdx]; }
+			}
+			if (Hist)
+			{
+				const bool bNeedInit = !Hist->bValid || Hist->CarUniqueId != Uid
+					|| FVector2D::DistSquared(CurPos2D, Hist->Knot1Cm) > FMath::Square(FCarWakePolylineHistory::TeleportResetCm);
+				if (bNeedInit)
+				{
+					Hist->bValid = true;
+					Hist->CarUniqueId = Uid;
+					Hist->Knot1Cm = CurPos2D - SafeFwd2D * FCarWakePolylineHistory::KnotSpacingCm;
+					Hist->Knot2Cm = CurPos2D - SafeFwd2D * (FCarWakePolylineHistory::KnotSpacingCm * 2.0);
+					Hist->Knot3Cm = CurPos2D - SafeFwd2D * (FCarWakePolylineHistory::KnotSpacingCm * 3.0);
+				}
+				else if (FVector2D::DistSquared(CurPos2D, Hist->Knot1Cm) >= FMath::Square(FCarWakePolylineHistory::KnotSpacingCm))
+				{
+					Hist->Knot3Cm = Hist->Knot2Cm;
+					Hist->Knot2Cm = Hist->Knot1Cm;
+					Hist->Knot1Cm = CurPos2D;
+				}
+			}
+
 			FTireWakeCarSample Sample;
-			Sample.PosCm = FVector2D(Loc.X, Loc.Y);
-			Sample.Fwd2D = FVector2D(Fwd.X, Fwd.Y);
+			Sample.PosCm = CurPos2D;
+			Sample.Fwd2D = SafeFwd2D;
 			Sample.SpeedMps = FMath::Clamp(float(D->Speed) * (1.0f / 3.6f), 0.0f, 120.0f);
 			Sample.HalfTrackM = TireWakeDefaultHalfTrackM;
 			Sample.AxleOffsetM = TireWakeDefaultAxleOffsetM;
 			Sample.bIsFocus = (D == FocusCar);
+			if (Hist && Hist->bValid)
+			{
+				Sample.TrailKnot1Cm = Hist->Knot1Cm;
+				Sample.TrailKnot2Cm = Hist->Knot2Cm;
+				Sample.TrailKnot3Cm = Hist->Knot3Cm;
+				Sample.bHasTrail = true;
+			}
 			WakeSamples.Add(Sample);
 		}
 		const FTireWakeShaderParams WakeParams = BuildTireWakeShaderParams(
@@ -3248,14 +3383,14 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		RainVolume->SetRainVisible(false);
 	}
 
-	// Contender A P1-1: Drive 1-DC panoramic distant drifting storm squall-curtain ring outdoors in rain
-	// (strictly hidden in Clear, Showroom, TopDown, and RenderStability).
-	const bool bWantSquallRing = bWantRainVolume && !bRenderStabilityActive && (VisualState.RainIntensity > 0.22f);
+	// Route B: Drive 1-DC 3-shell velocity-aligned conical parallax rain continuum outdoors in rain
+	// (strictly hidden in Clear, Showroom, TopDown, CircuitShowcase, and RenderStability).
+	const bool bWantSquallRing = bWantRainVolume && !bInCircuitShowcase && !bRenderStabilityActive && (VisualState.RainIntensity > 0.06f);
 	if (bWantSquallRing)
 	{
 		if (ATourStormSquallRingActor* Ring = EnsureStormSquallRing())
 		{
-			Ring->UpdateRing(CamPosCm, VisualState.RainIntensity, true);
+			Ring->UpdateRing(CamPosCm, VisualState.RainIntensity, true, VisualState.WindVelocityMps, VisualState.CamWorldVelMps);
 		}
 	}
 	else if (IsValid(StormSquallRing))

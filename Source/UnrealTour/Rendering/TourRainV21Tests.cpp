@@ -69,16 +69,17 @@ bool FTourRainV21Q2RectTaillightsTest::RunTest(const FString&)
 		TestTrue(TEXT("Q2: Mounted rearward behind chassis CG (X < -180 cm)"), Spec.LocalOffsetCm.X < -180.0);
 	}
 
-	// 2. Separated Brake & 4 Hz FIA Rain-Light drive: strictly 0 when stationary unbraked & strobe OFF.
+	// 2. Strictly decoupled outer brake RectLights vs central 4 Hz FIA rain strobe:
+	//    unbraked outer bars NEVER flash twin red floor rectangles at 4 Hz on wet asphalt!
 	TestEqual(TEXT("Q2: Stationary unbraked GT3 with strobe OFF produces 0.0 cd (no idle red floor)"),
 		ATourCarBody::ComputeRearTaillightRectIntensityCandelas(0.0f, 0.0f, true, true, true), 0.0f);
 	TestEqual(TEXT("Q2: SU7 EV ignores GT3 4 Hz rain strobe when unbraked (0.0 cd)"),
 		ATourCarBody::ComputeRearTaillightRectIntensityCandelas(0.0f, 1.0f, false, true, false), 0.0f);
 	const float Gt3StrobeCd = ATourCarBody::ComputeRearTaillightRectIntensityCandelas(0.0f, 1.0f, true, true, true);
 	const float Gt3BrakeCd  = ATourCarBody::ComputeRearTaillightRectIntensityCandelas(1.0f, 0.0f, true, true, true);
-	TestTrue(TEXT("Q2: GT3 4 Hz rain strobe ON-pulse emits restrained specular glint (> 0, < full brake)"),
-		Gt3StrobeCd > 0.2f && Gt3StrobeCd < Gt3BrakeCd);
-	TestTrue(TEXT("Q2: Full braking exceeds rain-strobe-only intensity"), Gt3BrakeCd > Gt3StrobeCd * 2.0f);
+	TestEqual(TEXT("Q2: Outer brake RectLights decouple 4 Hz FIA strobe when unbraked (0.0 cd, zero 4 Hz floor disco)"),
+		Gt3StrobeCd, 0.0f);
+	TestTrue(TEXT("Q2: Full braking drives physical wet-road brake reflection intensity"), Gt3BrakeCd > 0.5f);
 
 	// 3. Component-level check on ATourCarBody: URectLightComponent(s) with bUseInverseSquaredFalloff=true,
 	//    ELightUnits::Candelas, zero legacy RearCrimsonBounceLight USpotLightComponent.

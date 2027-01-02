@@ -170,6 +170,7 @@ public:
 	{
 		bool bDualBars = true;               // false = single full-width bar (SU7, 992); true = symmetric L/R bars
 		FVector LocalOffsetCm = FVector(-220.0, 56.0, 30.0); // cm, chassis-local rear mount (+Y = half-spacing)
+		FVector FiaRainLightLocalOffsetCm = FVector(-223.0, 0.0, -10.0); // cm, exact per-model GT3 diffuser FIA LED pod center
 		float SourceWidthCm = 38.0f;         // cm, tightened horizontal emitting bar width (kills bottom-screen red carpet)
 		float SourceHeightCm = 3.8f;         // cm, ultra-slim vertical height (3.5..6.5 cm)
 		float PitchDeg = -2.4f;              // deg, low grazing rear pitch in [-6..0] deg (eliminates ground disc)

@@ -2249,6 +2249,7 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 	case ETourVehicleId::Porsche992Gt3R:
 		Spec.bDualBars = false;
 		Spec.LocalOffsetCm = FVector(-208.0, 0.0, 32.0);
+		Spec.FiaRainLightLocalOffsetCm = FVector(-211.0, 0.0, -6.0);
 		Spec.SourceWidthCm = 132.0f;
 		Spec.SourceHeightCm = 4.0f;
 		Spec.PitchDeg = -2.4f;
@@ -2259,6 +2260,7 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 	case ETourVehicleId::HuracanGt3:
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-202.0, 56.0, 28.0);
+		Spec.FiaRainLightLocalOffsetCm = FVector(-205.0, 0.0, -4.0);
 		Spec.SourceWidthCm = 42.0f;
 		Spec.SourceHeightCm = 4.0f;
 		Spec.PitchDeg = -2.6f;
@@ -2269,6 +2271,8 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 	case ETourVehicleId::MercedesAmgGt3Evo:
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-240.0, 58.0, 31.0);
+		// Exact AMG GT3 Evo diffuser FIA LED pod height (0.340 m above ground -> -16.0 cm in RootComponent CG space)
+		Spec.FiaRainLightLocalOffsetCm = FVector(-237.5, 0.0, -16.0);
 		Spec.SourceWidthCm = 44.0f;
 		Spec.SourceHeightCm = 4.0f;
 		Spec.PitchDeg = -2.6f;
@@ -2279,6 +2283,8 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 	case ETourVehicleId::BmwM4Gt3:
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-257.0, 58.0, 35.0);
+		// Exact BMW M4 GT3 diffuser FIA LED pod height (0.422 m above ground -> -7.8 cm in RootComponent CG space)
+		Spec.FiaRainLightLocalOffsetCm = FVector(-257.0, 0.0, -7.8);
 		Spec.SourceWidthCm = 44.0f;
 		Spec.SourceHeightCm = 4.0f;
 		Spec.PitchDeg = -2.6f;
@@ -2289,6 +2295,7 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 	case ETourVehicleId::McLaren720SGt3:
 		Spec.bDualBars = true;
 		Spec.LocalOffsetCm = FVector(-193.0, 56.0, 30.0);
+		Spec.FiaRainLightLocalOffsetCm = FVector(-196.0, 0.0, -10.0);
 		Spec.SourceWidthCm = 42.0f;
 		Spec.SourceHeightCm = 4.0f;
 		Spec.PitchDeg = -2.6f;
@@ -2304,23 +2311,21 @@ ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectS
 
 float ATourCarBody::ComputeRearTaillightRectIntensityCandelas(
 	float BrakeIntensity,
-	float RainStrobePulse,
-	bool bIsGT3,
+	float /*RainStrobePulse*/,
+	bool /*bIsGT3*/,
 	bool bIsFocusCar,
 	bool bDualBars,
 	bool bWetRoad)
 {
 	const float SafeBrake = FMath::IsFinite(BrakeIntensity) ? FMath::Clamp(BrakeIntensity, 0.0f, 1.0f) : 0.0f;
-	const float SafeStrobe = (bIsGT3 && FMath::IsFinite(RainStrobePulse))
-		? FMath::Clamp(RainStrobePulse, 0.0f, 1.0f)
-		: 0.0f;
 
-	// Strictly zero when stationary/unbraked and 4 Hz FIA rain strobe is in OFF phase:
-	// Lumen HWRT naturally reflects the emissive DRL lamp bars without any fake floor wash.
+	// Route B Bug Fix: Strictly decouple outer RearTaillightRectLightL/R from the central 4 Hz FIA
+	// rain-light strobe! Mixing RainStrobePulse into outer +/-58 cm brake bars caused non-braking rivals
+	// to flash twin giant red rectangles ON/OFF on wet asphalt every 250 ms. The central 4 Hz FIA rain
+	// light now pulses strictly via its emissive LED pod, its aligned RainLightHaloMesh, and diffuser
+	// mist volumetric scatter, while outer RectLights reflect steady braking only.
 	const float BrakePeakCd = bWetRoad ? RearRectBrakePeakCandelas : RearRectDryDuskBrakePeakCandelas;
-	const float BrakeCd = (SafeBrake > 0.04f) ? (SafeBrake * BrakePeakCd) : 0.0f;
-	const float StrobeCd = (bWetRoad && SafeStrobe > 0.02f) ? (SafeStrobe * RearRectRainStrobePeakCandelas) : 0.0f;
-	const float TotalCd = FMath::Max(BrakeCd, StrobeCd) + FMath::Min(BrakeCd, StrobeCd) * 0.45f;
+	const float TotalCd = (SafeBrake > 0.04f) ? (SafeBrake * BrakePeakCd) : 0.0f;
 	if (TotalCd <= RearRectActiveThresholdCd)
 	{
 		return 0.0f;
@@ -2636,8 +2641,8 @@ void ATourCarBody::EnsureRainLightWetHalos()
 
 	if (IsGT3())
 	{
-		// Central FIA 4 Hz rain light mounted low center directly on diffuser rain lamp
-		AddHaloQuad(FVector(TailSpec.LocalOffsetCm.X - 3.0, 0.0, TailSpec.LocalOffsetCm.Z - 34.0), 12.0f, 1.0f);
+		// Central FIA 4 Hz rain light anchored directly on per-model diffuser LED pod coordinates
+		AddHaloQuad(TailSpec.FiaRainLightLocalOffsetCm, 11.5f, 1.0f);
 	}
 	if (TailSpec.bDualBars)
 	{

@@ -1121,11 +1121,11 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 				: FMath::Clamp(R.FogDensity * 1.45f, 0.0034f, 0.0046f);
 			R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm + 3000.0f, R.FogStartDistanceCm * (bValleyCircuit ? 0.72f : 0.62f));
 			R.FogMaxOpacity = bValleyCircuit ? 0.38f : 0.38f;
-			// Route B (Gap 3): End Spa bValleyCircuit grey haze washout — reshape SecondFogData into
-			// crisp low-lying valley-floor mist (0.0030 vs legacy 0.0115) so Ardennes pines & storm sky stay punchy!
-			R.SecondFogDensity = bValleyCircuit ? 0.0030f : 0.0014f;
-			R.SecondFogHeightFalloff = bValleyCircuit ? 0.092f : 0.145f;
-			R.SecondFogHeightOffsetCm = bValleyCircuit ? 600.0f : 0.0f;
+			// Route B: Layered humid Ardennes valley mist hugging Spa pine ridges & Eau Rouge hills
+			// without greying out foreground track contrast (tighter vertical falloff 0.118, offset +750 cm).
+			R.SecondFogDensity = bValleyCircuit ? 0.0068f : 0.0020f;
+			R.SecondFogHeightFalloff = bValleyCircuit ? 0.118f : 0.150f;
+			R.SecondFogHeightOffsetCm = bValleyCircuit ? 750.0f : 0.0f;
 		}
 		R.SaturationScale = 0.96f;
 		R.ContrastScale = 1.075f;
@@ -1150,7 +1150,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.StormRayleighColor = FLinearColor(0.50f, 0.58f, 0.74f);
 			R.StormMieColor = FLinearColor(0.62f, 0.68f, 0.80f);
 			R.FogMaxOpacity = 0.34f;
-			R.SecondFogDensity = (P.FogBaseHeightCm > 500.0f) ? 0.0022f : 0.0011f;
+			R.SecondFogDensity = (P.FogBaseHeightCm > 500.0f) ? 0.0046f : 0.0016f;
 			R.AerialViewDistanceScale = (P.FogBaseHeightCm > 500.0f) ? 1.06f : 1.02f;
 			R.CloudAlbedoColor = FLinearColor(0.56f, 0.62f, 0.74f, 0.99f);
 			R.ContrastScale = 1.040f;

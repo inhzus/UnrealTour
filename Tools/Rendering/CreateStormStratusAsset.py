@@ -157,11 +157,11 @@ float baseFloor = lerp(0.36, 0.48, stormFrac);
 float canopyCov = saturate(baseFloor + cellContrast * lerp(0.62, 0.56, stormFrac));
 
 // Distance band-limiting:
-//   - Macro 3D billowing stays vivid across 0..44 km (full 2..18 deg chase-camera horizon band!)
-//   - Fine 3D erosion band-limits cleanly at 10..24 km (zero horizontal barcode striping!)
-float macroDetailFade = 1.0 - smoothstep(22.0, 44.0, distKm);
-float fineDetailFade = 1.0 - smoothstep(10.0, 24.0, distKm);
-float horizonRim = smoothstep(36.0, 56.0, distKm);
+//   - Macro 3D billowing & fractostratus horizon deck stays vivid across 0..50 km (full 0..18 deg chase band!)
+//   - Fine 3D erosion band-limits cleanly at 12..26 km (zero horizontal barcode striping!)
+float macroDetailFade = 1.0 - smoothstep(26.0, 50.0, distKm);
+float fineDetailFade = 1.0 - smoothstep(12.0, 26.0, distKm);
+float horizonRim = smoothstep(46.0, 60.0, distKm);
 
 float volCoarse = 0.56;
 float volFine = 0.54;
@@ -179,21 +179,22 @@ if (fineDetailFade > 0.01)
 }
 
 float relief = volCoarse * 0.72 + volFine * 0.28;
-float nearDens = saturate(canopyCov * lerp(0.36, 1.48, relief)) * vertEnv;
+float nearDens = saturate(canopyCov * lerp(0.32, 1.56, relief)) * vertEnv;
 
-// Gentle far-rim closure (36..58 km) that STILL preserves macro storm-cell modulation instead of a flat slab!
-float horizonDeck = lerp(0.42, 0.76, cellContrast) * smoothstep(0.0, 0.20, h) * (1.0 - smoothstep(0.72, 1.0, h));
-float blendedDens = lerp(nearDens, max(nearDens, horizonDeck), horizonRim * 0.65);
-blendedDens *= lerp(0.68, 1.46, macroThick);
+// Route B: Multi-band fractostratus scud & luminous silver overcast breaks across 0..18 deg chase horizon
+float scudBands = smoothstep(0.20, 0.82, wxB.r * 0.55 + wxC.b * 0.45);
+float horizonDeck = lerp(0.34, 0.86, saturate(cellContrast * 0.65 + scudBands * 0.35)) * smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.74, 1.0, h));
+float blendedDens = lerp(nearDens, max(nearDens, horizonDeck), horizonRim * 0.55);
+blendedDens *= lerp(0.64, 1.52, macroThick);
 
-float baseExt = clamp(isfinite(GlobalDens) ? GlobalDens : 0.040, 0.004, 0.16) * 1.55;
+float baseExt = clamp(isfinite(GlobalDens) ? GlobalDens : 0.040, 0.004, 0.16) * 1.58;
 float farFeather = smoothstep(64.0, 56.0, distKm);
 float finalExt = isfinite(blendedDens * baseExt * farFeather)
     ? clamp(blendedDens * baseExt * farFeather, 0.0, 0.20)
     : 0.0;
 
-// Belly shadow mask [0..1]: preserved all the way into the 0..18 deg chase horizon!
-float bellyDark = saturate((macroThick * 0.52 + cellContrast * 0.30 + relief * 0.28) * (1.0 - h * 0.62) * (1.0 - horizonRim * 0.30));
+// Belly shadow mask [0..1]: strongly preserved into the 0..18 deg chase horizon band for rich reflections!
+float bellyDark = saturate((macroThick * 0.52 + cellContrast * 0.32 + scudBands * 0.22 + relief * 0.24) * (1.0 - h * 0.58) * (1.0 - horizonRim * 0.16));
 return float4(finalExt, bellyDark, h, horizonRim);
 """,
         4,
@@ -211,21 +212,21 @@ return float4(finalExt, bellyDark, h, horizonRim);
         ErosionTex=tex_erosion,
     )
 
-    # Route B: Dramatic GT7-inspired storm sky contrast — brooding blue-charcoal storm bellies vs bright silver overcast breaks!
+    # Route B: High-contrast GT7-inspired storm sky — moody charcoal-blue fractostratus bellies vs luminous silver breaks!
     albedo_out = make_custom(
-        mat, -120, -240, "Route B Sculpted Nimbostratus Albedo (Dark Storm Bellies vs Luminous Silver Breaks)",
+        mat, -120, -240, "Route B Sculpted Fractostratus Albedo (Brooding Storm Bellies vs Luminous Silver Horizon Breaks)",
         """
 float belly = saturate(CloudEval.y);
 float h = saturate(CloudEval.z);
 float horiz = saturate(CloudEval.w);
 float3 baseCol = clamp(Albedo.rgb, float3(0.28, 0.31, 0.36), float3(1.02, 1.02, 1.04));
-float3 stormBelly = baseCol * float3(0.44, 0.49, 0.58);
-float3 silverBreak = baseCol * float3(1.18, 1.20, 1.23);
-float bellyCurve = smoothstep(0.16, 0.86, belly);
-float3 skyCol = lerp(silverBreak, stormBelly, bellyCurve * (1.0 - smoothstep(0.32, 0.85, h)));
-float3 horizCol = lerp(baseCol * float3(0.76, 0.80, 0.86), baseCol * float3(1.04, 1.06, 1.09), 1.0 - bellyCurve);
-float3 res = lerp(skyCol, horizCol, horiz * 0.28);
-return all(isfinite(res)) ? clamp(res, 0.0, 1.25) : float3(0.78, 0.81, 0.85);
+float3 stormBelly = baseCol * float3(0.36, 0.41, 0.50);
+float3 silverBreak = baseCol * float3(1.24, 1.26, 1.29);
+float bellyCurve = smoothstep(0.14, 0.84, belly);
+float3 skyCol = lerp(silverBreak, stormBelly, bellyCurve * (1.0 - smoothstep(0.34, 0.86, h)));
+float3 horizCol = lerp(baseCol * float3(0.66, 0.71, 0.78), baseCol * float3(1.12, 1.14, 1.17), 1.0 - bellyCurve);
+float3 res = lerp(skyCol, horizCol, horiz * 0.22);
+return all(isfinite(res)) ? clamp(res, 0.0, 1.32) : float3(0.78, 0.81, 0.85);
 """,
         3, CloudEval=stratus_eval, Albedo=(p_albedo, ""),
     )

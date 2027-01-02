@@ -718,7 +718,7 @@ return float4(outWetR, smoothDepth, smoothDry, s0.a);
         cpos = self.node("CameraPositionWS", 200, 80)
         vnorm = self.node("VertexNormalWS", 200, 200)
 
-        # Q4 Ultra: 4 moving-car tire-over-puddle wake diffusion wave MID parameters (0 cost when dry/idle)
+        # Q4 Ultra + Route B: 4 moving-car tire wakes + 4-knot world-space breadcrumb polylines (0 cost when dry/idle)
         wake_pos0 = self._vec4_param("TireWakePos0", (0.0, 0.0, 0.0, 0.0), -260, 560)
         wake_dir0 = self._vec4_param("TireWakeDir0", (1.0, 0.0, 0.85, 1.35), -260, 680)
         wake_pos1 = self._vec4_param("TireWakePos1", (0.0, 0.0, 0.0, 0.0), -260, 800)
@@ -727,6 +727,10 @@ return float4(outWetR, smoothDepth, smoothDry, s0.a);
         wake_dir2 = self._vec4_param("TireWakeDir2", (1.0, 0.0, 0.85, 1.35), -260, 1160)
         wake_pos3 = self._vec4_param("TireWakePos3", (0.0, 0.0, 0.0, 0.0), -260, 1280)
         wake_dir3 = self._vec4_param("TireWakeDir3", (1.0, 0.0, 0.85, 1.35), -260, 1400)
+        wake_t0a  = self._vec4_param("TireWakeTrail0A", (0.0, 0.0, 0.0, 0.0), -260, 1520)
+        wake_t0b  = self._vec4_param("TireWakeTrail0B", (0.0, 0.0, 0.85, 0.0), -260, 1640)
+        wake_t1a  = self._vec4_param("TireWakeTrail1A", (0.0, 0.0, 0.0, 0.0), -260, 1760)
+        wake_t1b  = self._vec4_param("TireWakeTrail1B", (0.0, 0.0, 0.85, 0.0), -260, 1880)
 
         kerb_flag = "1.0" if is_kerb_only else "0.0"
 
@@ -825,12 +829,13 @@ float rippleSurface = max(puddleMask, microLensMask * 0.55) * (1.0 - isAstro);
 float elevCos = saturate(abs(CamPos.z - WPos.z) / max(camDistCm, 1.0));
 float2 wpM = WPos.xy * 0.01;
 
-// Route B True Anisotropic Footprint + Camera-Speed Nyquist Band-Limiting:
-// Eliminates high-speed 165 km/h polka-dot / bubble-wrap ripple aliasing under TSR & 30 fps H.264!
+// Route B Mip-Scaled Speed-Preserved Footprint Band-Limiting:
+// Preserves legible concentric puddle ripples at 100-200 km/h (0.52 floor + velocity mip-bias)
+// while still eliminating high-frequency bubble-wrap TSR aliasing!
 float fwM = max(length(ddx(wpM)), length(ddy(wpM)) * 0.68);
-float aaBandLimit = 1.0 - smoothstep(0.014, 0.052, fwM);
+float aaBandLimit = 1.0 - smoothstep(0.020, 0.078, fwM);
 float camSpeedMps = max(WindCam.a, 0.0);
-float speedNyquist = lerp(1.0, 0.20, smoothstep(16.0, 48.0, camSpeedMps));
+float speedNyquist = lerp(1.0, 0.52, smoothstep(20.0, 58.0, camSpeedMps));
 float rippleFade = (1.0 - smoothstep({WET_RIPPLE_FADE_START_CM}, {WET_RIPPLE_FADE_END_CM}, camDistCm))
                  * smoothstep(0.012, 0.048, elevCos) * aaBandLimit * speedNyquist;
 float rippleAmt = rippleSurface * saturate(RainInt) * rippleFade;
@@ -843,7 +848,7 @@ float wakePartingMask = 0.0;
 [branch]
 if (rippleAmt > {WET_RIPPLE_AMT_EPS})
 {{
-    float mipLvl = clamp(log2(max(fwM * 512.0, 1.0)) * 0.65, 0.0, 2.5);
+    float mipLvl = clamp(log2(max(fwM * 512.0, 1.0)) * 0.60 + log2(1.0 + camSpeedMps * 0.045), 0.0, 2.75);
     float eps = exp2(mipLvl) / 512.0;
 
     // Layer A: 0.78 m tile (fine non-grid Poisson concentric drops)
@@ -895,8 +900,8 @@ if (capFade > 0.05)
     gradWS += capSlope * ({WET_CAPILLARY_STRENGTH} * capFade * windGain);
 }}
 
-// 3. Route B (Gap 5): Infinite-Resolution World-Space Twin-Wheel Displaced-Water Wake Channel (up to 4 moving cars)
-//    Replaces faint periodic zebra cosines with a crisp sheared tire-water parting channel + subtle displaced meniscus ridge!
+// 3. Route B: True 4-Knot World-Space Breadcrumb Polyline Tire-Wake Channels (Slots 0..1) + Far Fallback (Slots 2..3)
+//    Traces actual driven S-curves/chicanes (Eau Rouge, T9, Blanchimont, Bus Stop) with organic LUT breakup!
 float anyWake = WakePos0.w + WakePos1.w + WakePos2.w + WakePos3.w;
 float wakeDistFade = (anyWake > 0.01)
     ? ((1.0 - smoothstep({WET_TIRE_WAKE_FADE_START_CM}, {WET_TIRE_WAKE_FADE_END_CM}, camDistCm))
@@ -907,6 +912,10 @@ if (wakeDistFade > 0.02)
 {{
     float4 carPos[4] = {{ WakePos0, WakePos1, WakePos2, WakePos3 }};
     float4 carDir[4] = {{ WakeDir0, WakeDir1, WakeDir2, WakeDir3 }};
+    float4 trA[2] = {{ WakeT0A, WakeT1A }};
+    float4 trB[2] = {{ WakeT0B, WakeT1B }};
+    // Organic porous-asphalt edge modulation prevents rigid straight painted grey rails
+    float wakeEdgeNoise = Texture2DSampleLevel(WetLut, WetLutSampler, wpM * 0.31 + float2(0.17, 0.53), 0.0).g * 2.0 - 1.0;
     [unroll]
     for (int k = 0; k < 4; ++k)
     {{
@@ -918,35 +927,87 @@ if (wakeDistFade > 0.02)
             [branch]
             if (dot(dM, dM) < 625.0)
             {{
-                float2 fwd = normalize(carDir[k].xy + float2(1e-5, 0.0));
-                float2 right = float2(-fwd.y, fwd.x);
-                float alongM = dot(dM, fwd);
-                float acrossM = dot(dM, right);
-                [branch]
-                if (alongM <= 2.2 && alongM >= -24.0 && abs(acrossM) <= 3.6)
-                {{
-                    float halfTrackM = max(carDir[k].z, 0.65);
-                    float axleOffM = max(carDir[k].w, 1.0);
-                    float trailM = clamp(axleOffM - alongM, 0.0, 25.0);
-                    float behindGate = smoothstep(axleOffM + 0.40, axleOffM - 0.30, alongM) * (1.0 - smoothstep(14.0, 24.0, trailM));
-                    float trailDecay = exp(-trailM * 0.070) * behindGate * wakeStr * wakeDistFade;
+                float halfTrackM = max(carDir[k].z, 0.65);
+                float axleOffM = max(carDir[k].w, 1.0);
+                bool bUsePolyline = (k < 2) && (trB[k].w > 0.5);
+                float bestAcrossM = 999.0;
+                float bestTrailM = 999.0;
+                float2 bestRight = float2(0.0, 1.0);
+                bool bHitWake = false;
 
-                    // Evaluate left (-halfTrackM) and right (+halfTrackM) slick tire tracks (~0.36 m wide sheared channels)
+                if (bUsePolyline)
+                {{
+                    float2 knots[4] = {{
+                        carPos[k].xy * 0.01,
+                        trA[k].xy * 0.01,
+                        trA[k].zw * 0.01,
+                        trB[k].xy * 0.01
+                    }};
+                    float2 pM = WPos.xy * 0.01;
+                    float cumArcM = 0.0;
+                    float bestAbsLat = 999.0;
+                    [unroll]
+                    for (int seg = 0; seg < 3; ++seg)
+                    {{
+                        float2 a = knots[seg];
+                        float2 b = knots[seg + 1];
+                        float2 ab = b - a;
+                        float segLen = length(ab);
+                        if (segLen > 0.25)
+                        {{
+                            float2 tanDir = ab / segLen; // points AFT along car's driven trail
+                            float2 ap = pM - a;
+                            float proj = clamp(dot(ap, tanDir), 0.0, segLen);
+                            float2 closest = a + tanDir * proj;
+                            float2 rightVec = float2(tanDir.y, -tanDir.x);
+                            float latSigned = dot(pM - closest, rightVec);
+                            float absLat = abs(latSigned);
+                            if (absLat < bestAbsLat && absLat <= 3.2)
+                            {{
+                                bestAbsLat = absLat;
+                                bestAcrossM = latSigned;
+                                bestTrailM = cumArcM + proj;
+                                bestRight = rightVec;
+                                bHitWake = true;
+                            }}
+                            cumArcM += segLen;
+                        }}
+                    }}
+                }}
+                else
+                {{
+                    float2 fwd = normalize(carDir[k].xy + float2(1e-5, 0.0));
+                    float2 right = float2(-fwd.y, fwd.x);
+                    float alongM = dot(dM, fwd);
+                    float acrossM = dot(dM, right);
+                    if (alongM <= 1.8 && alongM >= -22.0 && abs(acrossM) <= 3.2)
+                    {{
+                        bestAcrossM = acrossM;
+                        bestTrailM = clamp(axleOffM - alongM, 0.0, 24.0);
+                        bestRight = right;
+                        bHitWake = true;
+                    }}
+                }}
+
+                if (bHitWake && bestTrailM >= 0.65 && bestTrailM <= 22.0)
+                {{
+                    float behindGate = smoothstep(0.65, 1.55, bestTrailM) * (1.0 - smoothstep(13.5, 22.0, bestTrailM));
+                    float trailDecay = exp(-bestTrailM * 0.088) * behindGate * wakeStr * wakeDistFade;
+
                     [unroll]
                     for (int side = 0; side < 2; ++side)
                     {{
                         float sideSign = (side == 0) ? -1.0 : 1.0;
-                        float s = acrossM - sideSign * halfTrackM;
+                        float s = bestAcrossM - sideSign * halfTrackM + wakeEdgeNoise * (0.045 + bestTrailM * 0.004);
                         float latD = abs(s);
                         float outSign = (s >= 0.0) ? 1.0 : -1.0;
-                        float trackHalfW = lerp(0.19, 0.28, saturate(trailM / 18.0));
-                        // Crisp smooth sheared water-parting channel (zero zebra stripes, zero 3.42 m texelation!)
-                        float groovePart = (1.0 - smoothstep(trackHalfW * 0.55, trackHalfW * 1.45, latD)) * trailDecay;
-                        // Subtle displaced water meniscus bow-shoulder right outside each tire edge
-                        float meniscusD = latD - (trackHalfW * 1.25 + trailM * 0.025);
+                        float trackHalfW = lerp(0.17, 0.27, saturate(bestTrailM / 18.0));
+                        // Natural organic water-parting groove (subtle porous refill, never opaque flat grey rails!)
+                        float groovePart = (1.0 - smoothstep(trackHalfW * 0.48, trackHalfW * 1.48, latD)) * trailDecay * lerp(0.68, 1.0, saturate(0.55 + wakeEdgeNoise * 0.45));
+                        float meniscusD = latD - (trackHalfW * 1.25 + bestTrailM * 0.022);
                         float meniscusRidge = exp(-meniscusD * meniscusD * 38.0) * smoothstep(0.06, 0.16, latD) * trailDecay * aaBandLimit;
-                        gradWS += (right * outSign) * (meniscusRidge * {WET_TIRE_WAKE_NORMAL_GAIN});
-                        waveRoughBoost += groovePart * {WET_TIRE_WAKE_ROUGH_BOOST};
+                        gradWS += (bestRight * outSign) * (meniscusRidge * {WET_TIRE_WAKE_NORMAL_GAIN});
+                        waveRoughBoost += groovePart * ({WET_TIRE_WAKE_ROUGH_BOOST} * 0.72);
                         wakePartingMask = max(wakePartingMask, groovePart);
                     }}
                 }}
@@ -982,6 +1043,10 @@ return float4(waveTS.x, waveTS.y, saturate(waveRoughBoost), saturate(wakeParting
             WakeDir2=wake_dir2,
             WakePos3=wake_pos3,
             WakeDir3=wake_dir3,
+            WakeT0A=wake_t0a,
+            WakeT0B=wake_t0b,
+            WakeT1A=wake_t1a,
+            WakeT1B=wake_t1b,
         )
 
         wet_base = self.shader(
@@ -1143,11 +1208,11 @@ return clamp(effWet * (1.0 - isAstro) * anisoBase * (0.45 + 0.55 * viewLonAlign)
             CamPos=cpos,
         )
 
-        # Route B-v3: Depth-Coupled Submergence ClearCoat + Analytical Crushed-Stone Micro-Facet Sparkle!
+        # Route B: Porosity-Height Submergence ClearCoat (exposes 45-55% dark wet crushed-stone aggregate vs ragged mirror puddles!)
         wet_clearcoat = self.shader(
             860,
             880,
-            "Route B-v3 Depth-Coupled Water Submergence ClearCoat (distinct LightRain satin vs HeavyRain mirror)",
+            "Route B Porosity-Height Submergence ClearCoat (crisp stone aggregate vs organic mirror puddle contrast)",
             f"""
 if (WetEval.z < 0.0) return 0.0;
 float effWet = WetEval.x;
@@ -1156,22 +1221,23 @@ if (isAstro > 0.95) return 0.0;
 float camDistCm = WetEval.w;
 float distFade = 1.0 - smoothstep({WET_PUDDLE_DIST_RAMP_START_CM}, {WET_PUDDLE_DIST_RAMP_END_CM}, camDistCm);
 if (distFade <= 0.005) return 0.0;
-float aggValley = 1.0 - smoothstep(0.24, 0.80, saturate(AggH));
+float aggCrown = smoothstep(0.22, 0.86, saturate(AggH));
+float aggValley = 1.0 - aggCrown;
 float3 viewWS = normalize(CamPos - WPos);
 float ndv = saturate(abs(dot(normalize(VNorm), viewWS)));
-float grazingFilm = pow(1.0 - ndv, 2.25);
+float grazingFilm = pow(1.0 - ndv, 2.35);
 
-// Physical water-film submergence: thin damp LightRain exposes crushed stone peaks (0.36..0.56),
-// while deep HeavyRain & flooded basins submerge stone crowns into mirror pools (0.86..0.97)!
+// Physical porosity-height submergence: standing water only forms a smooth mirror coat where local
+// water depth exceeds stone-aggregate crown height -> eliminates uniform grey-plastic road sheets!
 float rInt = saturate(RainInt);
-float puddleLens = smoothstep(0.095, 0.235, WetEval.z);
-float submerge = saturate(smoothstep(0.030, 0.190, WetEval.z) * 0.72 + rInt * 0.44);
-float steepFilm = lerp(0.10, 0.22, submerge) + lerp(0.24, 0.50, submerge) * aggValley;
-float grazingMax = lerp(0.46, 0.88, submerge);
-float grazingCoat = lerp(steepFilm, grazingMax, grazingFilm * 0.86);
+float stoneHeightThresh = 0.140 + 0.165 * aggCrown;
+float waterAboveStone = smoothstep(-0.025, 0.095, WetEval.z - stoneHeightThresh);
+float steepFilm = lerp(0.08, 0.18, rInt) + lerp(0.22, 0.42, rInt) * aggValley;
+float grazingMax = lerp(0.38, 0.72, rInt);
+float grazingCoat = lerp(steepFilm, grazingMax, grazingFilm * 0.84);
 float filmCoat = saturate(effWet * effWet * grazingCoat);
-float coat = saturate(max(puddleLens * lerp(0.84, 0.97, rInt), filmCoat)) * (1.0 - isAstro) * distFade;
-float wakePart = saturate(WaveEval.w * 0.62);
+float coat = saturate(max(waterAboveStone * lerp(0.82, 0.95, rInt), filmCoat)) * (1.0 - isAstro) * distFade;
+float wakePart = saturate(WaveEval.w * 0.50);
 return saturate(coat * (1.0 - wakePart));
 """,
             1,
@@ -1187,23 +1253,23 @@ return saturate(coat * (1.0 - wakePart));
         wet_clearcoat_rough = self.shader(
             860,
             1020,
-            "Route B-v3 Wet Road ClearCoat Roughness (breaks RainToDry chrome & exposes LightRain stone grain)",
+            "Route B Porosity-Height ClearCoat Roughness (exposes dark wet stone texture & elongates wet taillight ribbons)",
             f"""
 if (WetEval.z < 0.0) return 0.05;
-float puddleLens = smoothstep(0.095, 0.235, WetEval.z);
+float aggCrown = smoothstep(0.22, 0.86, saturate(AggH));
+float stoneHeightThresh = 0.140 + 0.165 * aggCrown;
+float waterAboveStone = smoothstep(-0.025, 0.095, WetEval.z - stoneHeightThresh);
 float rInt = saturate(RainInt);
-float aggPeak = smoothstep(0.26, 0.84, saturate(AggH));
-// LightRain & RainToDry keep slightly satin aggregate breakup (0.060..0.122 on damp film, 0.048..0.074 on calm puddles)
-// so sunny RainToDry outer lanes look like textured wet asphalt rather than flat mirror chrome, while HeavyRain puddles stay crisp (< 0.18 Lumen cutoff)!
-float filmCalmR = lerp(0.060, 0.122, aggPeak);
-float filmStormR = lerp(0.048, 0.098, aggPeak);
-float calmPuddleR = lerp(filmCalmR, lerp(0.048, 0.074, aggPeak * 0.65), puddleLens);
-float stormPuddleR = lerp(filmStormR, 0.022, puddleLens);
+// Exposed dark stone crowns stay tactile satin (0.095..0.148), while submerged puddle basins gleam smoothly
+// at 0.032..0.046 (elongating wet brake-light reflections cleanly instead of flat 0.022 mirror squares!).
+float filmCalmR = lerp(0.072, 0.142, aggCrown);
+float filmStormR = lerp(0.068, 0.136, aggCrown);
+float calmPuddleR = lerp(filmCalmR, lerp(0.044, 0.068, aggCrown * 0.55), waterAboveStone);
+float stormPuddleR = lerp(filmStormR, 0.032, waterAboveStone);
 float coatR = lerp(calmPuddleR, stormPuddleR, rInt);
-// Subtle puddle-edge meniscus rim sharpness contrast
-float meniscusBand = puddleLens * (1.0 - puddleLens) * 4.0;
-coatR = saturate(coatR - meniscusBand * 0.012 + WaveEval.z * 0.24 + WaveEval.w * 0.065);
-return clamp(coatR, 0.020, 0.168);
+float meniscusBand = waterAboveStone * (1.0 - waterAboveStone) * 4.0;
+coatR = saturate(coatR - meniscusBand * 0.010 + WaveEval.z * 0.24 + WaveEval.w * 0.048);
+return clamp(coatR, 0.028, 0.168);
 """,
             1,
             WetEval=wet_eval,
@@ -1212,47 +1278,50 @@ return clamp(coatR, 0.020, 0.168);
             RainInt=mpc_rain,
         )
 
-        # Route B-v3: Analytical View-Dependent Crushed-Stone Micro-Facet Specular Sparkle (Jakob/GT7 Asphalt Glint)
-        # Breaks up smooth black lacquer into thousands of crisp glittering wet stone tips out to 45 m
-        # (strictly 0 when dry/Showroom -> bit-identical Clear Noon; Nyquist footprint-clamped -> 0 TSR flicker!).
+        # Route B: Porosity-Exposed Wet Crushed-Stone Micro-Facet Sparkle + Grazing Tarmac Rain-Impact Splash Sheen
         sky_dist_road = self.node("SkyAtmosphereDistantLightScatteredLuminance", 560, 1180)
         wet_sparkle = self.shader(
             860,
             1180,
-            "Route B-v3 Analytical View-Dependent Wet Stone-Aggregate Micro-Facet Sparkle (0 dry/Showroom)",
+            "Route B Wet Crushed-Stone Micro-Facet Sparkle + Grazing Tarmac Rain-Impact Sheen (0 dry/Showroom)",
             """
 if (WetEval.z < 0.0) return float3(0.0, 0.0, 0.0);
 float effWet = WetEval.x;
 float isAstro = WetEval.y;
 float camDistCm = WetEval.w;
-if (isAstro > 0.90 || camDistCm >= 4600.0 || effWet <= 0.05) return float3(0.0, 0.0, 0.0);
+if (isAstro > 0.90 || camDistCm >= 4800.0 || effWet <= 0.05) return float3(0.0, 0.0, 0.0);
 
-float puddleMask = smoothstep(0.11, 0.26, WetEval.z);
-float exposedStone = effWet * (1.0 - puddleMask * 0.82) * smoothstep(0.28, 0.82, saturate(AggH));
-if (exposedStone <= 1e-3) return float3(0.0, 0.0, 0.0);
+float aggCrown = smoothstep(0.22, 0.86, saturate(AggH));
+float stoneHeightThresh = 0.140 + 0.165 * aggCrown;
+float waterAboveStone = smoothstep(-0.025, 0.095, WetEval.z - stoneHeightThresh);
+float exposedStone = effWet * (1.0 - waterAboveStone * 0.78) * smoothstep(0.24, 0.82, saturate(AggH));
 
 float2 wpM = WPos.xy * 0.01;
 float fwM = max(length(ddx(wpM)), length(ddy(wpM)));
-float nyquistAA = 1.0 - smoothstep(0.018, 0.075, fwM);
-float distFade = 1.0 - smoothstep(1400.0, 4500.0, camDistCm);
-if (nyquistAA * distFade <= 1e-3) return float3(0.0, 0.0, 0.0);
-
-// Dual-scale stochastic crushed-stone facet micro-normals via existing L1-cached WetLut (0 extra textures!)
-float2 f1 = Texture2DSampleLevel(WetLut, WetLutSampler, wpM * 2.85, 0.0).rg * 2.0 - 1.0;
-float2 f2 = Texture2DSampleLevel(WetLut, WetLutSampler, float2(0.80 * wpM.x - 0.60 * wpM.y, 0.60 * wpM.x + 0.80 * wpM.y) * 5.90 + float2(0.41, 0.73), 0.0).ba * 2.0 - 1.0;
-float3 facetN = normalize(float3((f1.x * 0.55 + f2.x * 0.45) * 0.62, (f1.y * 0.55 + f2.y * 0.45) * 0.62, 1.0));
-
-// Evaluate analytical GGX-like micro-facet reflection of sky-zenith/horizon half-vector
+float nyquistAA = 1.0 - smoothstep(0.022, 0.088, fwM);
+float distFade = 1.0 - smoothstep(1600.0, 4600.0, camDistCm);
 float3 viewWS = normalize(CamPos - WPos);
-float3 skyLightDir = normalize(float3(-viewWS.x * 0.55, -viewWS.y * 0.55, 0.82));
-float3 hVec = normalize(viewWS + skyLightDir);
-float ndh = saturate(dot(facetN, hVec));
-float glint = pow(ndh, 42.0) * smoothstep(0.86, 0.992, ndh);
-float fresnel = 0.04 + 0.96 * pow(1.0 - saturate(dot(facetN, viewWS)), 4.0);
-// Puddle-edge subtle bright meniscus rim line
-float meniscusRim = puddleMask * (1.0 - puddleMask) * 4.0 * effWet * 0.045;
 float3 physSky = clamp(SkyDist, float3(0.015, 0.020, 0.028), float3(1.10, 1.18, 1.28));
-return physSky * ((glint * fresnel * exposedStone * 1.45 + meniscusRim) * nyquistAA * distFade);
+
+float glintEnergy = 0.0;
+if (exposedStone * nyquistAA * distFade > 1e-3)
+{
+    float2 f1 = Texture2DSampleLevel(WetLut, WetLutSampler, wpM * 2.85, 0.0).rg * 2.0 - 1.0;
+    float2 f2 = Texture2DSampleLevel(WetLut, WetLutSampler, float2(0.80 * wpM.x - 0.60 * wpM.y, 0.60 * wpM.x + 0.80 * wpM.y) * 5.90 + float2(0.41, 0.73), 0.0).ba * 2.0 - 1.0;
+    float3 facetN = normalize(float3((f1.x * 0.55 + f2.x * 0.45) * 0.65, (f1.y * 0.55 + f2.y * 0.45) * 0.65, 1.0));
+    float3 skyLightDir = normalize(float3(-viewWS.x * 0.55, -viewWS.y * 0.55, 0.82));
+    float3 hVec = normalize(viewWS + skyLightDir);
+    float ndh = saturate(dot(facetN, hVec));
+    float glint = pow(ndh, 36.0) * smoothstep(0.84, 0.990, ndh);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - saturate(dot(facetN, viewWS)), 4.0);
+    float meniscusRim = waterAboveStone * (1.0 - waterAboveStone) * 4.0 * effWet * 0.055;
+    glintEnergy = (glint * fresnel * exposedStone * 1.95 + meniscusRim) * nyquistAA * distFade;
+}
+
+// Subtle grazing-angle tarmac rain-impact splash-mist sheen on flooded basins (fuses falling rain into wet road!)
+float grazing = pow(1.0 - saturate(abs(viewWS.z)), 3.2);
+float splashSheen = waterAboveStone * saturate(RainInt) * grazing * (1.0 - smoothstep(1800.0, 4800.0, camDistCm)) * 0.028;
+return physSky * (glintEnergy + splashSheen);
 """,
             3,
             WetEval=wet_eval,
@@ -1261,6 +1330,7 @@ return physSky * ((glint * fresnel * exposedStone * 1.45 + meniscusRim) * nyquis
             CamPos=cpos,
             WetLut=wet_lut_tex,
             SkyDist=(sky_dist_road, ""),
+            RainInt=mpc_rain,
         )
 
         self.output(wet_base, "BASE_COLOR")

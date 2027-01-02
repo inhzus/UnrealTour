@@ -322,6 +322,7 @@ public:
 	void Initialize();
 	void Reset();
 	void SetActivePuffBudget(int32 PuffBudget);
+	void SetSuppressLegacyWetSpray(bool bInSuppress) { bSuppressLegacyWetSpray = bInSuppress; }
 
 	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 		bool bIsFocusCar, float DistanceToCameraCm, float DeltaSeconds);
@@ -394,6 +395,7 @@ private:
 	bool bInitialized = false;
 	bool bSectionCreated = false;
 	bool bMeshSectionVisible = false;
+	bool bSuppressLegacyWetSpray = false;
 	int32 ActivePuffBudget = TourTireEffects::Constants::MaxSmokePuffs;
 	int32 ActivePuffCount = 0;
 	int32 DensePuffCount = 0;
@@ -428,6 +430,7 @@ public:
 	void Reset();
 	void SetActivePuffBudget(int32 PuffBudget);
 	void SetAdaptivePackPoolCap(int32 PackPoolCap);
+	void SetRibbonOnlyRuntime(bool bInRibbonOnly) { bRibbonOnlyRuntime = bInRibbonOnly; }
 
 	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 		bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
@@ -475,11 +478,15 @@ private:
 		float SpinRateRadS = 0.f;
 		float SeedPhase = 0.f;
 		FLinearColor BaseRgb = FLinearColor(0.56f, 0.60f, 0.66f, 1.f);
-		// Contender A: World-anchored extruded continuous tire water-sheeting ribbon fields (Layer 0)
+		// Route B: World-anchored vertex-stitched continuous tire water-sheeting ribbon fields (Layer 0)
 		bool bIsWaterSheetRibbon = false;
 		FVector RibbonPrevPosCm = FVector::ZeroVector;
 		FVector RibbonUpAxis = FVector::UpVector;
+		FVector RibbonPrevUpAxis = FVector::UpVector;
 		float SheetHeightCm = 38.f;
+		float PrevSheetHeightCm = 38.f;
+		float RibbonU0 = 0.f;
+		float RibbonU1 = 1.f;
 	};
 
 	struct FWheelSprayEmitter
@@ -490,6 +497,9 @@ private:
 		float CooldownS = 0.f;
 		FVector LastSpawnPosCm = FVector::ZeroVector;
 		FVector LastRibbonPosCm = FVector::ZeroVector;
+		FVector LastRibbonUpAxis = FVector::UpVector;
+		float LastRibbonHeightCm = 38.f;
+		float RibbonDistM = 0.f;
 		bool bHasLastSpawn = false;
 		bool bHasLastRibbon = false;
 		uint32 RngState = 0x9E3779B9u;
@@ -510,6 +520,7 @@ private:
 	bool bInitialized = false;
 	bool bSectionCreated = false;
 	bool bMeshSectionVisible = false;
+	bool bRibbonOnlyRuntime = false;
 	int32 ActivePuffBudget = TourTireEffects::Constants::MaxWetSprayPuffs;
 	int32 AdaptivePackPoolCap = TourTireEffects::Constants::MaxWetSprayPuffs;
 	int32 ActivePuffCount = 0;
@@ -629,10 +640,12 @@ public:
 	void StepCarUndertraySparks(uint32 CarId, const TourTireEffects::FUndertrayBottomingSample& Sample,
 		float DistanceToCameraCm, float DeltaSeconds);
 	void SetWetSprayAdaptivePackPoolCap(int32 PackPoolCap);
+	void SetWetSprayRibbonOnlyRuntime(bool bRibbonOnly);
 	void PushWetSprayRearLamps(TArrayView<const TourTireEffects::FWetSprayRearLampSample> Lamps);
 	void UpdateGpuSprayDroplets(const FVector& CameraPosCm, float CameraFovDeg,
 		const FVector3f& WindVelocityMps, const FLinearColor& SunAndSkyTint,
-		TArrayView<const TourTireEffects::FWetSprayGpuCarSample> Cars, bool bWantActive);
+		TArrayView<const TourTireEffects::FWetSprayGpuCarSample> Cars, bool bWantActive,
+		const FVector& CameraFwd = FVector::ForwardVector);
 	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds,
 		const FVector3f& WindVelocityMps = FVector3f::ZeroVector);
 

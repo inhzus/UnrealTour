@@ -52,8 +52,8 @@ namespace TourWeather
 		// Camera Rain Lens PP limits (BlendWeight == 0 when dry / Showroom / CircuitShowcase / Stability):
 		inline constexpr float HoodLensWeight         = 0.72f;
 		inline constexpr float HoodClearRadius        = 0.55f; // Center 55% of Hood FPV kept crystal clear
-		inline constexpr float ChaseLensWeight        = 0.36f; // Route B: refined translucent outer-bezel drops in Close-Chase
-		inline constexpr float ChaseClearRadius       = 0.66f; // Keeps central driving frame & hero car 100% clean
+		inline constexpr float ChaseLensWeight        = 0.38f; // Route B: restrained clear-glass outer-bezel beads in Close-Chase
+		inline constexpr float ChaseClearRadius       = 0.68f; // Keeps central driving frame & upper-mid sky clean
 		inline constexpr float TvNearLowLensWeight    = 0.45f;
 		inline constexpr float TvNearLowMaxDistCm     = 1200.0f; // 12 m max range for LowKerb / RearReceding
 
@@ -310,6 +310,11 @@ namespace TourWeather
 		float HalfTrackM = Constants::TireWakeDefaultHalfTrackM;
 		float AxleOffsetM = Constants::TireWakeDefaultAxleOffsetM;
 		bool bIsFocus = false;
+		// Route B: 4-knot world-space breadcrumb polyline history (P0=PosCm, P1..P3 ~6m spacing)
+		FVector2D TrailKnot1Cm = FVector2D::ZeroVector;
+		FVector2D TrailKnot2Cm = FVector2D::ZeroVector;
+		FVector2D TrailKnot3Cm = FVector2D::ZeroVector;
+		bool bHasTrail = false;
 	};
 	struct FTireWakeShaderParams
 	{
@@ -324,6 +329,17 @@ namespace TourWeather
 			FLinearColor(1.f, 0.f, Constants::TireWakeDefaultHalfTrackM, Constants::TireWakeDefaultAxleOffsetM),
 			FLinearColor(1.f, 0.f, Constants::TireWakeDefaultHalfTrackM, Constants::TireWakeDefaultAxleOffsetM),
 			FLinearColor(1.f, 0.f, Constants::TireWakeDefaultHalfTrackM, Constants::TireWakeDefaultAxleOffsetM),
+		};
+		// Route B: 4-knot world-space driven polyline trail for slots 0 & 1 (Focus + nearest rival)
+		// TrailA = (P1.x, P1.y, P2.x, P2.y) cm; TrailB = (P3.x, P3.y, HalfTrackM, TrailActiveFlag)
+		static constexpr int32 MaxPolylineCars = 2;
+		FLinearColor TrailA[MaxPolylineCars] = {
+			FLinearColor(0.f, 0.f, 0.f, 0.f),
+			FLinearColor(0.f, 0.f, 0.f, 0.f),
+		};
+		FLinearColor TrailB[MaxPolylineCars] = {
+			FLinearColor(0.f, 0.f, Constants::TireWakeDefaultHalfTrackM, 0.f),
+			FLinearColor(0.f, 0.f, Constants::TireWakeDefaultHalfTrackM, 0.f),
 		};
 		int32 ActiveCount = 0;
 	};
@@ -463,10 +479,11 @@ private:
 };
 
 /**
- * Contender A P1-1: 1-DC Panoramic Distant Drifting Storm Squall-Curtain Ring.
- * Separate from ATourRainVolumeActor (preserving its 1-mesh BatchedRivalHeadlightHalos invariant):
- * renders 8 softly feathered curved storm-veil panels at 190-270 m around the camera so distant
- * Ardennes hills (Spa) and grandstands (Silverstone) exhibit drifting diagonal rain curtains.
+ * Route B: 1-DC Driveclub-Style 3-Shell Velocity-Aligned Conical Parallax Rain Continuum.
+ * Retires distant vertical cylindrical wallpaper rings completely and renders 3 concentric
+ * open-ended tapered conical rain-sheet shells (5 m / 14 m / 36 m) whose local +Z axis tilts
+ * dynamically to exact -normalize(RelRainVel), giving silky-continuous 30/60 fps motion flow
+ * with Premultiplied AlphaComposite dual-contrast optics (+0.00 MB RT Pool, bVisibleInRayTracing=false).
  */
 UCLASS(Transient)
 class UNREALTOUR_API ATourStormSquallRingActor : public AActor
@@ -476,10 +493,18 @@ class UNREALTOUR_API ATourStormSquallRingActor : public AActor
 public:
 	ATourStormSquallRingActor();
 	void InitializeRing();
-	void UpdateRing(const FVector& CamPosCm, float RainIntensity, bool bVisible);
+	void UpdateRing(
+		const FVector& CamPosCm,
+		float RainIntensity,
+		bool bVisible,
+		const FVector3f& WindVelMps = FVector3f::ZeroVector,
+		const FVector3f& CamVelMps = FVector3f::ZeroVector);
 
 private:
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SquallRingMesh;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> ContinuumMID;
+	FVector LastPushedConeAxis = FVector::UpVector;
+	float LastPushedRelSpeedMps = -1.f;
 	bool bRingInitialized = false;
 	bool bRingVisible = false;
 };
@@ -704,6 +729,19 @@ private:
 		double PrevLateralM[TourWeather::Constants::WheelsPerVehicle] = {};
 	};
 	FCarPrevWheelState PrevWheelStates[TourWeather::Constants::MaxCachedVehicles];
+
+	// Route B: Persistent per-car 4-knot world-space driven breadcrumb polyline for curved road tire wakes (0 heap alloc).
+	struct FCarWakePolylineHistory
+	{
+		static constexpr double KnotSpacingCm = 600.0;   // 6.0 m spacing -> 18 m true curved driven S-bend history
+		static constexpr double TeleportResetCm = 2500.0; // 25 m jump resets polyline cleanly
+		bool bValid = false;
+		uint32 CarUniqueId = 0;
+		FVector2D Knot1Cm = FVector2D::ZeroVector; // ~0..6 m behind live Pos
+		FVector2D Knot2Cm = FVector2D::ZeroVector; // ~6..12 m behind live Pos
+		FVector2D Knot3Cm = FVector2D::ZeroVector; // ~12..18 m behind live Pos
+	};
+	FCarWakePolylineHistory WakePolylines[TourWeather::Constants::MaxCachedVehicles];
 
 #if WITH_DEV_AUTOMATION_TESTS
 	bool bVisualProofChecked = false;

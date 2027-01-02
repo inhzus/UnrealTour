@@ -341,8 +341,8 @@ if (topMask > 0.01 && macroAA > 0.01)
     float2 topSlope = float2(0.0, 0.0);
     float topB = 0.0;
 
-    // Route B: Stronger paint bead meniscus slope (0.82) so rain beads catch grazing sky highlights at Chase distance!
-    float slopeScale = lerp(0.82, 1.28, IsGlass);
+    // Route B: Crisp 3D water-bead meniscus slope (1.04) catches bright storm sky reflections cleanly at Chase distance!
+    float slopeScale = lerp(1.04, 1.32, IsGlass);
     if (staticWeight > 0.02)
     {
         float2 topUV1 = LP.xy * (1.0 / 36.0);
@@ -435,7 +435,7 @@ if (sideMask > 0.01 && macroAA > 0.01)
     float2 rUV2 = float2(acrossCoord * (1.0 / 20.0) + 0.37, (alongCoord - WxTime * flowSpeed * 0.62) * (1.0 / 20.0) * lerp(0.75, 0.34, speedNorm));
     float4 riv2 = Texture2DSample(DropLut, DropLutSampler, rUV2);
 
-    float sideSlopeScale = lerp(0.80, 1.38, IsGlass);
+    float sideSlopeScale = lerp(1.00, 1.40, IsGlass);
     float2 slope2D = ((riv1.rg * 2.0 - 1.0) * riv1.b * 0.54 + (riv2.rg * 2.0 - 1.0) * riv2.b * 0.28 * microAA) * sideSlopeScale * macroAA;
     // Map (acrossDir, flowDir) 2D slope directly back into exact 3D local-space vector (XZ on sides, YZ on glass)
     float2 planeGrad = acrossDir * slope2D.x + flowDir * slope2D.y;
